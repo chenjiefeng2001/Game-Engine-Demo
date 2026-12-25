@@ -212,6 +212,8 @@ namespace MaterialGraph {
                 MaterialEvaluationContext context;
                 context.uv = Vec2(u, v);
                 context.time = settings.time;
+                context.normal = geometric;
+                context.viewDirection = view;
                 context.sampleTexture = sampleTexture;
                 MaterialSurface surface;
                 if (!EvaluatePreparedMaterialGraph(graph, prepared, context,

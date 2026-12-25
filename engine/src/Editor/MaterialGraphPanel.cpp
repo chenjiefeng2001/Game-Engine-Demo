@@ -1149,6 +1149,30 @@ void MaterialGraphPanel::DrawInspector() {
             }
             break;
         }
+        case MaterialNodeKind::Fresnel: {
+            float exponent = node->values[0];
+            if (ImGui::DragFloat("Exponent", &exponent, 0.05f, 0.0f, 32.0f)) {
+                if (m_State.SetNodeValue(nodeId, 0, exponent)) {
+                    MarkGraphEdited();
+                    SetStatus(true, "Fresnel exponent updated.", "");
+                } else {
+                    SetStatus(false, "", "Fresnel exponent rejected.");
+                }
+            }
+            break;
+        }
+        case MaterialNodeKind::Checker: {
+            float scale = node->values[0];
+            if (ImGui::DragFloat("Scale", &scale, 0.01f)) {
+                if (m_State.SetNodeValue(nodeId, 0, scale)) {
+                    MarkGraphEdited();
+                    SetStatus(true, "Checker scale updated.", "");
+                } else {
+                    SetStatus(false, "", "Checker scale rejected.");
+                }
+            }
+            break;
+        }
         default:
             break;
     }

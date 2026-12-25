@@ -466,6 +466,137 @@ TEST(MaterialGraphCompiler, EvaluatesNoiseAndFractNodes) {
     EXPECT_STREQ(MaterialNodeKindName(MaterialNodeKind::Fract), "Fract");
 }
 
+TEST(MaterialGraphCompiler, EvaluatesFresnelAndCheckerNodes) {
+    using namespace Engine::MaterialGraph;
+    using Engine::Vec2;
+    using Engine::Vec3;
+    using Engine::Vec4;
+    // Checker parity helper: cell sum modulo 2 with negative-safe parity and
+    // safe zero fallbacks for non-finite/out-of-range coordinates.
+    EXPECT_FLOAT_EQ(MaterialCheckerValue2D(0.30f, 0.10f, 4.0f), 1.0f);
+    EXPECT_FLOAT_EQ(MaterialCheckerValue2D(0.10f, 0.10f, 4.0f), 0.0f);
+    EXPECT_FLOAT_EQ(MaterialCheckerValue2D(-0.25f, 0.0f, 4.0f), 1.0f);
+    EXPECT_FLOAT_EQ(MaterialCheckerValue2D(
+                        std::numeric_limits<float>::quiet_NaN(), 0.0f, 4.0f),
+                    0.0f);
+    EXPECT_FLOAT_EQ(MaterialCheckerValue2D(1.0e7f, 0.0f, 1.0f), 0.0f);
+    const float32 halfSqrt = 0.70710678f;
+    EXPECT_NEAR(MaterialFresnel3D(Vec3(0, 0, 1), Vec3(0, 0, 1), 5.0f),
+                0.0f, 1e-6f);
+    EXPECT_NEAR(MaterialFresnel3D(Vec3(1, 0, 0), Vec3(0, 0, 1), 5.0f),
+                1.0f, 1e-6f);
+    EXPECT_NEAR(MaterialFresnel3D(Vec3(halfSqrt, 0.0f, halfSqrt),
+                                  Vec3(0, 0, 1), 2.0f),
+                (1.0f - halfSqrt) * (1.0f - halfSqrt), 1e-5f);
+    EXPECT_FLOAT_EQ(MaterialFresnel3D(Vec3(0, 0, 1), Vec3(0, 0, 1), 0.0f),
+                    1.0f);
+    EXPECT_FLOAT_EQ(MaterialFresnel3D(Vec3(0, 0, 0), Vec3(0, 0, 0), 2.0f),
+                    MaterialFresnel3D(Vec3(0, 0, 1), Vec3(0, 0, 1), 2.0f));
+
+    MaterialGraph graph;
+    const uint32 out = AddMaterialNode(graph, MaterialNodeKind::Output,
+                                       Vec2(500, 0));
+    const uint32 fresnel = AddMaterialNode(graph, MaterialNodeKind::Fresnel,
+                                           Vec2(150, 0));
+    const uint32 checker = AddMaterialNode(graph, MaterialNodeKind::Checker,
+                                           Vec2(150, 200));
+    ASSERT_NE(out, 0u);
+    ASSERT_NE(fresnel, 0u);
+    ASSERT_NE(checker, 0u);
+    EXPECT_FLOAT_EQ(FindMaterialNode(graph, fresnel)->values[0], 5.0f);
+    EXPECT_FLOAT_EQ(FindMaterialNode(graph, checker)->values[0], 4.0f);
+    ASSERT_TRUE(SetMaterialNodeValue(graph, fresnel, 0, 2.0f));
+    ASSERT_NE(AddMaterialLink(graph, checker, 1, out, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, checker, 0, out, 2), 0u);
+    ASSERT_NE(AddMaterialLink(graph, fresnel, 0, out, 4), 0u);
+
+    MaterialEvaluationContext ctx;
+    ctx.uv = Vec2(0.30f, 0.10f);
+    ctx.normal = Vec3(halfSqrt, 0.0f, halfSqrt);
+    ctx.viewDirection = Vec3(0.0f, 0.0f, 1.0f);
+    MaterialSurface surface;
+    ASSERT_TRUE(EvaluateMaterialGraph(graph, ctx, surface));
+    EXPECT_FLOAT_EQ(surface.roughness, 1.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.x, 1.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.y, 1.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.z, 1.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.w, 1.0f);
+    const float32 fresnelExpected = (1.0f - halfSqrt) * (1.0f - halfSqrt);
+    EXPECT_NEAR(surface.emissive.x, fresnelExpected, 1e-5f);
+
+    ctx.uv = Vec2(0.10f, 0.10f);
+    ASSERT_TRUE(EvaluateMaterialGraph(graph, ctx, surface));
+    EXPECT_FLOAT_EQ(surface.roughness, 0.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.x, 0.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.w, 1.0f);
+    ASSERT_TRUE(SetMaterialNodeValue(graph, checker, 0, 2.0f));
+    ctx.uv = Vec2(0.30f, 0.10f);
+    ASSERT_TRUE(EvaluateMaterialGraph(graph, ctx, surface));
+    EXPECT_FLOAT_EQ(surface.roughness, 0.0f);
+    ASSERT_TRUE(SetMaterialNodeValue(graph, checker, 0, 4.0f));
+
+    ctx.normal = Vec3(1.0f, 0.0f, 0.0f);
+    ASSERT_TRUE(EvaluateMaterialGraph(graph, ctx, surface));
+    EXPECT_NEAR(surface.emissive.x, 1.0f, 1e-5f);
+    ctx.normal = Vec3(0.0f, 0.0f, 1.0f);
+    ASSERT_TRUE(EvaluateMaterialGraph(graph, ctx, surface));
+    EXPECT_NEAR(surface.emissive.x, 0.0f, 1e-6f);
+
+    surface.baseColor = Vec4(42.0f, 42.0f, 42.0f, 42.0f);
+    ctx.viewDirection = Vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 1.0f);
+    EXPECT_FALSE(EvaluateMaterialGraph(graph, ctx, surface));
+    EXPECT_FLOAT_EQ(surface.baseColor.x, 42.0f);
+    ctx.viewDirection = Vec3(0.0f, 0.0f, 1.0f);
+
+    // Linked Normal input overrides the context normal.
+    const uint32 normalParam = AddMaterialNode(
+        graph, MaterialNodeKind::VectorParameter, Vec2(0, 400));
+    const float normalValues[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+    ASSERT_TRUE(SetMaterialNodeValues(graph, normalParam, normalValues));
+    ASSERT_NE(AddMaterialLink(graph, normalParam, 0, fresnel, 0), 0u);
+    ASSERT_TRUE(EvaluateMaterialGraph(graph, ctx, surface));
+    EXPECT_NEAR(surface.emissive.x, 1.0f, 1e-5f);
+
+    MaterialCompiledShader shader;
+    ASSERT_TRUE(CompileMaterialGraphToGlsl(graph, shader));
+    EXPECT_NE(shader.glsl.find("uMaterialNormal"), std::string::npos);
+    EXPECT_NE(shader.glsl.find("uMaterialViewDir"), std::string::npos);
+    EXPECT_NE(shader.glsl.find("MgMaterialFresnel"), std::string::npos);
+    EXPECT_NE(shader.glsl.find("MgMaterialChecker"), std::string::npos);
+    MaterialCompiledShader shader2;
+    ASSERT_TRUE(CompileMaterialGraphToGlsl(graph, shader2));
+    EXPECT_EQ(shader.glsl, shader2.glsl);
+
+    // Graphs without Fresnel/Checker do not emit their helpers/uniforms.
+    MaterialGraph simple;
+    const uint32 simpleOut = AddMaterialNode(simple, MaterialNodeKind::Output,
+                                             Vec2(300, 0));
+    const uint32 constant = AddMaterialNode(simple,
+                                            MaterialNodeKind::ConstantFloat,
+                                            Vec2(0, 0));
+    ASSERT_NE(AddMaterialLink(simple, constant, 0, simpleOut, 0), 0u);
+    MaterialCompiledShader simpleShader;
+    ASSERT_TRUE(CompileMaterialGraphToGlsl(simple, simpleShader));
+    EXPECT_EQ(simpleShader.glsl.find("MgMaterialFresnel"), std::string::npos);
+    EXPECT_EQ(simpleShader.glsl.find("MgMaterialChecker"), std::string::npos);
+    EXPECT_EQ(simpleShader.glsl.find("uMaterialNormal"), std::string::npos);
+
+    nlohmann::json json;
+    ASSERT_TRUE(SerializeMaterialGraphToJson(graph, json));
+    MaterialGraph loaded;
+    ASSERT_TRUE(DeserializeMaterialGraphFromJson(json, loaded));
+    const MaterialNode* loadedFresnel = FindMaterialNode(loaded, fresnel);
+    const MaterialNode* loadedChecker = FindMaterialNode(loaded, checker);
+    ASSERT_NE(loadedFresnel, nullptr);
+    ASSERT_NE(loadedChecker, nullptr);
+    EXPECT_EQ(loadedFresnel->kind, MaterialNodeKind::Fresnel);
+    EXPECT_FLOAT_EQ(loadedFresnel->values[0], 2.0f);
+    EXPECT_EQ(loadedChecker->kind, MaterialNodeKind::Checker);
+    EXPECT_FLOAT_EQ(loadedChecker->values[0], 4.0f);
+    EXPECT_STREQ(MaterialNodeKindName(MaterialNodeKind::Fresnel), "Fresnel");
+    EXPECT_STREQ(MaterialNodeKindName(MaterialNodeKind::Checker), "Checker");
+}
+
 TEST(MaterialGraphSerialization, RoundTripsJsonTextAndFileDeterministically) {
     using namespace Engine::MaterialGraph;
     MaterialGraph graph;
@@ -1156,6 +1287,16 @@ TEST(MaterialGraphLayout, CatalogSearchIsCaseInsensitiveAndDeterministic) {
     ASSERT_EQ(procedural.size(), 1u);
     EXPECT_EQ(procedural[0].kind, MaterialNodeKind::Noise);
     EXPECT_EQ(procedural[0].category, std::string("Procedural"));
+    const auto proceduralAll = SearchMaterialNodeCatalog("", "procedural");
+    EXPECT_EQ(proceduralAll.size(), 3u);
+    const auto fresnel = SearchMaterialNodeCatalog("fresnel");
+    ASSERT_EQ(fresnel.size(), 1u);
+    EXPECT_EQ(fresnel[0].kind, MaterialNodeKind::Fresnel);
+    EXPECT_EQ(fresnel[0].category, std::string("Procedural"));
+    const auto checker = SearchMaterialNodeCatalog("checker");
+    ASSERT_EQ(checker.size(), 1u);
+    EXPECT_EQ(checker[0].kind, MaterialNodeKind::Checker);
+    EXPECT_EQ(checker[0].category, std::string("Procedural"));
 
     const auto inputCategory = SearchMaterialNodeCatalog("", "input");
     EXPECT_EQ(inputCategory.size(), 5u);

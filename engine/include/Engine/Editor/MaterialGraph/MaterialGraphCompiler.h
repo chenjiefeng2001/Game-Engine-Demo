@@ -152,6 +152,49 @@ namespace MaterialGraph {
         return top + (bottom - top) * sy;
     }
 
+    /// Schlick-style fresnel term shared by the CPU evaluator and GLSL: the
+    /// normal/view vectors fall back to (0,0,1) when degenerate or zero,
+    /// N·V is clamped to [0,1], the base is 1 - N·V and exponent <= 0 yields 1.
+    inline float32 MaterialFresnel3D(const Vec3& normal, const Vec3& viewDir,
+                                     float32 exponent) {
+        if (!std::isfinite(exponent)) return 0.0f;
+        Vec3 n = normal;
+        const float32 nLength = Vec3::Length(n);
+        if (nLength > 1e-8f && std::isfinite(nLength))
+            n = n / nLength;
+        else
+            n = Vec3(0.0f, 0.0f, 1.0f);
+        Vec3 v = viewDir;
+        const float32 vLength = Vec3::Length(v);
+        if (vLength > 1e-8f && std::isfinite(vLength))
+            v = v / vLength;
+        else
+            v = Vec3(0.0f, 0.0f, 1.0f);
+        float32 ndv = Vec3::Dot(n, v);
+        ndv = (std::max)(0.0f, (std::min)(1.0f, ndv));
+        const float32 base = (std::max)(0.0f, (std::min)(1.0f, 1.0f - ndv));
+        if (exponent <= 0.0f) return 1.0f;
+        const float32 result = std::pow(base, exponent);
+        return std::isfinite(result) ? result : 0.0f;
+    }
+
+    /// Deterministic 2D checker parity: floor(uv * scale) cell sum modulo 2
+    /// gives 0 or 1. Non-finite inputs and coordinates whose scaled floor
+    /// exceeds +/-1e6 safely return 0 (matching the GLSL helper guard).
+    inline float32 MaterialCheckerValue2D(float32 u, float32 v,
+                                          float32 scale) {
+        if (!std::isfinite(u) || !std::isfinite(v) || !std::isfinite(scale))
+            return 0.0f;
+        const float32 fu = std::floor(u * scale);
+        const float32 fv = std::floor(v * scale);
+        if (!std::isfinite(fu) || !std::isfinite(fv) ||
+            std::fabs(fu) > 1.0e6f || std::fabs(fv) > 1.0e6f)
+            return 0.0f;
+        const int64 ix = static_cast<int64>(fu);
+        const int64 iy = static_cast<int64>(fv);
+        return ((ix + iy) % 2 != 0) ? 1.0f : 0.0f;
+    }
+
     // ── Surface result ───────────────────────────────────────────────────
 
     struct MaterialSurface {
@@ -175,6 +218,11 @@ namespace MaterialGraph {
     struct MaterialEvaluationContext {
         Vec2 uv{0.0f, 0.0f};
         float32 time = 0.0f;
+        /// World-space surface normal used by Fresnel when its Normal input
+        /// is left unconnected.
+        Vec3 normal{0.0f, 0.0f, 1.0f};
+        /// World-space direction from the surface toward the viewer.
+        Vec3 viewDirection{0.0f, 0.0f, 1.0f};
         /// Returns true and writes RGBA when the texture sample succeeds.
         std::function<bool(const std::string& texturePath, const Vec2& uv,
                            Vec4& outRgba)>
@@ -195,9 +243,13 @@ namespace MaterialGraph {
                 default: return Vec4(0.0f, 0.0f, 0.0f, 0.0f);
             }
         }
+        if (kind == MaterialNodeKind::Fresnel && input == 0) {
+            return Vec4(ctx.normal.x, ctx.normal.y, ctx.normal.z, 0.0f);
+        }
         if ((kind == MaterialNodeKind::TextureSample ||
              kind == MaterialNodeKind::Panner ||
-             kind == MaterialNodeKind::Noise) &&
+             kind == MaterialNodeKind::Noise ||
+             kind == MaterialNodeKind::Checker) &&
             input == 0) {
             return Vec4(ctx.uv.x, ctx.uv.y, 0.0f, 0.0f);
         }
@@ -498,6 +550,38 @@ namespace MaterialGraph {
                           Vec4(value, 0.0f, 0.0f, 0.0f));
                     break;
                 }
+                case MaterialNodeKind::Fresnel: {
+                    if (!std::isfinite(inputs[0].x) ||
+                        !std::isfinite(inputs[0].y) ||
+                        !std::isfinite(inputs[0].z) ||
+                        !std::isfinite(context.viewDirection.x) ||
+                        !std::isfinite(context.viewDirection.y) ||
+                        !std::isfinite(context.viewDirection.z))
+                        return false;
+                    const float32 exponent =
+                        std::isfinite(node.values[0])
+                            ? (std::max)(0.0f, node.values[0])
+                            : 5.0f;
+                    const float32 value = MaterialFresnel3D(
+                        Vec3(inputs[0].x, inputs[0].y, inputs[0].z),
+                        context.viewDirection, exponent);
+                    if (!std::isfinite(value)) return false;
+                    store(0, MaterialValueType::Float,
+                          Vec4(value, 0.0f, 0.0f, 0.0f));
+                    break;
+                }
+                case MaterialNodeKind::Checker: {
+                    const float32 scale =
+                        std::isfinite(node.values[0]) ? node.values[0] : 4.0f;
+                    const float32 value = MaterialCheckerValue2D(
+                        inputs[0].x, inputs[0].y, scale);
+                    if (!std::isfinite(value)) return false;
+                    store(0, MaterialValueType::Float,
+                          Vec4(value, 0.0f, 0.0f, 0.0f));
+                    store(1, MaterialValueType::Color,
+                          Vec4(value, value, value, 1.0f));
+                    break;
+                }
                 case MaterialNodeKind::Count:
                     return false;
             }
@@ -600,9 +684,12 @@ namespace MaterialGraph {
                     default: return "vec4(0.0)";
                 }
             }
+            if (kind == MaterialNodeKind::Fresnel && input == 0)
+                return "vec4(uMaterialNormal, 0.0)";
             if ((kind == MaterialNodeKind::TextureSample ||
                  kind == MaterialNodeKind::Panner ||
-                 kind == MaterialNodeKind::Noise) &&
+                 kind == MaterialNodeKind::Noise ||
+                 kind == MaterialNodeKind::Checker) &&
                 input == 0) {
                 return "vec4(vUV, 0.0, 0.0)";
             }
@@ -798,6 +885,34 @@ namespace MaterialGraph {
                 << "    return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);\n"
                 << "}\n";
         }
+        const bool hasFresnel = std::any_of(
+            graph.nodes.begin(), graph.nodes.end(),
+            [](const MaterialNode& node) {
+                return node.kind == MaterialNodeKind::Fresnel;
+            });
+        if (hasFresnel) {
+            out << "uniform vec3 uMaterialNormal;\n"
+                << "uniform vec3 uMaterialViewDir;\n"
+                << "float MgMaterialFresnel(vec3 normal, vec3 viewDir, float exponent) {\n"
+                << "    vec3 n = length(normal) > 1e-8 ? normalize(normal) : vec3(0.0, 0.0, 1.0);\n"
+                << "    vec3 v = length(viewDir) > 1e-8 ? normalize(viewDir) : vec3(0.0, 0.0, 1.0);\n"
+                << "    float base = clamp(1.0 - clamp(dot(n, v), 0.0, 1.0), 0.0, 1.0);\n"
+                << "    return exponent <= 0.0 ? 1.0 : pow(base, exponent);\n"
+                << "}\n";
+        }
+        const bool hasChecker = std::any_of(
+            graph.nodes.begin(), graph.nodes.end(),
+            [](const MaterialNode& node) {
+                return node.kind == MaterialNodeKind::Checker;
+            });
+        if (hasChecker) {
+            out << "float MgMaterialChecker(vec2 uv, float scale) {\n"
+                << "    vec2 p = floor(uv * scale);\n"
+                << "    if (any(isnan(p)) || any(isinf(p))) return 0.0;\n"
+                << "    if (abs(p.x) > 1.0e6 || abs(p.y) > 1.0e6) return 0.0;\n"
+                << "    return abs(mod(p.x + p.y, 2.0));\n"
+                << "}\n";
+        }
         for (size_t slot = 0; slot < result.textureSlots.size(); ++slot) {
             out << "// texture slot " << slot << ": "
                 << result.textureSlots[slot] << "\n";
@@ -930,6 +1045,31 @@ namespace MaterialGraph {
                         << ") * " << FloatLiteral(node.values[0])
                         << "), 0.0, 0.0, 0.0);\n";
                     break;
+                case MaterialNodeKind::Fresnel: {
+                    const float32 exponent =
+                        std::isfinite(node.values[0])
+                            ? (std::max)(0.0f, node.values[0])
+                            : 5.0f;
+                    out << "    vec4 " << prefix
+                        << "_o0 = vec4(MgMaterialFresnel((" << inputs[0]
+                        << "), uMaterialViewDir, " << FloatLiteral(exponent)
+                        << "), 0.0, 0.0, 0.0);\n";
+                    break;
+                }
+                case MaterialNodeKind::Checker: {
+                    const float32 scale =
+                        std::isfinite(node.values[0]) ? node.values[0] : 4.0f;
+                    out << "    vec4 " << prefix
+                        << "_c = vec4(MgMaterialChecker((" << inputs[0]
+                        << "), " << FloatLiteral(scale)
+                        << "), 0.0, 0.0, 0.0);\n";
+                    out << "    vec4 " << prefix << "_o0 = " << prefix
+                        << "_c;\n";
+                    out << "    vec4 " << prefix << "_o1 = vec4(" << prefix
+                        << "_c.x, " << prefix << "_c.x, " << prefix
+                        << "_c.x, 1.0);\n";
+                    break;
+                }
                 case MaterialNodeKind::Output:
                 case MaterialNodeKind::Count:
                     break;
