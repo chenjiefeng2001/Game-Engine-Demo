@@ -7,6 +7,7 @@
 
 #include "Engine/Editor/Sculpt/EditorSculptMesh.h"
 #include "Engine/Editor/Sculpt/EditorSculptStroke.h"
+#include "Engine/Core/Renderer/Mesh.h"
 
 #include <algorithm>
 #include <cmath>
@@ -51,6 +52,30 @@ namespace Sculpt {
         }
         ComputeSculptNormals(mesh);
         return true;
+    }
+
+    /// Converts a sculpt mesh into an engine mesh: positions and normals are
+    /// copied from the sculpt vertices, indices from the sculpt triangles and
+    /// all other per-vertex attributes take their engine defaults. Rejects
+    /// invalid sculpt meshes or sculpt meshes without triangles (an engine
+    /// mesh requires non-empty vertices and indices); @p outMesh is left
+    /// untouched on failure.
+    inline bool ConvertSculptMeshToEngineMesh(const EditorSculptMesh& sculpt,
+                                              Engine::Mesh& outMesh) {
+        if (!sculpt.IsValid() || sculpt.triangles.empty()) return false;
+        std::vector<Engine::Vertex3D> vertices;
+        vertices.reserve(sculpt.vertices.size());
+        for (const SculptVertex& vertex : sculpt.vertices) {
+            Engine::Vertex3D converted;
+            converted.position = vertex.position;
+            converted.normal = vertex.normal;
+            vertices.push_back(converted);
+        }
+        Engine::Mesh converted(vertices, sculpt.triangles);
+        if (!converted.IsValid()) return false;
+        outMesh.SetVertices(vertices);
+        outMesh.SetIndices(sculpt.triangles);
+        return outMesh.IsValid();
     }
 
 } // namespace Sculpt
