@@ -149,6 +149,20 @@ namespace Sculpt {
         return true;
     }
 
+    bool SculptPanel::SymmetrizeMesh(int axis, bool keepPositive,
+                                     float32 epsilon) {
+        if (axis < 0 || axis > 2 || !std::isfinite(epsilon) ||
+            epsilon <= 0.0f)
+            return false;
+        EditorSculptMesh before = m_Mesh;
+        if (!SymmetrizeSculptMesh(m_Mesh, axis, keepPositive, epsilon)) {
+            m_Mesh = std::move(before);
+            return false;
+        }
+        RecordUndoIfChanged(before);
+        return true;
+    }
+
     bool SculptPanel::ClearMask() {
         EditorSculptMesh before = m_Mesh;
         if (!ClearSculptMask(m_Mesh)) return false;
@@ -488,6 +502,19 @@ namespace Sculpt {
                 SetStatus(true, "Mesh decimated.", "");
             else
                 SetStatus(false, "", "Decimate failed.");
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(50.0f);
+        ImGui::Combo("##SculptSymAxis", &m_SymmetrizeAxis,
+                     "X\0Y\0Z\0\0");
+        ImGui::SameLine();
+        ImGui::Checkbox("+##SculptSymSide", &m_SymmetrizePositive);
+        ImGui::SameLine();
+        if (ImGui::Button("Symmetrize Mesh")) {
+            if (SymmetrizeMesh(m_SymmetrizeAxis, m_SymmetrizePositive))
+                SetStatus(true, "Mesh symmetrized.", "");
+            else
+                SetStatus(false, "", "Symmetrize failed.");
         }
         ImGui::SameLine();
         if (ImGui::Button("Clear Mask")) {

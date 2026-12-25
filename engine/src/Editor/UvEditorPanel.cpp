@@ -387,9 +387,11 @@ void UvEditorPanel::DrawToolbar() {
     ImGui::SetNextItemWidth(64.0f);
     ImGui::InputFloat("##UvPad", &m_PackPadding, 0.0f, 0.0f, "%.4f");
     ImGui::SameLine();
+    ImGui::Checkbox("Rotate Islands", &m_PackRotation);
+    ImGui::SameLine();
     if (ImGui::Button("Pack")) {
-        reportWhole(m_State.Pack(m_PackPadding), "Islands packed.",
-                    "Pack failed.");
+        reportWhole(m_State.Pack(m_PackPadding, m_PackRotation),
+                    "Islands packed.", "Pack failed.");
     }
     ImGui::EndDisabled();
 

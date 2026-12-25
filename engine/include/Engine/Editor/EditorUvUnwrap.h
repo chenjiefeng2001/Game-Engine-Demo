@@ -476,9 +476,15 @@ namespace Engine {
         return true;
     }
 
+    /// Packs all UV islands into [padding, 1-padding]: equalizes texel density
+    /// (UV area = 3D area per island), then shelf-packs with one global scale
+    /// and deterministic ordering. When @p allowRotation is true tall islands
+    /// (height > width) are rotated 90 degrees around their bounds center to
+    /// landscape orientation before packing; density and padding are preserved.
     inline bool PackUvIslands(const Mesh& mesh, UvDocument& doc,
                               float32 padding = 0.01f,
-                              std::vector<UvIsland>* outIslands = nullptr) {
+                              std::vector<UvIsland>* outIslands = nullptr,
+                              bool allowRotation = false) {
         if (!ValidateUvDocumentForMesh(mesh, doc) ||
             !std::isfinite(padding) || padding < 0.0f ||
             2.0f * padding >= 1.0f)
@@ -540,6 +546,30 @@ namespace Engine {
             box.width = bmax.x - bmin.x;
             box.height = bmax.y - bmin.y;
             if (box.width <= 1e-9f || box.height <= 1e-9f) return false;
+            if (allowRotation && box.height > box.width) {
+                const Vec2 center(box.min.x + box.width * 0.5f,
+                                  box.min.y + box.height * 0.5f);
+                for (uint32 v : island.vertices) {
+                    const Vec2 rel(denseUvs[v].x - center.x,
+                                   denseUvs[v].y - center.y);
+                    denseUvs[v] = Vec2(center.x - rel.y,
+                                       center.y + rel.x);
+                    if (!IsFiniteUv(denseUvs[v])) return false;
+                }
+                Vec2 rmin = denseUvs[island.vertices.front()];
+                Vec2 rmax = rmin;
+                for (uint32 v : island.vertices) {
+                    rmin.x = (std::min)(rmin.x, denseUvs[v].x);
+                    rmin.y = (std::min)(rmin.y, denseUvs[v].y);
+                    rmax.x = (std::max)(rmax.x, denseUvs[v].x);
+                    rmax.y = (std::max)(rmax.y, denseUvs[v].y);
+                }
+                box.min = rmin;
+                box.max = rmax;
+                box.width = rmax.x - rmin.x;
+                box.height = rmax.y - rmin.y;
+                if (box.width <= 1e-9f || box.height <= 1e-9f) return false;
+            }
             boxes[i] = box;
         }
 

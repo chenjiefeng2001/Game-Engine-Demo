@@ -308,9 +308,10 @@ namespace Engine {
             });
         }
 
-        bool Pack(float32 padding = 0.01f) {
+        bool Pack(float32 padding = 0.01f, bool allowRotation = false) {
             return ApplyWholeDocument([&](UvDocument& document) {
-                return PackUvIslands(*m_TargetMesh, document, padding);
+                return PackUvIslands(*m_TargetMesh, document, padding,
+                                     nullptr, allowRotation);
             });
         }
 

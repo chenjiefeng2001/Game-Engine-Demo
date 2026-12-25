@@ -71,6 +71,7 @@ namespace Engine {
         int32 m_AxisChoice = 2;
         float32 m_TileSize = 1.0f;
         float32 m_PackPadding = 0.01f;
+        bool m_PackRotation = false;
         float32 m_MoveDelta[2] = {0.0f, 0.0f};
         float32 m_RotateDegrees = 15.0f;
         float32 m_ScaleFactor = 1.1f;

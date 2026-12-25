@@ -1430,6 +1430,59 @@ TEST(EditorUvSelection, GrowShrinkSelectionAcrossModes) {
     EXPECT_FALSE(state.ShrinkSelection());
 }
 
+TEST(EditorUvUnwrap, PackRotationReorientsTallIslands) {
+    using namespace Engine;
+    std::vector<Vertex3D> vertices(3);
+    vertices[0].position = Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Vec3(0.0f, 1.0f, 0.0f);
+    vertices[0].texCoord = Vec2(0.0f, 0.0f);
+    vertices[1].texCoord = Vec2(0.0f, 2.0f);
+    vertices[2].texCoord = Vec2(0.5f, 2.0f);
+    Mesh mesh(vertices, std::vector<uint32>{0, 1, 2});
+    UvDocument doc;
+    ASSERT_TRUE(ExtractUvDocument(mesh, 0, doc));
+    const float32 padding = 0.02f;
+    std::vector<UvIsland> unrotated;
+    ASSERT_TRUE(PackUvIslands(mesh, doc, padding, &unrotated, false));
+    ASSERT_EQ(unrotated.size(), 1u);
+    const float32 origWidth = unrotated[0].boundsMax.x - unrotated[0].boundsMin.x;
+    const float32 origHeight = unrotated[0].boundsMax.y - unrotated[0].boundsMin.y;
+    EXPECT_GT(origHeight, origWidth);
+
+    UvDocument rotatedDoc = doc;
+    // Re-extract the original UVs before packing with rotation enabled.
+    ASSERT_TRUE(ExtractUvDocument(mesh, 0, rotatedDoc));
+    std::vector<UvIsland> rotated;
+    ASSERT_TRUE(PackUvIslands(mesh, rotatedDoc, padding, &rotated, true));
+    ASSERT_EQ(rotated.size(), 1u);
+    const float32 rotWidth = rotated[0].boundsMax.x - rotated[0].boundsMin.x;
+    const float32 rotHeight = rotated[0].boundsMax.y - rotated[0].boundsMin.y;
+    EXPECT_GT(rotWidth, rotHeight);
+    EXPECT_NEAR(rotWidth / rotHeight, origHeight / origWidth, 1e-3f);
+    EXPECT_GE(rotated[0].boundsMin.x, padding - 1e-5f);
+    EXPECT_GE(rotated[0].boundsMin.y, padding - 1e-5f);
+    EXPECT_LE(rotated[0].boundsMax.x, 1.0f - padding + 1e-5f);
+    EXPECT_LE(rotated[0].boundsMax.y, 1.0f - padding + 1e-5f);
+    for (const Vec2& uv : rotatedDoc.uvs) EXPECT_TRUE(IsFiniteUv(uv));
+    UvDocument again = doc;
+    ASSERT_TRUE(ExtractUvDocument(mesh, 0, again));
+    ASSERT_TRUE(PackUvIslands(mesh, again, padding, nullptr, true));
+    EXPECT_EQ(again.uvs, rotatedDoc.uvs);
+    UvDocument bad = doc;
+    EXPECT_FALSE(PackUvIslands(mesh, bad, -0.1f, nullptr, true));
+    EXPECT_FALSE(PackUvIslands(mesh, bad, 0.5f, nullptr, true));
+
+    // State wrapper forwards the rotation flag and writes through.
+    auto sharedMesh = std::make_shared<Mesh>(mesh);
+    UvEditorState state;
+    ASSERT_TRUE(state.BindTarget(sharedMesh, "TallIsland", 0));
+    ASSERT_TRUE(state.Pack(padding, true));
+    ASSERT_EQ(state.Document().uvs.size(), 3u);
+    EXPECT_EQ(sharedMesh->GetVertices()[0].texCoord,
+              state.Document().uvs[0]);
+}
+
 TEST(EditorUvEditorState, BindsEditsUndoesAndWritesThroughMesh) {
     auto mesh = std::make_shared<Engine::Mesh>(
         Engine::Mesh::CreateCube(1.0f));
