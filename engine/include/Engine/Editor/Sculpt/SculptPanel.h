@@ -119,6 +119,16 @@ namespace Sculpt {
         /// triangles, or the result is invalid (target untouched).
         bool ApplyToSelectedMesh();
 
+        /// Imports the bound scene mesh into the sculpt mesh (positions,
+        /// normals, triangle indices; mask/lock reset; name from the selected
+        /// object). Records an undo step when the result differs. Rejects when
+        /// no valid scene mesh is bound.
+        bool ImportSelectedMesh();
+        /// Loads a sculpt mesh from @p path, replacing the current mesh and
+        /// recording undo when it differs. Invalid files reject without
+        /// touching the current mesh.
+        bool LoadMeshFile(const std::string& path);
+
     private:
         void DrawToolbar();
         void DrawViewport();
