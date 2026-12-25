@@ -95,6 +95,9 @@ namespace MaterialGraph {
         Fract,
         Fresnel,
         Checker,
+        Abs,
+        Saturate,
+        Step,
         Count
     };
 
@@ -206,6 +209,15 @@ namespace MaterialGraph {
                 {{"UV", MaterialValueType::Vec2, true}},
                 {{"Value", MaterialValueType::Float, false},
                  {"Color", MaterialValueType::Color, false}});
+            set(MaterialNodeKind::Abs, "Abs", "Math",
+                {{"In", MaterialValueType::Vec4, false}},
+                {{"Result", MaterialValueType::Vec4, false}});
+            set(MaterialNodeKind::Saturate, "Saturate", "Math",
+                {{"In", MaterialValueType::Vec4, false}},
+                {{"Result", MaterialValueType::Vec4, false}});
+            set(MaterialNodeKind::Step, "Step", "Math",
+                {{"In", MaterialValueType::Vec4, false}},
+                {{"Result", MaterialValueType::Vec4, false}});
             return d;
         }();
         const size_t index = static_cast<size_t>(kind);
@@ -232,6 +244,7 @@ namespace MaterialGraph {
         ///  Noise: values[0] scale
         ///  Fresnel: values[0] exponent
         ///  Checker: values[0] scale (cells per UV unit)
+        ///  Step: values[0] edge threshold
         float32 values[4] = {0.0f, 0.0f, 0.0f, 0.0f};
         std::string texturePath;
         bool enabled = true;
@@ -575,6 +588,9 @@ namespace MaterialGraph {
                 break;
             case MaterialNodeKind::Checker:
                 node.values[0] = 4.0f;
+                break;
+            case MaterialNodeKind::Step:
+                node.values[0] = 0.5f;
                 break;
             default:
                 break;

@@ -125,6 +125,12 @@ namespace Sculpt {
         bool ClearMask();
         bool InvertMask();
         bool BlurMask(int iterations = 1);
+        /// Expands/contracts the mask across triangle adjacency by @p strength
+        /// (0..1] per iteration; locked vertices stay fixed and do not
+        /// propagate. Invalid iterations/strength reject without touching the
+        /// mesh; records undo only when the mask actually changed.
+        bool GrowMask(int iterations = 1, float32 strength = 1.0f);
+        bool ShrinkMask(int iterations = 1, float32 strength = 1.0f);
 
         /// Locks (@p locked = true) or unlocks every vertex within @p radius
         /// of @p center; locked vertices are skipped by all sculpt brushes.
@@ -180,6 +186,8 @@ namespace Sculpt {
         float m_MaskValue = 1.0f;
         int m_SmoothIterations = 1;
         int m_MaskBlurIterations = 1;
+        int m_MaskGrowIterations = 1;
+        float m_MaskGrowStrength = 1.0f;
         int m_SubdivideIterations = 1;
         float m_DecimateCellSize = 0.25f;
         std::deque<EditorSculptMesh> m_UndoStack;

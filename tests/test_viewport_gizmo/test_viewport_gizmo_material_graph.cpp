@@ -597,6 +597,103 @@ TEST(MaterialGraphCompiler, EvaluatesFresnelAndCheckerNodes) {
     EXPECT_STREQ(MaterialNodeKindName(MaterialNodeKind::Checker), "Checker");
 }
 
+TEST(MaterialGraphCompiler, EvaluatesAbsSaturateAndStepNodes) {
+    using namespace Engine::MaterialGraph;
+    using Engine::Vec2;
+    using Engine::Vec4;
+    MaterialGraph graph;
+    const uint32 out = AddMaterialNode(graph, MaterialNodeKind::Output,
+                                       Vec2(500, 0));
+    const uint32 vec = AddMaterialNode(graph, MaterialNodeKind::VectorParameter,
+                                       Vec2(0, 0));
+    const uint32 absNode = AddMaterialNode(graph, MaterialNodeKind::Abs,
+                                           Vec2(150, 0));
+    const uint32 satNode = AddMaterialNode(graph, MaterialNodeKind::Saturate,
+                                           Vec2(300, 0));
+    ASSERT_NE(out, 0u);
+    ASSERT_NE(vec, 0u);
+    ASSERT_NE(absNode, 0u);
+    ASSERT_NE(satNode, 0u);
+    const float values[4] = {-1.5f, -0.25f, 0.5f, 2.0f};
+    ASSERT_TRUE(SetMaterialNodeValues(graph, vec, values));
+    ASSERT_NE(AddMaterialLink(graph, vec, 0, absNode, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, absNode, 0, out, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, absNode, 0, satNode, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, satNode, 0, out, 4), 0u);
+
+    MaterialEvaluationContext ctx;
+    MaterialSurface surface;
+    ASSERT_TRUE(EvaluateMaterialGraph(graph, ctx, surface));
+    EXPECT_FLOAT_EQ(surface.baseColor.x, 1.5f);
+    EXPECT_FLOAT_EQ(surface.baseColor.y, 0.25f);
+    EXPECT_FLOAT_EQ(surface.baseColor.z, 0.5f);
+    EXPECT_FLOAT_EQ(surface.baseColor.w, 2.0f);
+    EXPECT_FLOAT_EQ(surface.emissive.x, 1.0f);
+    EXPECT_FLOAT_EQ(surface.emissive.y, 0.25f);
+    EXPECT_FLOAT_EQ(surface.emissive.z, 0.5f);
+    EXPECT_FLOAT_EQ(surface.emissive.w, 1.0f);
+
+    MaterialCompiledShader shader;
+    ASSERT_TRUE(CompileMaterialGraphToGlsl(graph, shader));
+    EXPECT_NE(shader.glsl.find("abs("), std::string::npos);
+    EXPECT_NE(shader.glsl.find("clamp("), std::string::npos);
+    MaterialCompiledShader shader2;
+    ASSERT_TRUE(CompileMaterialGraphToGlsl(graph, shader2));
+    EXPECT_EQ(shader.glsl, shader2.glsl);
+
+    nlohmann::json json;
+    ASSERT_TRUE(SerializeMaterialGraphToJson(graph, json));
+    MaterialGraph loaded;
+    ASSERT_TRUE(DeserializeMaterialGraphFromJson(json, loaded));
+    ASSERT_NE(FindMaterialNode(loaded, absNode), nullptr);
+    ASSERT_NE(FindMaterialNode(loaded, satNode), nullptr);
+    EXPECT_EQ(FindMaterialNode(loaded, absNode)->kind, MaterialNodeKind::Abs);
+    EXPECT_EQ(FindMaterialNode(loaded, satNode)->kind,
+              MaterialNodeKind::Saturate);
+    EXPECT_STREQ(MaterialNodeKindName(MaterialNodeKind::Abs), "Abs");
+    EXPECT_STREQ(MaterialNodeKindName(MaterialNodeKind::Saturate), "Saturate");
+
+    // Step compares each component against values[0] (default 0.5).
+    MaterialGraph stepGraph;
+    const uint32 stepOut = AddMaterialNode(stepGraph, MaterialNodeKind::Output,
+                                           Vec2(500, 0));
+    const uint32 stepVec = AddMaterialNode(
+        stepGraph, MaterialNodeKind::VectorParameter, Vec2(0, 0));
+    const uint32 stepNode = AddMaterialNode(stepGraph, MaterialNodeKind::Step,
+                                            Vec2(150, 0));
+    ASSERT_NE(stepOut, 0u);
+    ASSERT_NE(stepVec, 0u);
+    ASSERT_NE(stepNode, 0u);
+    EXPECT_FLOAT_EQ(FindMaterialNode(stepGraph, stepNode)->values[0], 0.5f);
+    const float stepValues[4] = {-1.0f, 0.25f, 0.5f, 2.0f};
+    ASSERT_TRUE(SetMaterialNodeValues(stepGraph, stepVec, stepValues));
+    ASSERT_NE(AddMaterialLink(stepGraph, stepVec, 0, stepNode, 0), 0u);
+    ASSERT_NE(AddMaterialLink(stepGraph, stepNode, 0, stepOut, 0), 0u);
+    ASSERT_TRUE(EvaluateMaterialGraph(stepGraph, ctx, surface));
+    EXPECT_FLOAT_EQ(surface.baseColor.x, 0.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.y, 0.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.z, 1.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.w, 1.0f);
+    ASSERT_TRUE(SetMaterialNodeValue(stepGraph, stepNode, 0, -0.1f));
+    ASSERT_TRUE(EvaluateMaterialGraph(stepGraph, ctx, surface));
+    EXPECT_FLOAT_EQ(surface.baseColor.x, 0.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.y, 1.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.z, 1.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.w, 1.0f);
+    MaterialCompiledShader stepShader;
+    ASSERT_TRUE(CompileMaterialGraphToGlsl(stepGraph, stepShader));
+    EXPECT_NE(stepShader.glsl.find("step(vec4(-0.1000000)"), std::string::npos);
+    nlohmann::json stepJson;
+    ASSERT_TRUE(SerializeMaterialGraphToJson(stepGraph, stepJson));
+    MaterialGraph stepLoaded;
+    ASSERT_TRUE(DeserializeMaterialGraphFromJson(stepJson, stepLoaded));
+    const MaterialNode* loadedStep = FindMaterialNode(stepLoaded, stepNode);
+    ASSERT_NE(loadedStep, nullptr);
+    EXPECT_EQ(loadedStep->kind, MaterialNodeKind::Step);
+    EXPECT_FLOAT_EQ(loadedStep->values[0], -0.1f);
+    EXPECT_STREQ(MaterialNodeKindName(MaterialNodeKind::Step), "Step");
+}
+
 TEST(MaterialGraphSerialization, RoundTripsJsonTextAndFileDeterministically) {
     using namespace Engine::MaterialGraph;
     MaterialGraph graph;
@@ -1280,9 +1377,9 @@ TEST(MaterialGraphLayout, CatalogSearchIsCaseInsensitiveAndDeterministic) {
     EXPECT_EQ(sample[0].kind, MaterialNodeKind::TextureSample);
 
     const auto math = SearchMaterialNodeCatalog("MATH");
-    EXPECT_EQ(math.size(), 12u)
+    EXPECT_EQ(math.size(), 15u)
         << "Add/Subtract/Multiply/Divide/Lerp/Clamp/OneMinus/Power/Sine/Dot/"
-           "Normalize/Fract";
+           "Normalize/Fract/Abs/Saturate/Step";
     const auto procedural = SearchMaterialNodeCatalog("noise");
     ASSERT_EQ(procedural.size(), 1u);
     EXPECT_EQ(procedural[0].kind, MaterialNodeKind::Noise);

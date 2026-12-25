@@ -171,6 +171,26 @@ namespace Sculpt {
         return true;
     }
 
+    bool SculptPanel::GrowMask(int iterations, float32 strength) {
+        if (iterations <= 0 || !std::isfinite(strength) ||
+            strength <= 0.0f || strength > 1.0f)
+            return false;
+        EditorSculptMesh before = m_Mesh;
+        if (!GrowSculptMask(m_Mesh, iterations, strength)) return false;
+        RecordUndoIfChanged(before);
+        return true;
+    }
+
+    bool SculptPanel::ShrinkMask(int iterations, float32 strength) {
+        if (iterations <= 0 || !std::isfinite(strength) ||
+            strength <= 0.0f || strength > 1.0f)
+            return false;
+        EditorSculptMesh before = m_Mesh;
+        if (!ShrinkSculptMask(m_Mesh, iterations, strength)) return false;
+        RecordUndoIfChanged(before);
+        return true;
+    }
+
     bool SculptPanel::SetVerticesLockedInRadius(const Vec3& center,
                                                 float32 radius, bool locked) {
         if (!IsFiniteVec3(center)) return false;
@@ -488,6 +508,27 @@ namespace Sculpt {
                 SetStatus(true, "Mask blurred.", "");
             else
                 SetStatus(false, "", "Blur mask failed.");
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(60.0f);
+        ImGui::InputInt("##SculptMaskGrowIterations", &m_MaskGrowIterations);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(60.0f);
+        ImGui::InputFloat("##SculptMaskGrowStrength", &m_MaskGrowStrength,
+                          0.05f, 0.0f, "%.2f");
+        ImGui::SameLine();
+        if (ImGui::Button("Grow Mask")) {
+            if (GrowMask(m_MaskGrowIterations, m_MaskGrowStrength))
+                SetStatus(true, "Mask grown.", "");
+            else
+                SetStatus(false, "", "Grow mask failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Shrink Mask")) {
+            if (ShrinkMask(m_MaskGrowIterations, m_MaskGrowStrength))
+                SetStatus(true, "Mask shrunk.", "");
+            else
+                SetStatus(false, "", "Shrink mask failed.");
         }
         ImGui::SameLine();
         if (ImGui::Button("Load Selected Mesh")) {

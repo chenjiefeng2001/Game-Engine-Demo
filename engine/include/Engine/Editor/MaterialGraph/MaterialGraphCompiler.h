@@ -582,6 +582,30 @@ namespace MaterialGraph {
                           Vec4(value, value, value, 1.0f));
                     break;
                 }
+                case MaterialNodeKind::Abs:
+                    store(0, MaterialValueType::Vec4,
+                          Vec4(std::fabs(inputs[0].x),
+                               std::fabs(inputs[0].y),
+                               std::fabs(inputs[0].z),
+                               std::fabs(inputs[0].w)));
+                    break;
+                case MaterialNodeKind::Saturate:
+                    store(0, MaterialValueType::Vec4,
+                          Vec4((std::max)(0.0f, (std::min)(1.0f, inputs[0].x)),
+                               (std::max)(0.0f, (std::min)(1.0f, inputs[0].y)),
+                               (std::max)(0.0f, (std::min)(1.0f, inputs[0].z)),
+                               (std::max)(0.0f, (std::min)(1.0f, inputs[0].w))));
+                    break;
+                case MaterialNodeKind::Step: {
+                    const float32 edge =
+                        std::isfinite(node.values[0]) ? node.values[0] : 0.5f;
+                    store(0, MaterialValueType::Vec4,
+                          Vec4(inputs[0].x >= edge ? 1.0f : 0.0f,
+                               inputs[0].y >= edge ? 1.0f : 0.0f,
+                               inputs[0].z >= edge ? 1.0f : 0.0f,
+                               inputs[0].w >= edge ? 1.0f : 0.0f));
+                    break;
+                }
                 case MaterialNodeKind::Count:
                     return false;
             }
@@ -1068,6 +1092,22 @@ namespace MaterialGraph {
                     out << "    vec4 " << prefix << "_o1 = vec4(" << prefix
                         << "_c.x, " << prefix << "_c.x, " << prefix
                         << "_c.x, 1.0);\n";
+                    break;
+                }
+                case MaterialNodeKind::Abs:
+                    out << "    vec4 " << prefix << "_o0 = abs("
+                        << inputs[0] << ");\n";
+                    break;
+                case MaterialNodeKind::Saturate:
+                    out << "    vec4 " << prefix << "_o0 = clamp("
+                        << inputs[0] << ", vec4(0.0), vec4(1.0));\n";
+                    break;
+                case MaterialNodeKind::Step: {
+                    const float32 edge =
+                        std::isfinite(node.values[0]) ? node.values[0] : 0.5f;
+                    out << "    vec4 " << prefix << "_o0 = step(vec4("
+                        << FloatLiteral(edge) << "), " << inputs[0]
+                        << ");\n";
                     break;
                 }
                 case MaterialNodeKind::Output:

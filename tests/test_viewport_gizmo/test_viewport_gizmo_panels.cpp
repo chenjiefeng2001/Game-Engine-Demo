@@ -1059,6 +1059,140 @@ TEST(SculptPanel, DecimateMeshByClusteringAndUndo) {
     EXPECT_EQ(panel.Mesh().TriangleCount(), 1u);
 }
 
+TEST(SculptPanel, GrowsAndShrinksMaskWithLockedVerticesAndUndo) {
+    namespace S = Engine::Sculpt;
+    auto makeTri = []() {
+        S::EditorSculptMesh mesh;
+        mesh.name = "MaskTri";
+        mesh.vertices = {
+            S::SculptVertex{Engine::Vec3(0.0f, 0.0f, 0.0f),
+                            Engine::Vec3(0, 1, 0), 1.0f, false},
+            S::SculptVertex{Engine::Vec3(1.0f, 0.0f, 0.0f),
+                            Engine::Vec3(0, 1, 0), 0.0f, false},
+            S::SculptVertex{Engine::Vec3(0.0f, 1.0f, 0.0f),
+                            Engine::Vec3(0, 1, 0), 0.0f, false}};
+        mesh.triangles = {0, 1, 2};
+        return mesh;
+    };
+
+    // Grow at full strength spreads vertex 0's mask onto its neighbours.
+    S::EditorSculptMesh mesh = makeTri();
+    ASSERT_TRUE(S::GrowSculptMask(mesh, 1, 1.0f));
+    EXPECT_FLOAT_EQ(mesh.vertices[0].mask, 1.0f);
+    EXPECT_FLOAT_EQ(mesh.vertices[1].mask, 1.0f);
+    EXPECT_FLOAT_EQ(mesh.vertices[2].mask, 1.0f);
+    // Partial strength blends halfway per pass: 0 -> 0.5 -> 0.75.
+    mesh = makeTri();
+    ASSERT_TRUE(S::GrowSculptMask(mesh, 1, 0.5f));
+    EXPECT_FLOAT_EQ(mesh.vertices[1].mask, 0.5f);
+    EXPECT_FLOAT_EQ(mesh.vertices[2].mask, 0.5f);
+    ASSERT_TRUE(S::GrowSculptMask(mesh, 1, 0.5f));
+    EXPECT_NEAR(mesh.vertices[1].mask, 0.75f, 1e-6f);
+    EXPECT_NEAR(mesh.vertices[2].mask, 0.75f, 1e-6f);
+
+    // Two iterations propagate across a 2-triangle diamond (0 and 3 only
+    // reach each other through vertices 1/2).
+    S::EditorSculptMesh chain;
+    chain.name = "MaskChain";
+    chain.vertices = {
+        S::SculptVertex{Engine::Vec3(0.0f, 0.0f, 0.0f), Engine::Vec3(0, 1, 0),
+                        1.0f, false},
+        S::SculptVertex{Engine::Vec3(1.0f, 0.0f, 0.0f), Engine::Vec3(0, 1, 0),
+                        0.0f, false},
+        S::SculptVertex{Engine::Vec3(0.5f, 1.0f, 0.0f), Engine::Vec3(0, 1, 0),
+                        0.0f, false},
+        S::SculptVertex{Engine::Vec3(0.5f, -1.0f, 0.0f), Engine::Vec3(0, 1, 0),
+                        0.0f, false}};
+    chain.triangles = {0, 1, 2, 2, 3, 1};
+    ASSERT_TRUE(S::GrowSculptMask(chain, 1, 1.0f));
+    EXPECT_FLOAT_EQ(chain.vertices[3].mask, 0.0f);
+    ASSERT_TRUE(S::GrowSculptMask(chain, 1, 1.0f));
+    EXPECT_FLOAT_EQ(chain.vertices[3].mask, 1.0f);
+
+    // Locked vertices neither change nor propagate their mask.
+    mesh = makeTri();
+    mesh.vertices[1].locked = true;
+    ASSERT_TRUE(S::GrowSculptMask(mesh, 1, 1.0f));
+    EXPECT_FLOAT_EQ(mesh.vertices[0].mask, 1.0f);
+    EXPECT_FLOAT_EQ(mesh.vertices[1].mask, 0.0f);
+    EXPECT_FLOAT_EQ(mesh.vertices[2].mask, 1.0f);
+    mesh = makeTri();
+    mesh.vertices[0].locked = true;
+    mesh.vertices[1].mask = 0.0f;
+    mesh.vertices[2].mask = 0.0f;
+    ASSERT_TRUE(S::GrowSculptMask(mesh, 1, 1.0f));
+    EXPECT_FLOAT_EQ(mesh.vertices[1].mask, 0.0f);
+    EXPECT_FLOAT_EQ(mesh.vertices[2].mask, 0.0f);
+
+    // Shrink contracts high masks toward the minimum unlocked neighbour.
+    mesh = makeTri();
+    mesh.vertices[2].mask = 1.0f;
+    ASSERT_TRUE(S::ShrinkSculptMask(mesh, 1, 1.0f));
+    EXPECT_FLOAT_EQ(mesh.vertices[0].mask, 0.0f);
+    EXPECT_FLOAT_EQ(mesh.vertices[1].mask, 0.0f);
+    EXPECT_FLOAT_EQ(mesh.vertices[2].mask, 0.0f);
+    mesh = makeTri();
+    mesh.vertices[2].mask = 1.0f;
+    ASSERT_TRUE(S::ShrinkSculptMask(mesh, 1, 0.5f));
+    EXPECT_FLOAT_EQ(mesh.vertices[0].mask, 0.5f);
+    EXPECT_FLOAT_EQ(mesh.vertices[2].mask, 0.5f);
+    mesh = makeTri();
+    mesh.vertices[0].locked = true;
+    mesh.vertices[2].mask = 1.0f;
+    ASSERT_TRUE(S::ShrinkSculptMask(mesh, 1, 1.0f));
+    EXPECT_FLOAT_EQ(mesh.vertices[0].mask, 1.0f);
+    EXPECT_FLOAT_EQ(mesh.vertices[2].mask, 0.0f);
+
+    // Invalid parameters/meshes reject without mutating masks.
+    mesh = makeTri();
+    EXPECT_FALSE(S::GrowSculptMask(mesh, 0, 1.0f));
+    EXPECT_FALSE(S::GrowSculptMask(mesh, -1, 1.0f));
+    EXPECT_FALSE(S::GrowSculptMask(mesh, 1, 0.0f));
+    EXPECT_FALSE(S::GrowSculptMask(mesh, 1, -0.1f));
+    EXPECT_FALSE(S::GrowSculptMask(
+        mesh, 1, std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(S::GrowSculptMask(mesh, 1, 1.5f));
+    EXPECT_FALSE(S::ShrinkSculptMask(mesh, 0, 1.0f));
+    EXPECT_FALSE(S::ShrinkSculptMask(mesh, 1, 0.0f));
+    EXPECT_FALSE(S::ShrinkSculptMask(mesh, 1, 1.5f));
+    EXPECT_FLOAT_EQ(mesh.vertices[0].mask, 1.0f);
+    EXPECT_FLOAT_EQ(mesh.vertices[1].mask, 0.0f);
+    S::EditorSculptMesh empty;
+    EXPECT_FALSE(S::GrowSculptMask(empty, 1, 1.0f));
+    EXPECT_FALSE(S::ShrinkSculptMask(empty, 1, 1.0f));
+
+    // Panel wrapper records one undo step only when the mask changes.
+    S::SculptPanel panel;
+    panel.Mesh() = makeTri();
+    const size_t undoStart = panel.UndoDepth();
+    ASSERT_TRUE(panel.GrowMask(1, 1.0f));
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[1].mask, 1.0f);
+    EXPECT_EQ(panel.UndoDepth(), undoStart + 1u);
+    ASSERT_TRUE(panel.GrowMask(1, 1.0f)); // no-op change
+    EXPECT_EQ(panel.UndoDepth(), undoStart + 1u);
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[1].mask, 0.0f);
+    ASSERT_TRUE(panel.Redo());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[1].mask, 1.0f);
+    EXPECT_FALSE(panel.GrowMask(0, 1.0f));
+    EXPECT_EQ(panel.UndoDepth(), undoStart + 1u);
+
+    S::SculptPanel shrinkPanel;
+    S::EditorSculptMesh shrinkMesh = makeTri();
+    shrinkMesh.vertices[2].mask = 1.0f;
+    shrinkPanel.Mesh() = shrinkMesh;
+    const size_t shrinkStart = shrinkPanel.UndoDepth();
+    ASSERT_TRUE(shrinkPanel.ShrinkMask(1, 1.0f));
+    EXPECT_FLOAT_EQ(shrinkPanel.Mesh().vertices[0].mask, 0.0f);
+    EXPECT_FLOAT_EQ(shrinkPanel.Mesh().vertices[2].mask, 0.0f);
+    EXPECT_EQ(shrinkPanel.UndoDepth(), shrinkStart + 1u);
+    ASSERT_TRUE(shrinkPanel.Undo());
+    EXPECT_FLOAT_EQ(shrinkPanel.Mesh().vertices[0].mask, 1.0f);
+    EXPECT_FLOAT_EQ(shrinkPanel.Mesh().vertices[2].mask, 1.0f);
+    EXPECT_FALSE(shrinkPanel.ShrinkMask(1, 0.0f));
+    EXPECT_EQ(shrinkPanel.UndoDepth(), shrinkStart);
+}
+
 TEST(EditorPanelSelectionBinding, SyncTargetTracksSelection) {
     using Engine::Mesh;
     Engine::MaterialGraphPanel materialPanel;
