@@ -8361,6 +8361,77 @@ TEST(EditorSculptBrush, CreaseBrushPullsInwardAndRespectsLockMask) {
     EXPECT_NEAR(mesh.vertices[4].position.z, 0.0f, 1e-5f);
 }
 
+TEST(EditorSculptBrush, InvertedBrushAndMaskErase) {
+    namespace S = Engine::Sculpt;
+    S::EditorSculptMesh draw;
+    draw.vertices = {
+        S::SculptVertex{Engine::Vec3(0, 0, 0), Engine::Vec3(0, 0, 1), 0.0f,
+                        false}};
+    S::SculptBrushParams params;
+    params.type = S::SculptBrushType::Draw;
+    params.center = Engine::Vec3(0, 0, 0);
+    params.radius = 1.0f;
+    params.strength = 0.5f;
+    // Positive strength raises along the normal.
+    S::ApplySculptBrush(draw, params);
+    EXPECT_NEAR(draw.vertices[0].position.z, 0.5f, 1e-5f);
+    // Negative strength pulls against the normal.
+    draw.vertices[0].position = Engine::Vec3(0, 0, 0);
+    params.strength = -0.5f;
+    S::ApplySculptBrush(draw, params);
+    EXPECT_NEAR(draw.vertices[0].position.z, -0.5f, 1e-5f);
+
+    // Pinch inverts to expand away from the center.
+    S::EditorSculptMesh pinch;
+    pinch.vertices = {
+        S::SculptVertex{Engine::Vec3(0.5f, 0, 0), Engine::Vec3(0, 0, 1),
+                        0.0f, false}};
+    S::SculptBrushParams pinchParams;
+    pinchParams.type = S::SculptBrushType::Pinch;
+    pinchParams.center = Engine::Vec3(0, 0, 0);
+    pinchParams.radius = 2.0f;
+    pinchParams.strength = 0.5f;
+    pinchParams.falloff = 1.0f;
+    S::ApplySculptBrush(pinch, pinchParams);
+    // dist=0.5, f=(1-0.5/2)=0.75, amount=0.5*0.75=0.375, move=-0.5*0.375*0.1.
+    EXPECT_NEAR(pinch.vertices[0].position.x, 0.48125f, 1e-5f);
+    const float pinched = pinch.vertices[0].position.x;
+    pinch.vertices[0].position = Engine::Vec3(0.5f, 0, 0);
+    pinchParams.strength = -0.5f;
+    S::ApplySculptBrush(pinch, pinchParams);
+    EXPECT_GT(pinch.vertices[0].position.x, pinched);
+
+    // Mask brush: negative strength erases the mask (clamped to 0..1).
+    S::EditorSculptMesh mask;
+    mask.vertices = {
+        S::SculptVertex{Engine::Vec3(0, 0, 0), Engine::Vec3(0, 0, 1), 0.8f,
+                        false}};
+    S::SculptBrushParams maskParams;
+    maskParams.type = S::SculptBrushType::Mask;
+    maskParams.center = Engine::Vec3(0, 0, 0);
+    maskParams.radius = 1.0f;
+    maskParams.strength = -0.5f;
+    maskParams.falloff = 1.0f;
+    S::ApplySculptBrush(mask, maskParams);
+    EXPECT_NEAR(mask.vertices[0].mask, 0.3f, 1e-5f);
+    S::ApplySculptBrush(mask, maskParams);
+    EXPECT_NEAR(mask.vertices[0].mask, 0.0f, 1e-5f); // clamped
+    // Zero strength does nothing; NaN strength is rejected without change.
+    mask.vertices[0].mask = 0.5f;
+    maskParams.strength = 0.0f;
+    S::ApplySculptBrush(mask, maskParams);
+    EXPECT_FLOAT_EQ(mask.vertices[0].mask, 0.5f);
+    maskParams.strength =
+        std::numeric_limits<float>::quiet_NaN();
+    S::ApplySculptBrush(mask, maskParams);
+    EXPECT_FLOAT_EQ(mask.vertices[0].mask, 0.5f);
+    maskParams.strength = 0.5f;
+    maskParams.falloff =
+        std::numeric_limits<float>::quiet_NaN();
+    S::ApplySculptBrush(mask, maskParams);
+    EXPECT_FLOAT_EQ(mask.vertices[0].mask, 0.5f);
+}
+
 TEST(EditorSculptSerialization, RoundTripsMesh) {
     namespace S = Engine::Sculpt;
     S::EditorSculptMesh mesh;

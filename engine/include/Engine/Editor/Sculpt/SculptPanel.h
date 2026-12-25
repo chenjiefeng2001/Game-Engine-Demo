@@ -48,6 +48,7 @@ namespace Sculpt {
         std::shared_ptr<Engine::Mesh> m_SelectedMesh;
         std::string m_SelectedName;
         SculptBrushParams m_Brush;
+        bool m_InvertBrush = false;
         SculptStroke m_Stroke;
         char m_FilePath[260] = "sculpt_mesh.json";
         bool m_StatusOk = true;
