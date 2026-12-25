@@ -162,6 +162,38 @@ namespace Sculpt {
         return target->IsValid();
     }
 
+    bool SculptPanel::ImportSelectedMesh() {
+        if (!m_SelectedMesh || !m_SelectedMesh->IsValid()) return false;
+        EditorSculptMesh imported;
+        imported.name =
+            m_SelectedName.empty() ? "SelectedMesh" : m_SelectedName;
+        imported.triangles = m_SelectedMesh->GetIndices();
+        for (const Vertex3D& vertex : m_SelectedMesh->GetVertices()) {
+            SculptVertex sculptVertex;
+            sculptVertex.position = vertex.position;
+            sculptVertex.normal = vertex.normal;
+            sculptVertex.mask = 0.0f;
+            sculptVertex.locked = false;
+            imported.vertices.push_back(sculptVertex);
+        }
+        ComputeSculptNormals(imported);
+        if (!imported.IsValid()) return false;
+        EditorSculptMesh before = m_Mesh;
+        m_Mesh = std::move(imported);
+        RecordUndoIfChanged(before);
+        return true;
+    }
+
+    bool SculptPanel::LoadMeshFile(const std::string& path) {
+        EditorSculptMesh loaded;
+        if (!LoadSculptMeshFromFile(path, loaded) || !loaded.IsValid())
+            return false;
+        EditorSculptMesh before = m_Mesh;
+        m_Mesh = std::move(loaded);
+        RecordUndoIfChanged(before);
+        return true;
+    }
+
     bool SculptPanel::ApplySculptDab(const Vec3& center) {
         if (!IsFiniteVec3(center) || !IsValidSculptBrush(m_Brush))
             return false;
@@ -346,25 +378,10 @@ namespace Sculpt {
         }
         ImGui::SameLine();
         if (ImGui::Button("Load Selected Mesh")) {
-            if (m_SelectedMesh && m_SelectedMesh->IsValid()) {
-                m_Mesh.vertices.clear();
-                m_Mesh.triangles.clear();
-                m_Mesh.name = m_SelectedName.empty() ? "SelectedMesh"
-                                                     : m_SelectedName;
-                for (const Vertex3D& v : m_SelectedMesh->GetVertices()) {
-                    SculptVertex sv;
-                    sv.position = v.position;
-                    sv.normal = v.normal;
-                    sv.mask = 0.0f;
-                    sv.locked = false;
-                    m_Mesh.vertices.push_back(sv);
-                }
-                m_Mesh.triangles = m_SelectedMesh->GetIndices();
-                ComputeSculptNormals(m_Mesh);
+            if (ImportSelectedMesh())
                 SetStatus(true, "Selected mesh imported.", "");
-            } else {
+            else
                 SetStatus(false, "", "No valid selected mesh.");
-            }
         }
         ImGui::SameLine();
         if (ImGui::Button("Apply To Selected Mesh")) {
@@ -384,13 +401,10 @@ namespace Sculpt {
         }
         ImGui::SameLine();
         if (ImGui::Button("Load")) {
-            EditorSculptMesh loaded;
-            if (LoadSculptMeshFromFile(m_FilePath, loaded) &&
-                (m_Mesh = loaded, true)) {
+            if (LoadMeshFile(m_FilePath))
                 SetStatus(true, "Mesh loaded.", "");
-            } else {
+            else
                 SetStatus(false, "", "Load failed.");
-            }
         }
         ImGui::Separator();
         ImGui::InputFloat3("Brush Center", m_BrushCenter);

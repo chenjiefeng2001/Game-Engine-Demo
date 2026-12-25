@@ -13790,6 +13790,63 @@ TEST(SculptPanel, ApplyToSelectedMesh) {
     EXPECT_FALSE(untouched.IsValid());
 }
 
+TEST(SculptPanel, ImportSelectedMeshAndLoadFileUndo) {
+    namespace S = Engine::Sculpt;
+    S::SculptPanel panel;
+    // No bound scene mesh -> reject.
+    EXPECT_FALSE(panel.ImportSelectedMesh());
+
+    std::vector<Engine::Vertex3D> verts(3);
+    verts[0].position = Engine::Vec3(0, 1, 2);
+    verts[1].position = Engine::Vec3(3, 4, 5);
+    verts[2].position = Engine::Vec3(6, 7, 8);
+    for (Engine::Vertex3D& v : verts) v.normal = Engine::Vec3(0, 0, 1);
+    auto scene = std::make_shared<Engine::Mesh>(verts,
+                                                std::vector<uint32>{0, 1, 2});
+    ASSERT_TRUE(scene->IsValid());
+    ASSERT_TRUE(panel.SyncTarget(scene, "TriObj"));
+
+    // Import replaces the sculpt mesh and records one undo step.
+    const size_t undoBefore = panel.UndoDepth();
+    ASSERT_TRUE(panel.ImportSelectedMesh());
+    EXPECT_EQ(panel.Mesh().name, "TriObj");
+    ASSERT_EQ(panel.Mesh().vertices.size(), 3u);
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.x, 0.0f);
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[1].position.y, 4.0f);
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[2].position.z, 8.0f);
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].mask, 0.0f);
+    EXPECT_FALSE(panel.Mesh().vertices[0].locked);
+    EXPECT_TRUE(panel.Mesh().IsValid());
+    EXPECT_EQ(panel.UndoDepth(), undoBefore + 1u);
+    // Undo restores the default sculpt triangle; redo re-imports.
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.x, -1.0f);
+    EXPECT_EQ(panel.Mesh().name, "SculptMesh");
+    ASSERT_TRUE(panel.Redo());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.x, 0.0f);
+
+    // Importing the same mesh again leaves the undo history untouched.
+    ASSERT_TRUE(panel.ImportSelectedMesh());
+    EXPECT_EQ(panel.UndoDepth(), undoBefore + 1u);
+
+    // File load: save the current sculpt mesh, perturb it, load it back.
+    const std::string path = "sculpt_panel_load_test.json";
+    ASSERT_TRUE(S::SaveSculptMeshToFile(panel.Mesh(), path));
+    ASSERT_TRUE(panel.ApplySculptDab(Engine::Vec3(0, 1, 2)));
+    const Engine::Vec3 moved = panel.Mesh().vertices[0].position;
+    EXPECT_NE(moved.y, 1.0f);
+    // Invalid path rejects without changing the mesh.
+    EXPECT_FALSE(panel.LoadMeshFile("sculpt_missing_file_xyz.json"));
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.y, moved.y);
+    // Valid file restores the saved mesh and records one undo step.
+    const size_t undoBeforeLoad = panel.UndoDepth();
+    ASSERT_TRUE(panel.LoadMeshFile(path));
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.y, 1.0f);
+    EXPECT_EQ(panel.UndoDepth(), undoBeforeLoad + 1u);
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.y, moved.y);
+}
+
 TEST(EditorPanelSelectionBinding, SyncTargetTracksSelection) {
     using Engine::Mesh;
     Engine::MaterialGraphPanel materialPanel;
