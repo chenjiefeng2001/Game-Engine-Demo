@@ -60,6 +60,17 @@ namespace Rig {
         /// selected, the document is empty/invalid, the brush parameters
         /// are non-finite or out of range, or the stroke changes no weight.
         bool PaintSelectedBoneWeightsAt(const Vec3& center);
+        /// Returns the normalized 0..1 per-vertex heatmap of the selected
+        /// bone's weight (same rig-index mapping as the weight brush).
+        /// Empty when no bone is selected, the document is invalid or the
+        /// selected bone's index is outside the document's bone count.
+        std::vector<float32> SelectedBoneWeightHeatmap() const;
+        /// Sets one influence slot (0..3) of a skin vertex to a rig bone
+        /// index and weight, then normalizes that vertex. Rejects invalid
+        /// documents, out-of-range vertex/slot/bone index, non-finite or
+        /// negative weights and invalid results without touching the skin.
+        bool SetSkinVertexInfluence(size_t vertexIndex, uint32 slot,
+                                    uint32 boneIndex, float32 weight);
         bool SelectBone(uint32 boneId);
         uint32 SelectedBoneId() const { return m_SelectedBoneId; }
         /// Renames the selected bone using the Bone Name input's text.
@@ -95,6 +106,10 @@ namespace Rig {
         uint32 m_SelectedBoneId = 0;
         SkinWeightBrushParams m_WeightBrush;
         float m_BrushCenter[3] = {0.0f, 0.0f, 0.0f};
+        int m_InfluenceVertex = 0;
+        int m_InfluenceSlot = 0;
+        int m_InfluenceBone = 0;
+        float m_InfluenceWeight = 0.5f;
         char m_BoneName[64] = "Bone";
         char m_FilePath[260] = "rig_skin.json";
         char m_SkinFilePath[260] = "rig_skin_weights.json";

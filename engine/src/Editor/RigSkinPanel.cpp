@@ -186,6 +186,32 @@ namespace Rig {
         return true;
     }
 
+    std::vector<float32> RigSkinPanel::SelectedBoneWeightHeatmap() const {
+        if (m_SelectedBoneId == 0u || !m_Skin.IsValid()) return {};
+        const int32 boneIndex = FindRigBoneIndex(m_Rig, m_SelectedBoneId);
+        if (boneIndex < 0 ||
+            static_cast<uint32>(boneIndex) >= m_Skin.boneCount)
+            return {};
+        return ComputeSkinWeightHeatmap(m_Skin,
+                                        static_cast<uint32>(boneIndex));
+    }
+
+    bool RigSkinPanel::SetSkinVertexInfluence(size_t vertexIndex, uint32 slot,
+                                              uint32 boneIndex,
+                                              float32 weight) {
+        if (!m_Skin.IsValid() || m_Skin.boneCount == 0 ||
+            boneIndex >= m_Skin.boneCount)
+            return false;
+        EditorSkinWeightDocument working = m_Skin;
+        if (!SetSkinInfluence(working, vertexIndex, slot, boneIndex, weight))
+            return false;
+        if (!working.IsValid()) return false;
+        m_Skin = std::move(working);
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
     bool RigSkinPanel::EvaluatePoseSkinning() {
         std::vector<Mat4> world;
         std::vector<Mat4> skinning;
@@ -453,6 +479,35 @@ namespace Rig {
                 SetStatus(true, "Bone weights painted.", "");
             else
                 SetStatus(false, "", "Paint weights failed.");
+        }
+        ImGui::Separator();
+        ImGui::Text("Selected Bone Heatmap");
+        const std::vector<float32> heatmap = SelectedBoneWeightHeatmap();
+        if (heatmap.empty()) {
+            ImGui::TextDisabled("Select a bone to preview weights.");
+        } else {
+            size_t weighted = 0u;
+            for (float32 value : heatmap)
+                if (value > 0.0f) ++weighted;
+            ImGui::Text("Weighted Vertices: %zu / %zu", weighted,
+                        heatmap.size());
+        }
+        ImGui::Separator();
+        ImGui::Text("Vertex Influence");
+        ImGui::InputInt("Vertex Index", &m_InfluenceVertex);
+        ImGui::InputInt("Slot", &m_InfluenceSlot);
+        ImGui::InputInt("Bone Index", &m_InfluenceBone);
+        ImGui::InputFloat("Weight", &m_InfluenceWeight, 0.05f, 0.0f, "%.2f");
+        if (ImGui::Button("Set Vertex Influence")) {
+            if (m_InfluenceVertex >= 0 && m_InfluenceSlot >= 0 &&
+                m_InfluenceBone >= 0 &&
+                SetSkinVertexInfluence(static_cast<size_t>(m_InfluenceVertex),
+                                       static_cast<uint32>(m_InfluenceSlot),
+                                       static_cast<uint32>(m_InfluenceBone),
+                                       m_InfluenceWeight))
+                SetStatus(true, "Vertex influence set.", "");
+            else
+                SetStatus(false, "", "Set vertex influence failed.");
         }
         ImGui::EndChild();
     }
