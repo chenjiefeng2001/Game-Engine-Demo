@@ -57,7 +57,82 @@ namespace Sculpt {
             point.brush.center = center;
             return point;
         }
+        bool SculptMeshesEqual(const EditorSculptMesh& a,
+                               const EditorSculptMesh& b) {
+            if (a.triangles != b.triangles) return false;
+            if (a.vertices.size() != b.vertices.size()) return false;
+            for (size_t i = 0; i < a.vertices.size(); ++i) {
+                const SculptVertex& va = a.vertices[i];
+                const SculptVertex& vb = b.vertices[i];
+                if (va.position.x != vb.position.x ||
+                    va.position.y != vb.position.y ||
+                    va.position.z != vb.position.z ||
+                    va.normal.x != vb.normal.x ||
+                    va.normal.y != vb.normal.y ||
+                    va.normal.z != vb.normal.z || va.mask != vb.mask ||
+                    va.locked != vb.locked)
+                    return false;
+            }
+            return true;
+        }
     } // namespace
+
+    void SculptPanel::PushUndo(EditorSculptMesh snapshot) {
+        m_UndoStack.push_back(std::move(snapshot));
+        while (m_UndoStack.size() > kMaxUndoDepth) m_UndoStack.pop_front();
+        m_RedoStack.clear();
+    }
+
+    void SculptPanel::RecordUndoIfChanged(EditorSculptMesh& before) {
+        if (!SculptMeshesEqual(before, m_Mesh)) PushUndo(std::move(before));
+    }
+
+    bool SculptPanel::Undo() {
+        if (m_UndoStack.empty()) return false;
+        m_RedoStack.push_back(m_Mesh);
+        m_Mesh = m_UndoStack.back();
+        m_UndoStack.pop_back();
+        return true;
+    }
+
+    bool SculptPanel::Redo() {
+        if (m_RedoStack.empty()) return false;
+        m_UndoStack.push_back(m_Mesh);
+        while (m_UndoStack.size() > kMaxUndoDepth) m_UndoStack.pop_front();
+        m_Mesh = m_RedoStack.back();
+        m_RedoStack.pop_back();
+        return true;
+    }
+
+    bool SculptPanel::SmoothMesh(int iterations) {
+        if (iterations <= 0) return false;
+        EditorSculptMesh before = m_Mesh;
+        if (!SmoothSculptMesh(m_Mesh, iterations)) return false;
+        RecordUndoIfChanged(before);
+        return true;
+    }
+
+    bool SculptPanel::ClearMask() {
+        EditorSculptMesh before = m_Mesh;
+        if (!ClearSculptMask(m_Mesh)) return false;
+        RecordUndoIfChanged(before);
+        return true;
+    }
+
+    bool SculptPanel::InvertMask() {
+        EditorSculptMesh before = m_Mesh;
+        if (!InvertSculptMask(m_Mesh)) return false;
+        RecordUndoIfChanged(before);
+        return true;
+    }
+
+    bool SculptPanel::BlurMask(int iterations) {
+        if (iterations <= 0) return false;
+        EditorSculptMesh before = m_Mesh;
+        if (!BlurSculptMask(m_Mesh, iterations)) return false;
+        RecordUndoIfChanged(before);
+        return true;
+    }
 
     bool SculptPanel::ApplySculptDab(const Vec3& center) {
         if (!IsFiniteVec3(center) || !IsValidSculptBrush(m_Brush))
@@ -72,6 +147,7 @@ namespace Sculpt {
             m_Mesh = std::move(before);
             return false;
         }
+        RecordUndoIfChanged(before);
         return true;
     }
 
@@ -97,6 +173,7 @@ namespace Sculpt {
             m_Mesh = std::move(before);
             return false;
         }
+        RecordUndoIfChanged(before);
         return true;
     }
 
@@ -177,6 +254,20 @@ namespace Sculpt {
     }
 
     void SculptPanel::DrawToolbar() {
+        ImGui::BeginDisabled(!CanUndo());
+        if (ImGui::Button("Undo")) {
+            if (Undo()) SetStatus(true, "Undo applied.", "");
+            else SetStatus(false, "", "Undo failed.");
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!CanRedo());
+        if (ImGui::Button("Redo")) {
+            if (Redo()) SetStatus(true, "Redo applied.", "");
+            else SetStatus(false, "", "Redo failed.");
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
         const char* types[] = {"Draw", "Inflate", "Smooth", "Pinch",
                                "Flatten", "Grab", "Clay", "Scrape", "Mask",
                                "Crease"};
@@ -207,22 +298,22 @@ namespace Sculpt {
         }
         ImGui::SameLine();
         if (ImGui::Button("Smooth Mesh")) {
-            if (SmoothSculptMesh(m_Mesh, 1)) SetStatus(true, "Mesh smoothed.", "");
+            if (SmoothMesh(1)) SetStatus(true, "Mesh smoothed.", "");
             else SetStatus(false, "", "Smooth failed.");
         }
         ImGui::SameLine();
         if (ImGui::Button("Clear Mask")) {
-            if (ClearSculptMask(m_Mesh)) SetStatus(true, "Mask cleared.", "");
+            if (ClearMask()) SetStatus(true, "Mask cleared.", "");
             else SetStatus(false, "", "Clear mask failed.");
         }
         ImGui::SameLine();
         if (ImGui::Button("Invert Mask")) {
-            if (InvertSculptMask(m_Mesh)) SetStatus(true, "Mask inverted.", "");
+            if (InvertMask()) SetStatus(true, "Mask inverted.", "");
             else SetStatus(false, "", "Invert mask failed.");
         }
         ImGui::SameLine();
         if (ImGui::Button("Blur Mask")) {
-            if (BlurSculptMask(m_Mesh, 1)) SetStatus(true, "Mask blurred.", "");
+            if (BlurMask(1)) SetStatus(true, "Mask blurred.", "");
             else SetStatus(false, "", "Blur mask failed.");
         }
         ImGui::SameLine();
