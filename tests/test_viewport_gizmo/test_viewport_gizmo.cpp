@@ -9619,6 +9619,48 @@ TEST(RigSkinPanel, AddChildBoneAndReparent) {
     EXPECT_TRUE(panel.Rig().IsValid());
 }
 
+TEST(RigSkinPanel, OffsetBoneRotation) {
+    namespace R = Engine::Rig;
+    R::RigSkinPanel panel;
+    const uint32 rootId = panel.Rig().bones.front().id;
+    ASSERT_NE(rootId, 0u);
+
+    // Additive Euler rotation offsets accumulate on the local pose.
+    ASSERT_TRUE(
+        panel.OffsetBoneRotation(rootId, Engine::Vec3(0.1f, 0.2f, 0.3f)));
+    EXPECT_NEAR(panel.Rig().bones[0].localPose.rotation.x, 0.1f, 1e-6f);
+    EXPECT_NEAR(panel.Rig().bones[0].localPose.rotation.y, 0.2f, 1e-6f);
+    EXPECT_NEAR(panel.Rig().bones[0].localPose.rotation.z, 0.3f, 1e-6f);
+    ASSERT_TRUE(panel.OffsetBoneRotation(rootId,
+                                         Engine::Vec3(0.0f, -0.05f, 0.0f)));
+    EXPECT_NEAR(panel.Rig().bones[0].localPose.rotation.y, 0.15f, 1e-5f);
+    // Translation and scale are untouched.
+    EXPECT_FLOAT_EQ(panel.Rig().bones[0].localPose.translation.x, 0.0f);
+    EXPECT_FLOAT_EQ(panel.Rig().bones[0].localPose.scale.x, 1.0f);
+
+    // Rotation clears stale pose evaluation state.
+    ASSERT_TRUE(panel.EvaluatePoseSkinning());
+    ASSERT_TRUE(panel.HasPoseEvaluation());
+    ASSERT_TRUE(
+        panel.OffsetBoneRotation(rootId, Engine::Vec3(0.0f, 0.5f, 0.0f)));
+    EXPECT_FALSE(panel.HasPoseEvaluation());
+    EXPECT_TRUE(panel.DeformedPositions().empty());
+
+    // Invalid inputs reject and leave the current pose untouched.
+    const Engine::Vec3 before = panel.Rig().bones[0].localPose.rotation;
+    EXPECT_FALSE(panel.OffsetBoneRotation(9999u, Engine::Vec3(0.1f, 0, 0)));
+    EXPECT_FALSE(panel.OffsetBoneRotation(
+        rootId,
+        Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0)));
+    EXPECT_FALSE(panel.OffsetBoneRotation(
+        rootId,
+        Engine::Vec3(0, std::numeric_limits<float>::infinity(), 0)));
+    EXPECT_FLOAT_EQ(panel.Rig().bones[0].localPose.rotation.x, before.x);
+    EXPECT_FLOAT_EQ(panel.Rig().bones[0].localPose.rotation.y, before.y);
+    EXPECT_FLOAT_EQ(panel.Rig().bones[0].localPose.rotation.z, before.z);
+    EXPECT_TRUE(panel.Rig().IsValid());
+}
+
 TEST(EditorSculptMesh, ValidatesAndComputesNormals) {
     namespace S = Engine::Sculpt;
     S::EditorSculptMesh mesh;
