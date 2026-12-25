@@ -1909,6 +1909,146 @@ TEST(AnimationTimelinePanel, JumpsToPreviousNextKeyframesAndMarkers) {
     EXPECT_FALSE(panel.IsPlaying());
 }
 
+TEST(EditorAnimationMarkers, CollectsEventsCrossedInDirection) {
+    using namespace Engine;
+    namespace A = Engine::Animation;
+    const std::vector<A::EditorAnimationEvent> events = {
+        A::EditorAnimationEvent{4u, 2.0f, "D", ""},
+        A::EditorAnimationEvent{3u, 1.0f, "C", ""},
+        A::EditorAnimationEvent{1u, 0.5f, "A", ""},
+        A::EditorAnimationEvent{2u, 1.0f, "B", ""}};
+    std::vector<A::EditorAnimationEvent> out;
+    ASSERT_TRUE(A::CollectEditorAnimationEventsCrossed(events, 0.5f, 1.0f,
+                                                       out));
+    ASSERT_EQ(out.size(), 2u);
+    EXPECT_EQ(out[0].name, "B");
+    EXPECT_EQ(out[1].name, "C");
+    ASSERT_TRUE(A::CollectEditorAnimationEventsCrossed(events, 0.0f, 0.5f,
+                                                       out));
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_EQ(out[0].name, "A");
+    ASSERT_TRUE(A::CollectEditorAnimationEventsCrossed(events, 1.0f, 2.0f,
+                                                       out));
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_EQ(out[0].name, "D");
+    ASSERT_TRUE(A::CollectEditorAnimationEventsCrossed(events, 2.0f, 0.5f,
+                                                       out));
+    ASSERT_EQ(out.size(), 3u);
+    EXPECT_EQ(out[0].name, "A");
+    EXPECT_EQ(out[1].name, "B");
+    EXPECT_EQ(out[2].name, "C");
+    out = {A::EditorAnimationEvent{9u, 9.0f, "Keep", ""}};
+    ASSERT_TRUE(A::CollectEditorAnimationEventsCrossed(events, 1.0f, 1.0f,
+                                                       out));
+    EXPECT_TRUE(out.empty());
+    out = {A::EditorAnimationEvent{9u, 9.0f, "Keep", ""}};
+    EXPECT_FALSE(A::CollectEditorAnimationEventsCrossed(
+        events, std::numeric_limits<float32>::quiet_NaN(), 1.0f, out));
+    EXPECT_FALSE(A::CollectEditorAnimationEventsCrossed(
+        events, 0.0f, std::numeric_limits<float32>::infinity(), out));
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_EQ(out[0].name, "Keep");
+}
+
+TEST(AnimationTimelinePanel, DispatchesEventsDuringOnceLoopPingPongAndRange) {
+    using namespace Engine;
+    namespace A = Engine::Animation;
+    // Once: events fire when crossed, including the exact arrival endpoint.
+    A::AnimationTimelinePanel once;
+    once.State().Timeline().duration = 4.0f;
+    ASSERT_NE(once.State().AddEvent(1.0f, "E1"), 0u);
+    ASSERT_NE(once.State().AddEvent(2.5f, "E2"), 0u);
+    std::vector<std::string> fired;
+    once.SetAnimationEventCallback(
+        [&](const A::EditorAnimationEvent& event) {
+            fired.push_back(event.name);
+        });
+    ASSERT_TRUE(once.SetPlayhead(0.0f));
+    ASSERT_TRUE(once.TogglePlayback());
+    ASSERT_TRUE(once.AdvancePlayback(0.5f));
+    EXPECT_TRUE(fired.empty());
+    ASSERT_TRUE(once.AdvancePlayback(0.75f));
+    ASSERT_EQ(fired.size(), 1u);
+    EXPECT_EQ(fired[0], "E1");
+    fired.clear();
+    ASSERT_TRUE(once.AdvancePlayback(0.25f));
+    EXPECT_TRUE(fired.empty());
+    ASSERT_TRUE(once.AdvancePlayback(1.0f));
+    ASSERT_EQ(fired.size(), 1u);
+    EXPECT_EQ(fired[0], "E2");
+    fired.clear();
+    ASSERT_TRUE(once.AdvancePlayback(2.0f));
+    EXPECT_TRUE(fired.empty());
+    EXPECT_FALSE(once.IsPlaying());
+
+    // Loop: events fire across wrap, including boundary events at start.
+    A::AnimationTimelinePanel loop;
+    loop.State().Timeline().duration = 4.0f;
+    ASSERT_NE(loop.State().AddEvent(0.0f, "Start"), 0u);
+    ASSERT_NE(loop.State().AddEvent(0.5f, "A"), 0u);
+    ASSERT_NE(loop.State().AddEvent(3.5f, "B"), 0u);
+    std::vector<std::string> loopFired;
+    loop.SetAnimationEventCallback(
+        [&](const A::EditorAnimationEvent& event) {
+            loopFired.push_back(event.name);
+        });
+    ASSERT_TRUE(loop.SetLoopMode(AnimationLoopMode::Loop));
+    ASSERT_TRUE(loop.SetPlayhead(0.0f));
+    ASSERT_TRUE(loop.TogglePlayback());
+    ASSERT_TRUE(loop.AdvancePlayback(0.5f));
+    ASSERT_EQ(loopFired, (std::vector<std::string>{"A"}));
+    loopFired.clear();
+    ASSERT_TRUE(loop.AdvancePlayback(3.0f));
+    ASSERT_EQ(loopFired, (std::vector<std::string>{"B"}));
+    loopFired.clear();
+    ASSERT_TRUE(loop.AdvancePlayback(0.5f));
+    EXPECT_NEAR(loop.Playhead(), 0.0f, 1e-6f);
+    ASSERT_EQ(loopFired, (std::vector<std::string>{"Start"}));
+    loopFired.clear();
+    ASSERT_TRUE(loop.AdvancePlayback(0.75f));
+    ASSERT_EQ(loopFired, (std::vector<std::string>{"A"}));
+
+    // PingPong: a reflected segment fires events crossed backward once.
+    A::AnimationTimelinePanel ping;
+    ping.State().Timeline().duration = 2.0f;
+    ASSERT_NE(ping.State().AddEvent(1.6f, "Back"), 0u);
+    std::vector<std::string> pingFired;
+    ping.SetAnimationEventCallback(
+        [&](const A::EditorAnimationEvent& event) {
+            pingFired.push_back(event.name);
+        });
+    ASSERT_TRUE(ping.SetLoopMode(AnimationLoopMode::PingPong));
+    ASSERT_TRUE(ping.SetPlayhead(1.8f));
+    ASSERT_TRUE(ping.TogglePlayback());
+    ASSERT_TRUE(ping.AdvancePlayback(0.7f));
+    EXPECT_NEAR(ping.Playhead(), 1.5f, 1e-6f);
+    ASSERT_EQ(pingFired, (std::vector<std::string>{"Back"}));
+
+    // Playback range filters out events outside [start, end].
+    A::AnimationTimelinePanel ranged;
+    ranged.State().Timeline().duration = 4.0f;
+    ASSERT_NE(ranged.State().AddEvent(0.5f, "OutLow"), 0u);
+    ASSERT_NE(ranged.State().AddEvent(1.5f, "In"), 0u);
+    ASSERT_NE(ranged.State().AddEvent(3.0f, "OutHigh"), 0u);
+    std::vector<std::string> rangeFired;
+    ranged.SetAnimationEventCallback(
+        [&](const A::EditorAnimationEvent& event) {
+            rangeFired.push_back(event.name);
+        });
+    ASSERT_TRUE(ranged.SetPlaybackRange(1.0f, 2.0f));
+    ASSERT_TRUE(ranged.SetPlayhead(1.0f));
+    ASSERT_TRUE(ranged.TogglePlayback());
+    ASSERT_TRUE(ranged.AdvancePlayback(1.0f));
+    EXPECT_FALSE(ranged.IsPlaying());
+    ASSERT_EQ(rangeFired, (std::vector<std::string>{"In"}));
+
+    // Clearing the callback is safe during subsequent playback.
+    ranged.SetAnimationEventCallback({});
+    ASSERT_TRUE(ranged.SetPlayhead(1.0f));
+    ASSERT_TRUE(ranged.TogglePlayback());
+    ASSERT_TRUE(ranged.AdvancePlayback(0.5f));
+}
+
 TEST(EditorAnimationSampling, AdvancesPlayheadInsideRange) {
     using namespace Engine;
     namespace A = Engine::Animation;

@@ -111,5 +111,37 @@ namespace Animation {
         return result;
     }
 
+    /// Collects events crossed while moving from @p fromTime to @p toTime:
+    /// forward motion (toTime > fromTime) selects `fromTime < time <= toTime`;
+    /// backward motion selects `toTime <= time < fromTime` (arrival included,
+    /// departure excluded). Results are sorted by time then id. Invalid
+    /// non-finite inputs or ordering return false and leave @p outEvents
+    /// untouched; equal times produce an empty success.
+    inline bool CollectEditorAnimationEventsCrossed(
+        const std::vector<EditorAnimationEvent>& events, float32 fromTime,
+        float32 toTime, std::vector<EditorAnimationEvent>& outEvents) {
+        if (!std::isfinite(fromTime) || !std::isfinite(toTime)) return false;
+        std::vector<EditorAnimationEvent> result;
+        if (toTime > fromTime) {
+            for (const EditorAnimationEvent& event : events) {
+                if (event.time > fromTime && event.time <= toTime)
+                    result.push_back(event);
+            }
+        } else if (toTime < fromTime) {
+            for (const EditorAnimationEvent& event : events) {
+                if (event.time >= toTime && event.time < fromTime)
+                    result.push_back(event);
+            }
+        }
+        std::sort(result.begin(), result.end(),
+                  [](const EditorAnimationEvent& a,
+                     const EditorAnimationEvent& b) {
+                      if (a.time != b.time) return a.time < b.time;
+                      return a.id < b.id;
+                  });
+        outEvents = std::move(result);
+        return true;
+    }
+
 } // namespace Animation
 } // namespace Engine
