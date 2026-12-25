@@ -12,6 +12,7 @@
 #include "Engine/Editor/Animation/EditorAnimationTangents.h"
 
 #include <imgui.h>
+#include <array>
 #include <string>
 
 namespace Engine {
@@ -43,6 +44,13 @@ namespace Animation {
         /// Adds a named range [start, end] to the timeline. Rejects empty
         /// names, non-finite values and start > end.
         bool AddRangeFromInputs(const std::string& name, float start, float end);
+        /// Moves the selected keyframe to @p newTime via the timeline state.
+        /// Rejects when no keyframe is selected or the move fails.
+        bool MoveSelectedKeyframe(float32 newTime);
+        /// Sets the selected keyframe's value components via the timeline
+        /// state. Rejects when no keyframe is selected or any used component
+        /// is non-finite.
+        bool SetSelectedKeyframeValue(const std::array<float32, 4>& value);
 
     private:
         void DrawToolbar();
@@ -61,6 +69,8 @@ namespace Animation {
         float m_Playhead = 0.0f;
         float m_NewKeyTime = 0.0f;
         float m_NewKeyValue = 0.0f;
+        float m_KeyMoveTime = 0.0f;
+        float m_KeyValue[4] = {0.0f, 0.0f, 0.0f, 1.0f};
         float m_TrimStart = 0.0f;
         float m_TrimEnd = 1.0f;
         float m_RangeStart = 0.0f;
