@@ -1,4 +1,5 @@
 #include "Engine/Editor/Animation/AnimationTimelinePanel.h"
+#include "Engine/Editor/Animation/EditorAnimationSampling.h"
 
 #include <imgui_internal.h>
 
@@ -122,6 +123,30 @@ namespace Animation {
         if (trackId == 0u) trackId = m_State.Timeline().tracks.front().id;
         std::array<float32, 4> values{value, 0.0f, 0.0f, 1.0f};
         return m_State.AddKeyframe(trackId, time, values) != 0u;
+    }
+
+    bool AnimationTimelinePanel::SampleSelectedTrackAt(
+        float32 time, std::array<float32, 4>& outValues) const {
+        const uint32 trackId = m_State.GetSelection().trackId;
+        if (trackId == 0u || !std::isfinite(time)) return false;
+        const EditorAnimationTrack* track =
+            FindEditorAnimationTrack(m_State.Timeline(), trackId);
+        if (!track || track->keyframes.empty()) return false;
+        float32 sampleTime = time;
+        const float32 duration = m_State.Timeline().duration;
+        if (duration > 0.0f)
+            sampleTime = WrapEditorAnimationTime(
+                time, duration, m_State.Timeline().loopMode);
+        std::array<float32, 4> values{};
+        if (!SampleEditorAnimationTrack(*track, sampleTime, values))
+            return false;
+        outValues = values;
+        return true;
+    }
+
+    bool AnimationTimelinePanel::SampleSelectedTrackAtPlayhead(
+        std::array<float32, 4>& outValues) const {
+        return SampleSelectedTrackAt(m_Playhead, outValues);
     }
 
     void AnimationTimelinePanel::DrawToolbar() {
@@ -418,6 +443,12 @@ namespace Animation {
                     ImGui::PopID();
                 }
             }
+        }
+        std::array<float32, 4> sampled{};
+        if (m_State.GetSelection().trackId != 0u &&
+            SampleSelectedTrackAtPlayhead(sampled)) {
+            ImGui::Text("Sampled @ Playhead: (%.3f, %.3f, %.3f, %.3f)",
+                        sampled[0], sampled[1], sampled[2], sampled[3]);
         }
         ImGui::Separator();
         ImGui::InputText("Track Name", m_TrackName, sizeof(m_TrackName));
