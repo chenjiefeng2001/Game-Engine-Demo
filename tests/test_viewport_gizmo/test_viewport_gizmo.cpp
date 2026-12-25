@@ -13167,6 +13167,99 @@ TEST(SculptPanel, ViewportDragStroke) {
         EXPECT_NEAR(Engine::Vec3::Length(v.normal), 1.0f, 1e-5f);
 }
 
+TEST(SculptPanel, UndoRedoStack) {
+    namespace S = Engine::Sculpt;
+    S::SculptPanel panel;
+    EXPECT_FALSE(panel.CanUndo());
+    EXPECT_FALSE(panel.CanRedo());
+    EXPECT_FALSE(panel.Undo());
+    EXPECT_FALSE(panel.Redo());
+    EXPECT_EQ(panel.UndoDepth(), 0u);
+    EXPECT_EQ(panel.RedoDepth(), 0u);
+
+    // First dab records one undo step.
+    ASSERT_TRUE(panel.ApplySculptDab(Engine::Vec3(-1, 0, -1)));
+    EXPECT_TRUE(panel.CanUndo());
+    EXPECT_FALSE(panel.CanRedo());
+    EXPECT_EQ(panel.UndoDepth(), 1u);
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.y, -0.5f, 1e-5f);
+
+    // Undo restores the pre-dab mesh; redo re-applies it.
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.y, 0.0f);
+    EXPECT_FALSE(panel.CanUndo());
+    EXPECT_TRUE(panel.CanRedo());
+    EXPECT_EQ(panel.RedoDepth(), 1u);
+    ASSERT_TRUE(panel.Redo());
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.y, -0.5f, 1e-5f);
+    EXPECT_TRUE(panel.CanUndo());
+    EXPECT_FALSE(panel.CanRedo());
+
+    // A new edit clears the redo stack.
+    ASSERT_TRUE(panel.Undo());
+    ASSERT_TRUE(panel.CanRedo());
+    ASSERT_TRUE(panel.ApplySculptDab(Engine::Vec3(-1, 0, -1)));
+    EXPECT_FALSE(panel.CanRedo());
+    EXPECT_EQ(panel.UndoDepth(), 1u);
+
+    // A whole stroke (Begin + Append + End) records a single undo step.
+    S::EditorSculptMesh single;
+    single.vertices = {S::SculptVertex{Engine::Vec3(0, 0, 0),
+                                       Engine::Vec3(0, 0, 1), 0.0f, false}};
+    single.triangles = {};
+    panel.Mesh() = single;
+    const size_t undoBefore = panel.UndoDepth();
+    ASSERT_TRUE(panel.BeginStrokeAt(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(panel.AppendStrokePointAt(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(panel.EndStroke());
+    EXPECT_EQ(panel.UndoDepth(), undoBefore + 1u);
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.z, 0.625f, 1e-5f);
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.z, 0.0f);
+    EXPECT_EQ(panel.UndoDepth(), undoBefore);
+    ASSERT_TRUE(panel.Redo());
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.z, 0.625f, 1e-5f);
+    EXPECT_EQ(panel.UndoDepth(), undoBefore + 1u);
+
+    // ClearMask on an all-zero mask changes nothing and records no history;
+    // InvertMask changes the mask and records undo.
+    const size_t maskBefore = panel.UndoDepth();
+    ASSERT_TRUE(panel.ClearMask());
+    EXPECT_EQ(panel.UndoDepth(), maskBefore);
+    ASSERT_TRUE(panel.InvertMask());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].mask, 1.0f);
+    EXPECT_EQ(panel.UndoDepth(), maskBefore + 1u);
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].mask, 0.0f);
+    EXPECT_EQ(panel.UndoDepth(), maskBefore);
+    EXPECT_FALSE(panel.BlurMask(0));
+    EXPECT_FALSE(panel.SmoothMesh(0));
+    EXPECT_EQ(panel.UndoDepth(), maskBefore);
+
+    // Undo history is bounded at kMaxUndoDepth.
+    S::SculptPanel capped;
+    S::EditorSculptMesh cappedSingle;
+    cappedSingle.vertices = {S::SculptVertex{Engine::Vec3(0, 0, 0),
+                                             Engine::Vec3(0, 0, 1), 0.0f,
+                                             false}};
+    cappedSingle.triangles = {};
+    capped.Mesh() = cappedSingle;
+    EXPECT_EQ(S::SculptPanel::kMaxUndoDepth, size_t{32});
+    for (int i = 0; i < 40; ++i) ASSERT_TRUE(capped.InvertMask());
+    EXPECT_EQ(capped.UndoDepth(), S::SculptPanel::kMaxUndoDepth);
+    for (size_t i = 0; i < S::SculptPanel::kMaxUndoDepth; ++i)
+        ASSERT_TRUE(capped.Undo());
+    EXPECT_FALSE(capped.CanUndo());
+    EXPECT_FALSE(capped.Undo());
+    // 40 toggles (mask 0) and 32 undos land on the state after 8 toggles.
+    EXPECT_FLOAT_EQ(capped.Mesh().vertices[0].mask, 0.0f);
+    EXPECT_EQ(capped.RedoDepth(), S::SculptPanel::kMaxUndoDepth);
+    ASSERT_TRUE(capped.Redo());
+    EXPECT_FLOAT_EQ(capped.Mesh().vertices[0].mask, 1.0f);
+    EXPECT_EQ(capped.UndoDepth(), 1u);
+    EXPECT_EQ(capped.RedoDepth(), S::SculptPanel::kMaxUndoDepth - 1u);
+}
+
 TEST(EditorPanelSelectionBinding, SyncTargetTracksSelection) {
     using Engine::Mesh;
     Engine::MaterialGraphPanel materialPanel;

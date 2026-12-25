@@ -13,6 +13,7 @@
 #include "Engine/Editor/Sculpt/EditorSculptCompositing.h"
 #include "Engine/Editor/Sculpt/EditorSculptSerialization.h"
 
+#include <deque>
 #include <imgui.h>
 #include <string>
 
@@ -91,11 +92,31 @@ namespace Sculpt {
                                          float viewportWidth,
                                          float viewportHeight);
 
+        // ── Undo / redo history (9.525) ──
+        static constexpr size_t kMaxUndoDepth = 32u;
+        bool CanUndo() const { return !m_UndoStack.empty(); }
+        bool CanRedo() const { return !m_RedoStack.empty(); }
+        size_t UndoDepth() const { return m_UndoStack.size(); }
+        size_t RedoDepth() const { return m_RedoStack.size(); }
+        /// Restores the mesh snapshot before the last edit / re-applies an
+        /// undone edit. Both reject (false) when their stack is empty.
+        bool Undo();
+        bool Redo();
+
+        /// Mask / smoothing operations (undoable): the previous mesh is
+        /// recorded only when the operation actually changes the mesh.
+        bool SmoothMesh(int iterations = 1);
+        bool ClearMask();
+        bool InvertMask();
+        bool BlurMask(int iterations = 1);
+
     private:
         void DrawToolbar();
         void DrawViewport();
         void DrawDiagnostics();
         void SetStatus(bool ok, const char* okText, const char* failText);
+        void PushUndo(EditorSculptMesh snapshot);
+        void RecordUndoIfChanged(EditorSculptMesh& before);
 
         bool m_Visible = false;
         EditorSculptMesh m_Mesh;
@@ -105,6 +126,8 @@ namespace Sculpt {
         bool m_InvertBrush = false;
         SculptStroke m_Stroke;
         float m_BrushCenter[3] = {0.0f, 0.0f, 0.0f};
+        std::deque<EditorSculptMesh> m_UndoStack;
+        std::deque<EditorSculptMesh> m_RedoStack;
         char m_FilePath[260] = "sculpt_mesh.json";
         bool m_StatusOk = true;
         std::string m_Status = "Sculpt ready.";
