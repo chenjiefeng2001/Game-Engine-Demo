@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -4689,6 +4690,463 @@ namespace Engine {
         return true;
     }
 
+    /// Computes the convex hull of all vertex positions (gift wrapping over
+    /// directed edges, seeded from an extreme-point simplex). Coincident
+    /// positions (1e-5 grid) collapse to one hull vertex; hull vertices copy
+    /// attributes/flags from the lowest-index source vertex. The result is a
+    /// closed triangle hull with outward winding; input indices and spans are
+    /// discarded. Requires at least four non-coplanar finite points; rejects
+    /// coplanar/collinear/degenerate sets and leaves @p outHull untouched.
+    inline bool ComputeMeshConvexHull(const Mesh& source, Mesh& outHull) {
+        if (!ValidateMeshIndices(source) || source.GetVertices().empty())
+            return false;
+        const std::vector<Vertex3D>& srcVertices = source.GetVertices();
+        std::vector<Vec3> points;
+        std::vector<uint32> representative;
+        {
+            std::map<std::array<int64, 3>, uint32> unique;
+            for (size_t i = 0; i < srcVertices.size(); ++i) {
+                const Vec3& p = srcVertices[i].position;
+                if (!IsFiniteVec3(p)) return false;
+                const std::array<int64, 3> key{
+                    static_cast<int64>(std::llround(p.x * 1e5f)),
+                    static_cast<int64>(std::llround(p.y * 1e5f)),
+                    static_cast<int64>(std::llround(p.z * 1e5f))};
+                auto it = unique.find(key);
+                if (it == unique.end()) {
+                    unique.emplace(key, static_cast<uint32>(points.size()));
+                    points.push_back(p);
+                    representative.push_back(static_cast<uint32>(i));
+                }
+            }
+        }
+        const uint32 n = static_cast<uint32>(points.size());
+        if (n < 4u) return false;
+        float diag = 0.0f;
+        {
+            Vec3 mn = points[0];
+            Vec3 mx = mn;
+            for (const Vec3& p : points) {
+                mn.x = (std::min)(mn.x, p.x);
+                mn.y = (std::min)(mn.y, p.y);
+                mn.z = (std::min)(mn.z, p.z);
+                mx.x = (std::max)(mx.x, p.x);
+                mx.y = (std::max)(mx.y, p.y);
+                mx.z = (std::max)(mx.z, p.z);
+            }
+            diag = Vec3::Length(mx - mn);
+        }
+        const float scale = (std::max)(1.0f, diag);
+        const float oEps = 1e-6f * scale * scale * scale;
+        const float pEps = 1e-6f * scale;
+        auto orient = [&](uint32 a, uint32 b, uint32 c, uint32 d) {
+            const Vec3& A = points[a];
+            const Vec3& B = points[b];
+            const Vec3& C = points[c];
+            const Vec3& D = points[d];
+            const Vec3 ab(B.x - A.x, B.y - A.y, B.z - A.z);
+            const Vec3 ac(C.x - A.x, C.y - A.y, C.z - A.z);
+            const Vec3 ad(D.x - A.x, D.y - A.y, D.z - A.z);
+            return Vec3::Dot(Vec3::Cross(ab, ac), ad);
+        };
+        auto crossLineSq = [&](uint32 a, uint32 b, uint32 p) {
+            const Vec3& A = points[a];
+            const Vec3& B = points[b];
+            const Vec3& P = points[p];
+            const Vec3 ab(B.x - A.x, B.y - A.y, B.z - A.z);
+            const Vec3 ap(P.x - A.x, P.y - A.y, P.z - A.z);
+            const Vec3 c = Vec3::Cross(ab, ap);
+            return c.x * c.x + c.y * c.y + c.z * c.z;
+        };
+        auto wrapEdge = [&](uint32 u, uint32 v, uint32& outW) -> bool {
+            uint32 w = 0xFFFFFFFFu;
+            for (uint32 i = 0; i < n; ++i) {
+                if (i != u && i != v) {
+                    w = i;
+                    break;
+                }
+            }
+            if (w == 0xFFFFFFFFu) return false;
+            size_t guard = 0;
+            bool changed = true;
+            while (changed && guard++ < 4u * n) {
+                changed = false;
+                for (uint32 i = 0; i < n; ++i) {
+                    if (i == u || i == v || i == w) continue;
+                    const float od = orient(u, v, w, i);
+                    if (od > oEps) {
+                        w = i;
+                        changed = true;
+                    } else if (od >= -oEps) {
+                        // Coplanar tie: prefer the point farthest from the
+                        // pivot line to avoid sliver triangles.
+                        if (crossLineSq(u, v, i) > crossLineSq(u, v, w)) {
+                            w = i;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if (changed) return false; // did not converge: degenerate input
+            // Coplanar cluster fan resolution: when the supporting plane
+            // contains more than three points (quads, n-gons, points lying
+            // on face edges), pick the third vertex canonically so every
+            // boundary edge of the cluster derives the same triangulation:
+            // a fan around the lexicographically smallest hull vertex of
+            // the cluster's 2D outline (collinear points dropped).
+            {
+                std::vector<uint32> planePoints;
+                planePoints.push_back(u);
+                planePoints.push_back(v);
+                for (uint32 i = 0; i < n; ++i) {
+                    if (i == u || i == v) continue;
+                    if (std::fabs(orient(u, v, w, i)) <= oEps)
+                        planePoints.push_back(i);
+                }
+                if (planePoints.size() > 3u) {
+                    const Vec3 uv(points[v].x - points[u].x,
+                                  points[v].y - points[u].y,
+                                  points[v].z - points[u].z);
+                    const Vec3 uw(points[w].x - points[u].x,
+                                  points[w].y - points[u].y,
+                                  points[w].z - points[u].z);
+                    Vec3 nrm = Vec3::Cross(uv, uw);
+                    const float nLen = Vec3::Length(nrm);
+                    if (nLen > 1e-12f) {
+                        nrm = Vec3(nrm.x / nLen, nrm.y / nLen, nrm.z / nLen);
+                        // Canonical in-plane frame from the least-aligned
+                        // coordinate axis (identical for every edge of the
+                        // same face plane).
+                        const float axisDot[3] = {std::fabs(nrm.x),
+                                                  std::fabs(nrm.y),
+                                                  std::fabs(nrm.z)};
+                        int axis = 0;
+                        for (int k = 1; k < 3; ++k)
+                            if (axisDot[k] < axisDot[axis]) axis = k;
+                        Vec3 kAxis(0.0f, 0.0f, 0.0f);
+                        kAxis[axis] = 1.0f;
+                        Vec3 e1 = Vec3::Cross(nrm, kAxis);
+                        const float e1Len = Vec3::Length(e1);
+                        if (e1Len > 1e-12f) {
+                            e1 = Vec3(e1.x / e1Len, e1.y / e1Len,
+                                      e1.z / e1Len);
+                            const Vec3 e2 = Vec3::Cross(nrm, e1);
+                            std::vector<std::pair<float, float>> coords;
+                            coords.reserve(planePoints.size());
+                            for (uint32 p : planePoints) {
+                                const Vec3 d(points[p].x - points[0].x,
+                                            points[p].y - points[0].y,
+                                            points[p].z - points[0].z);
+                                coords.push_back({Vec3::Dot(d, e1),
+                                                  Vec3::Dot(d, e2)});
+                            }
+                            // 2D convex hull (monotone chain) over the
+                            // cluster; collinear points are dropped.
+                            std::vector<uint32> order(planePoints.size());
+                            for (size_t i = 0; i < order.size(); ++i)
+                                order[i] = static_cast<uint32>(i);
+                            std::sort(order.begin(), order.end(),
+                                      [&](uint32 l, uint32 r) {
+                                          if (coords[l].first !=
+                                              coords[r].first)
+                                              return coords[l].first <
+                                                     coords[r].first;
+                                          if (coords[l].second !=
+                                              coords[r].second)
+                                              return coords[l].second <
+                                                     coords[r].second;
+                                          return planePoints[l] <
+                                                 planePoints[r];
+                                      });
+                            auto cross2 = [&](uint32 l, uint32 m,
+                                             uint32 r) {
+                                const float ax = coords[m].first -
+                                                 coords[l].first;
+                                const float ay = coords[m].second -
+                                                 coords[l].second;
+                                const float bx = coords[r].first -
+                                                 coords[l].first;
+                                const float by = coords[r].second -
+                                                 coords[l].second;
+                                return ax * by - ay * bx;
+                            };
+                            std::vector<uint32> hull;
+                            for (uint32 idx : order) {
+                                while (hull.size() >= 2 &&
+                                       cross2(hull[hull.size() - 2],
+                                              hull[hull.size() - 1],
+                                              idx) <= 1e-12f)
+                                    hull.pop_back();
+                                hull.push_back(idx);
+                            }
+                            if (hull.size() >= 3u) {
+                                const uint32 fanPoint = planePoints[hull[0]];
+                                uint32 fanW = w;
+                                if (fanPoint != u && fanPoint != v) {
+                                    fanW = fanPoint;
+                                } else {
+                                    const uint32 other =
+                                        (fanPoint == u) ? v : u;
+                                    std::vector<std::pair<float, uint32>>
+                                        angular;
+                                    bool hasOther = false;
+                                    for (uint32 idx : hull) {
+                                        const uint32 p = planePoints[idx];
+                                        if (p == fanPoint) continue;
+                                        const Vec3 d(
+                                            points[p].x -
+                                                points[fanPoint].x,
+                                            points[p].y -
+                                                points[fanPoint].y,
+                                            points[p].z -
+                                                points[fanPoint].z);
+                                        angular.push_back(
+                                            {std::atan2(
+                                                 Vec3::Dot(d, e2),
+                                                 Vec3::Dot(d, e1)),
+                                             p});
+                                        if (p == other) hasOther = true;
+                                    }
+                                    if (hasOther && angular.size() >= 2u) {
+                                        std::sort(
+                                            angular.begin(), angular.end(),
+                                            [](const auto& l, const auto& r) {
+                                                if (l.first != r.first)
+                                                    return l.first <
+                                                           r.first;
+                                                return l.second < r.second;
+                                            });
+                                        size_t otherPos = 0;
+                                        for (size_t i = 0;
+                                             i < angular.size(); ++i) {
+                                            if (angular[i].second == other) {
+                                                otherPos = i;
+                                                break;
+                                            }
+                                        }
+                                        const size_t nextPos =
+                                            (otherPos + 1u) %
+                                            angular.size();
+                                        const size_t prevPos =
+                                            (otherPos + angular.size() - 1u) %
+                                            angular.size();
+                                        fanW = (fanPoint == u)
+                                                   ? angular[nextPos].second
+                                                   : angular[prevPos].second;
+                                    }
+                                }
+                                // Accept the canonical fan vertex only
+                                // when it still forms a supporting plane
+                                // (a diagonal pivot must keep the rotated
+                                // neighbor instead).
+                                if (fanW != w && fanW != u && fanW != v) {
+                                    bool behind = true;
+                                    for (uint32 i = 0; i < n && behind; ++i) {
+                                        if (i == u || i == v || i == fanW)
+                                            continue;
+                                        if (orient(u, v, fanW, i) >
+                                            oEps)
+                                            behind = false;
+                                    }
+                                    if (behind) w = fanW;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            outW = w;
+            return true;
+        };
+
+        // Degeneracy validation: min-lex point, farthest point, farthest
+        // from their line (rejects collinear sets) and the most extreme
+        // point off that plane (rejects coplanar sets).
+        uint32 a = 0;
+        for (uint32 i = 1; i < n; ++i) {
+            const Vec3& l = points[i];
+            const Vec3& r = points[a];
+            if (l.x < r.x || (l.x == r.x && l.y < r.y) ||
+                (l.x == r.x && l.y == r.y && l.z < r.z))
+                a = i;
+        }
+        uint32 b = (a == 0u) ? 1u : 0u;
+        {
+            float bestDist = -1.0f;
+            for (uint32 i = 0; i < n; ++i) {
+                if (i == a) continue;
+                const Vec3 d(points[i].x - points[a].x,
+                             points[i].y - points[a].y,
+                             points[i].z - points[a].z);
+                const float dist = d.x * d.x + d.y * d.y + d.z * d.z;
+                if (dist > bestDist + 1e-12f) {
+                    bestDist = dist;
+                    b = i;
+                }
+            }
+        }
+        uint32 c = 0xFFFFFFFFu;
+        {
+            float bestCross = -1.0f;
+            for (uint32 i = 0; i < n; ++i) {
+                if (i == a || i == b) continue;
+                const float cross = crossLineSq(a, b, i);
+                if (cross > bestCross) {
+                    bestCross = cross;
+                    c = i;
+                }
+            }
+            const Vec3 ab(points[b].x - points[a].x,
+                          points[b].y - points[a].y,
+                          points[b].z - points[a].z);
+            const float abSq = ab.x * ab.x + ab.y * ab.y + ab.z * ab.z;
+            if (c == 0xFFFFFFFFu ||
+                bestCross <= oEps * (std::max)(abSq, 1.0f)) {
+                return false; // collinear
+            }
+        }
+        {
+            float bestAbs = -1.0f;
+            for (uint32 i = 0; i < n; ++i) {
+                if (i == a || i == b || i == c) continue;
+                const float o = orient(a, b, c, i);
+                const float absO = std::fabs(o);
+                if (absO > bestAbs) bestAbs = absO;
+            }
+            if (bestAbs <= oEps) return false; // coplanar
+        }
+
+        // First hull edge: 2D gift wrap in the XZ projection from its
+        // extreme vertex, then the lowest/highest points among everything
+        // collinear with that 2D hull edge lie in a vertical supporting
+        // plane, so wrapping the directed edge between them always finds a
+        // genuine hull face.
+        auto crossXZ = [&](uint32 p, uint32 q, uint32 r) {
+            return (points[p].x - points[q].x) * (points[r].z - points[q].z) -
+                   (points[p].z - points[q].z) * (points[r].x - points[q].x);
+        };
+        uint32 L = 0;
+        for (uint32 i = 1; i < n; ++i) {
+            if (points[i].z < points[L].z ||
+                (points[i].z == points[L].z && points[i].x < points[L].x))
+                L = i;
+        }
+        const float cEps = 1e-6f * scale * scale;
+        uint32 B2 = (L == 0u) ? 1u : 0u;
+        {
+            bool changed = true;
+            size_t guard2 = 0;
+            while (changed && guard2++ < 4u * n) {
+                changed = false;
+                for (uint32 i = 0; i < n; ++i) {
+                    if (i == L || i == B2) continue;
+                    const float cross = crossXZ(B2, L, i);
+                    if (cross > cEps) {
+                        B2 = i;
+                        changed = true;
+                    } else if (cross >= -cEps) {
+                        const Vec3 d1(points[i].x - points[L].x,
+                                      0.0f,
+                                      points[i].z - points[L].z);
+                        const Vec3 d2(points[B2].x - points[L].x,
+                                      0.0f,
+                                      points[B2].z - points[L].z);
+                        if (d1.x * d1.x + d1.z * d1.z >
+                            d2.x * d2.x + d2.z * d2.z) {
+                            B2 = i;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if (changed) return false; // degenerate projection
+        }
+        uint32 lowP = L;
+        uint32 highP = L;
+        {
+            bool anyPair = false;
+            for (uint32 i = 0; i < n; ++i) {
+                if (std::fabs(crossXZ(B2, L, i)) > cEps) continue;
+                if (points[i].y < points[lowP].y ||
+                    (points[i].y == points[lowP].y && i < lowP)) {
+                    lowP = i;
+                    anyPair = true;
+                }
+                if (points[i].y > points[highP].y ||
+                    (points[i].y == points[highP].y && i > highP)) {
+                    highP = i;
+                    anyPair = true;
+                }
+            }
+            if (!anyPair || lowP == highP) return false;
+        }
+
+        std::vector<std::array<uint32, 3>> faces;
+        std::set<std::pair<uint32, uint32>> consumed;
+        std::vector<std::pair<uint32, uint32>> queue;
+        auto markFace = [&](uint32 u, uint32 v, uint32 w) {
+            consumed.insert({u, v});
+            consumed.insert({v, w});
+            consumed.insert({w, u});
+        };
+        uint32 seedW = 0;
+        if (!wrapEdge(lowP, highP, seedW)) return false;
+        markFace(lowP, highP, seedW);
+        faces.push_back({lowP, highP, seedW});
+        queue.push_back({highP, lowP});
+        queue.push_back({seedW, highP});
+        queue.push_back({lowP, seedW});
+        const size_t maxFaces = static_cast<size_t>(2u * n);
+        while (!queue.empty()) {
+            const std::pair<uint32, uint32> edge = queue.back();
+            queue.pop_back();
+            if (consumed.count(edge) != 0) continue;
+            uint32 w = 0;
+            if (!wrapEdge(edge.first, edge.second, w)) return false;
+            if (faces.size() >= maxFaces) return false; // numeric trouble
+            markFace(edge.first, edge.second, w);
+            faces.push_back({edge.first, edge.second, w});
+            queue.push_back({edge.second, edge.first});
+            queue.push_back({w, edge.second});
+            queue.push_back({edge.first, w});
+        }
+
+        const std::vector<uint8_t> srcFlags = source.GetVertexFlags();
+        std::map<uint32, uint32> remap;
+        std::vector<Vertex3D> outVertices;
+        std::vector<uint8_t> outFlags;
+        std::vector<uint32> outIndices;
+        outIndices.reserve(faces.size() * 3u);
+        for (const std::array<uint32, 3>& face : faces) {
+            for (uint32 corner = 0; corner < 3u; ++corner) {
+                const uint32 pointIndex = face[corner];
+                auto it = remap.find(pointIndex);
+                uint32 newId = 0;
+                if (it == remap.end()) {
+                    newId = static_cast<uint32>(outVertices.size());
+                    remap.emplace(pointIndex, newId);
+                    outVertices.push_back(
+                        srcVertices[representative[pointIndex]]);
+                    if (!srcFlags.empty())
+                        outFlags.push_back(
+                            representative[pointIndex] < srcFlags.size()
+                                ? srcFlags[representative[pointIndex]]
+                                : static_cast<uint8_t>(0));
+                } else {
+                    newId = it->second;
+                }
+                outIndices.push_back(newId);
+            }
+        }
+        Mesh result;
+        result.SetVertices(std::move(outVertices));
+        result.SetIndices(std::move(outIndices));
+        if (!srcFlags.empty()) result.SetVertexFlags(std::move(outFlags));
+        if (!ValidateMeshIndices(result)) return false;
+        outHull = std::move(result);
+        return true;
+    }
+
     /// Rotates the triangulation diagonal of a manifold edge (edge id =
     /// triangle * 3 + edge): the two incident triangles (a,b,c) and (b,a,d)
     /// are replaced by (a,d,c) and (d,b,c). Rejects boundary/non-manifold
@@ -5033,6 +5491,7 @@ namespace Engine {
         Displace,          ///< Procedural normal displacement by `amount`/frequency
         Screw,             ///< Revolve/translate all faces by amount deg / screwOffset
         EdgeSplit,         ///< Split sharp edges above `amount` degree threshold
+        ConvexHull,        ///< Replace the mesh with its convex hull
     };
 
     inline bool IsValidMeshModifierType(MeshModifierType type) {
@@ -5060,6 +5519,7 @@ namespace Engine {
             case MeshModifierType::Displace:
             case MeshModifierType::Screw:
             case MeshModifierType::EdgeSplit:
+            case MeshModifierType::ConvexHull:
                 return true;
         }
         return false;
@@ -5383,6 +5843,16 @@ namespace Engine {
                 case MeshModifierType::EdgeSplit:
                     ok = SplitMeshBySharpEdges(working, modifier.amount);
                     break;
+                case MeshModifierType::ConvexHull: {
+                    Mesh hull;
+                    if (!ComputeMeshConvexHull(working, hull)) {
+                        ok = false;
+                    } else {
+                        working = std::move(hull);
+                        ok = true;
+                    }
+                    break;
+                }
             }
             if (!ok) return false;
         }

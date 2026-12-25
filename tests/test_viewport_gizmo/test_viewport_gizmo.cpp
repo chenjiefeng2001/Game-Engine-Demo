@@ -10620,6 +10620,125 @@ TEST(EditorMeshModifierSerialization, EdgeSplitModifierAndViewport) {
     EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 24u);
 }
 
+TEST(EditorMeshModifierSerialization, ConvexHullOperationAndModifier) {
+    using namespace Engine;
+    Mesh box = MakeWeldedBox();
+    box.SetVertexFlags({1, 2, 3, 4, 5, 6, 7, 8});
+    Mesh hull;
+    ASSERT_TRUE(ComputeMeshConvexHull(box, hull));
+    EXPECT_EQ(box.GetVertexCount(), 8u);
+    EXPECT_EQ(hull.GetVertexCount(), 8u);
+    EXPECT_EQ(hull.GetIndexCount(), 36u);
+    EXPECT_TRUE(ValidateMeshIndices(hull));
+    EXPECT_EQ(hull.GetVertexFlags().size(), 8u);
+    MeshStatistics stats;
+    ASSERT_TRUE(ComputeMeshStatistics(hull, stats));
+    EXPECT_TRUE(stats.isClosedManifold);
+    EXPECT_EQ(stats.triangleCount, 12u);
+    EXPECT_GT(stats.signedVolume, 7.0f);
+    bool sawZero = false, sawOne = false;
+    for (const Vertex3D& v : hull.GetVertices()) {
+        if (v.position.x == -1.0f && v.position.y == -1.0f &&
+            v.position.z == -1.0f)
+            sawZero = true;
+        if (v.position.x == 1.0f && v.position.y == 1.0f &&
+            v.position.z == 1.0f)
+            sawOne = true;
+    }
+    EXPECT_TRUE(sawZero);
+    EXPECT_TRUE(sawOne);
+
+    // Interior point is dropped; face-center coplanar point is excluded.
+    std::vector<Vertex3D> cubeVerts(10);
+    cubeVerts[0].position = Vec3(-1, -1, -1);
+    cubeVerts[1].position = Vec3(1, -1, -1);
+    cubeVerts[2].position = Vec3(1, 1, -1);
+    cubeVerts[3].position = Vec3(-1, 1, -1);
+    cubeVerts[4].position = Vec3(-1, -1, 1);
+    cubeVerts[5].position = Vec3(1, -1, 1);
+    cubeVerts[6].position = Vec3(1, 1, 1);
+    cubeVerts[7].position = Vec3(-1, 1, 1);
+    cubeVerts[8].position = Vec3(0, 0, 0);      // interior
+    cubeVerts[9].position = Vec3(0, 0, 1);      // center of the +Z face
+    for (Vertex3D& v : cubeVerts) v.normal = Vec3(0, 0, 1);
+    Mesh cubeWithExtras(cubeVerts,
+                        {0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7,
+                         0, 1, 5, 0, 5, 4, 3, 6, 2, 3, 7, 6,
+                         0, 7, 3, 0, 4, 7, 1, 2, 6, 1, 6, 5});
+    Mesh cubeHull;
+    ASSERT_TRUE(ComputeMeshConvexHull(cubeWithExtras, cubeHull));
+    EXPECT_EQ(cubeHull.GetVertexCount(), 8u);
+    EXPECT_EQ(cubeHull.GetIndexCount(), 36u);
+    ASSERT_TRUE(ComputeMeshStatistics(cubeHull, stats));
+    EXPECT_TRUE(stats.isClosedManifold);
+    EXPECT_EQ(stats.triangleCount, 12u);
+
+    Mesh sentinel = MakeUnitOpenQuad();
+    EXPECT_FALSE(ComputeMeshConvexHull(MakeUnitOpenQuad(), sentinel));
+    EXPECT_EQ(sentinel.GetVertexCount(), 4u);
+    Mesh invalid(box.GetVertices(), {0, 1, 9});
+    EXPECT_FALSE(ComputeMeshConvexHull(invalid, sentinel));
+    EXPECT_EQ(sentinel.GetVertexCount(), 4u);
+    std::vector<Vertex3D> nanVerts = box.GetVertices();
+    nanVerts[3].position.x = std::numeric_limits<float>::quiet_NaN();
+    Mesh nanMesh(nanVerts, box.GetIndices());
+    EXPECT_FALSE(ComputeMeshConvexHull(nanMesh, sentinel));
+    EXPECT_EQ(sentinel.GetVertexCount(), 4u);
+
+    EXPECT_STREQ(MeshModifierTypeName(MeshModifierType::ConvexHull),
+                 "ConvexHull");
+    std::vector<MeshModifier> mods{{MeshModifierType::ConvexHull, 0.0f, true}};
+    ASSERT_TRUE(ValidateMeshModifier(mods[0]));
+    Mesh modifierMesh = MakeWeldedBox();
+    ASSERT_TRUE(ApplyMeshModifierStack(modifierMesh, mods));
+    EXPECT_EQ(modifierMesh.GetVertexCount(), 8u);
+    EXPECT_EQ(modifierMesh.GetIndexCount(), 36u);
+    nlohmann::json json;
+    ASSERT_TRUE(SerializeMeshModifierStackToJson(mods, json));
+    EXPECT_EQ(json["modifiers"][0]["type"].get<std::string>(),
+               "ConvexHull");
+    std::vector<MeshModifier> loaded;
+    ASSERT_TRUE(DeserializeMeshModifierStackFromJson(json, loaded));
+    ASSERT_EQ(loaded.size(), 1u);
+    EXPECT_EQ(loaded[0].type, MeshModifierType::ConvexHull);
+    EXPECT_FALSE(DeserializeMeshModifierStackFromJson(
+        [] {
+            nlohmann::json bad;
+            bad["version"] = 1;
+            bad["modifiers"] = nlohmann::json::array();
+            nlohmann::json entry;
+            entry["type"] = "NotAHull";
+            entry["enabled"] = true;
+            entry["amount"] = 0.0f;
+            entry["axis"] = 0;
+            entry["count"] = 1;
+            entry["segments"] = 1;
+            bad["modifiers"].push_back(entry);
+            return bad;
+        }(),
+        loaded));
+
+    auto obj = std::make_shared<GameObject>("HullObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(MakeWeldedBox()));
+    ViewportPanel vp("convex-hull");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Face);
+    vp.SetSelectedSubElement({SelectionMode::Face, 0, 0, 0.0f});
+    ASSERT_TRUE(vp.ConvexHullSelectedMesh());
+    ASSERT_NE(mc->GetMesh(), nullptr);
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 8u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 36u);
+    EXPECT_TRUE(vp.GetSelectedSubElements().empty());
+
+    mc->SetMesh(std::make_shared<Mesh>(MakeUnitOpenQuad()));
+    EXPECT_FALSE(vp.ConvexHullSelectedMesh());
+    ASSERT_NE(mc->GetMesh(), nullptr);
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 4u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 6u);
+}
+
 TEST(EditorMeshComponents, SplitRemoveSmallAndKeepLargest) {
     using namespace Engine;
     auto makeTwoParts = []() {
