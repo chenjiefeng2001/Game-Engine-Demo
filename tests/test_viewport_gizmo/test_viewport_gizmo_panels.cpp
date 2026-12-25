@@ -1406,6 +1406,74 @@ TEST(EditorShaderGraph, AddsVector4GradientAndTexelSizeNodes) {
     EXPECT_EQ(loaded.GetNode(texelId)->GetName(), "Texel Size");
 }
 
+TEST(EditorVFXGraph, CompilerEmitsBlockPropertiesAndSpawnOutputBlocks) {
+    namespace VFX = Engine::VFX;
+    VFX::VFXGraph graph;
+    graph.CreateDefaultTemplate();
+    const uint32 gravityId =
+        graph.AddBlock(std::make_unique<VFX::GravityBlock>(0));
+    const uint32 trailId =
+        graph.AddBlock(std::make_unique<VFX::TrailOutputBlock>(0));
+    const uint32 spawnDistId =
+        graph.AddBlock(std::make_unique<VFX::SpawnDistanceBlock>(0));
+    graph.GetOrCreateContext(VFX::ContextType::Update).blockIds.push_back(
+        gravityId);
+    graph.GetOrCreateContext(VFX::ContextType::Output).blockIds.push_back(
+        trailId);
+    graph.GetOrCreateContext(VFX::ContextType::Spawn).blockIds.push_back(
+        spawnDistId);
+    const VFX::VFXCompileResult compiled = VFX::VFXCompiler::Compile(&graph);
+    ASSERT_TRUE(compiled.success);
+    EXPECT_TRUE(compiled.errors.empty());
+    EXPECT_NE(compiled.hlslCode.find("float _Gravity = "), std::string::npos);
+    EXPECT_NE(compiled.hlslCode.find("float _GravityScale = "),
+              std::string::npos);
+    EXPECT_NE(compiled.hlslCode.find("float _SpawnRate = "),
+              std::string::npos);
+    EXPECT_NE(compiled.hlslCode.find("int _TrailSamples = "),
+              std::string::npos);
+    EXPECT_NE(compiled.hlslCode.find("// Spawn Block: Spawn Rate"),
+              std::string::npos);
+    EXPECT_NE(compiled.hlslCode.find("// Spawn Block: Spawn Distance"),
+              std::string::npos);
+    EXPECT_NE(compiled.hlslCode.find("// SpawnDistance: emit"),
+              std::string::npos);
+    EXPECT_NE(compiled.hlslCode.find("Output Blocks"),
+              std::string::npos);
+    EXPECT_NE(compiled.hlslCode.find("// Output Block: Trail"),
+              std::string::npos);
+    EXPECT_NE(compiled.hlslCode.find("// TrailOutput:"), std::string::npos);
+    const VFX::VFXCompileResult again = VFX::VFXCompiler::Compile(&graph);
+    ASSERT_TRUE(again.success);
+    EXPECT_EQ(again.hlslCode, compiled.hlslCode);
+
+    // Disabled blocks contribute neither properties nor context code.
+    ASSERT_NE(graph.GetBlock(gravityId), nullptr);
+    graph.GetBlock(gravityId)->SetEnabled(false);
+    const VFX::VFXCompileResult disabled = VFX::VFXCompiler::Compile(&graph);
+    ASSERT_TRUE(disabled.success);
+    EXPECT_EQ(disabled.hlslCode.find("_Gravity ="), std::string::npos);
+    EXPECT_EQ(disabled.hlslCode.find("_GravityScale"), std::string::npos);
+    EXPECT_EQ(disabled.hlslCode.find("// Block: Gravity"),
+              std::string::npos);
+    ASSERT_NE(graph.GetBlock(trailId), nullptr);
+    graph.GetBlock(trailId)->SetEnabled(false);
+    const VFX::VFXCompileResult noOutput =
+        VFX::VFXCompiler::Compile(&graph);
+    ASSERT_TRUE(noOutput.success);
+    EXPECT_EQ(noOutput.hlslCode.find("Output Blocks"),
+              std::string::npos);
+    EXPECT_EQ(noOutput.hlslCode.find("_TrailSamples"), std::string::npos);
+    graph.GetBlock(spawnDistId)->SetEnabled(false);
+    const VFX::VFXCompileResult noSpawnDist =
+        VFX::VFXCompiler::Compile(&graph);
+    ASSERT_TRUE(noSpawnDist.success);
+    EXPECT_EQ(noSpawnDist.hlslCode.find("Spawn Block: Spawn Distance"),
+              std::string::npos);
+    EXPECT_EQ(noSpawnDist.hlslCode.find("_SpawnDistanceRate"),
+              std::string::npos);
+}
+
 TEST(EditorVFXGraph, RemainingCategoriesRegisteredAndBlocksGenerate) {
     namespace VFX = Engine::VFX;
     VFX::RegisterAllVFXBlocks();

@@ -155,6 +155,14 @@ namespace Engine {
                 (std::min)(kMaxProportionalRadius, radius));
         }
         float GetProportionalRadius() const { return m_ProportionalRadius; }
+        /// Connected-only proportional falloff: mesh weights use shortest
+        /// edge-path distance through topology instead of Euclidean distance.
+        void SetProportionalConnectedOnly(bool connected) {
+            m_ProportionalConnectedOnly = connected;
+        }
+        bool IsProportionalConnectedOnly() const {
+            return m_ProportionalConnectedOnly;
+        }
         void SetProportionalFalloff(ProportionalFalloff falloff) {
             m_ProportionalFalloff = falloff;
         }
@@ -803,6 +811,7 @@ namespace Engine {
 
         // 9.334: object-mode proportional editing state + drag targets.
         bool m_ProportionalEditingEnabled = false;
+        bool m_ProportionalConnectedOnly = false;
         float m_ProportionalRadius = 1.0f;
         ProportionalFalloff m_ProportionalFalloff = ProportionalFalloff::Smooth;
         SceneObjectsProvider m_SceneObjectsProvider;

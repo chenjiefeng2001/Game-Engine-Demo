@@ -187,6 +187,7 @@ ViewportConfig ViewportPanel::CaptureConfig() const {
   config.CursorPosition = m_CursorPosition;
   config.RotationSnapDegrees = m_RotationSnapDegrees;
   config.ProportionalEditingEnabled = m_ProportionalEditingEnabled;
+  config.ProportionalConnectedOnly = m_ProportionalConnectedOnly;
   config.ProportionalRadius = m_ProportionalRadius;
   config.ProportionalFalloff = static_cast<int>(m_ProportionalFalloff);
   config.SelectionFilter = m_SelMask;
@@ -271,6 +272,7 @@ bool ViewportPanel::ApplyConfig(const ViewportConfig& config) {
   m_CursorPosition = config.CursorPosition;
   SetRotationSnapDegrees(config.RotationSnapDegrees);
   m_ProportionalEditingEnabled = config.ProportionalEditingEnabled;
+  m_ProportionalConnectedOnly = config.ProportionalConnectedOnly;
   SetProportionalRadius(config.ProportionalRadius);
   SetProportionalFalloff(
       static_cast<ProportionalFalloff>(config.ProportionalFalloff));
@@ -482,6 +484,7 @@ void ViewportPanel::OnUpdate(float32 dt, bool) {
   m_Config.CursorPosition = m_CursorPosition;
   m_Config.RotationSnapDegrees = m_RotationSnapDegrees;
   m_Config.ProportionalEditingEnabled = m_ProportionalEditingEnabled;
+  m_Config.ProportionalConnectedOnly = m_ProportionalConnectedOnly;
   m_Config.ProportionalRadius = m_ProportionalRadius;
   m_Config.ProportionalFalloff = static_cast<int>(m_ProportionalFalloff);
   m_Config.SelectionFilter = m_SelMask;
@@ -1842,7 +1845,7 @@ bool ViewportPanel::MoveSelectedMeshElement(const Vec3& localDelta) {
         [&](Mesh& m) {
           return ApplyMeshProportionalTranslation(
               m, vertices, localDelta, m_ProportionalRadius,
-              m_ProportionalFalloff);
+              m_ProportionalFalloff, m_ProportionalConnectedOnly);
         },
         false);
   }
@@ -2165,7 +2168,7 @@ bool ViewportPanel::TransformSelectedMeshElement(const Mat4& transform) {
         [&](Mesh& m) {
           return ApplyMeshProportionalTransform(
               m, vertices, transform, m_ProportionalRadius,
-              m_ProportionalFalloff);
+              m_ProportionalFalloff, m_ProportionalConnectedOnly);
         },
         false);
   }
@@ -5137,6 +5140,9 @@ void ViewportPanel::HandleViewportContextMenu() {
       }
       ImGui::EndMenu();
     }
+    if (ImGui::MenuItem("Connected Only", nullptr,
+                        m_ProportionalConnectedOnly))
+      m_ProportionalConnectedOnly = !m_ProportionalConnectedOnly;
     float radius = m_ProportionalRadius;
     if (ImGui::SliderFloat("Proportional Radius", &radius,
                            kMinProportionalRadius, kMaxProportionalRadius,

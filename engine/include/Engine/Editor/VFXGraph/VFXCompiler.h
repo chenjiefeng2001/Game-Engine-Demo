@@ -14,6 +14,7 @@
  */
 
 #include "VFXGraphCore.h"
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <sstream>
@@ -103,6 +104,21 @@ namespace VFX {
                 }
             }
 
+            // ── 4b. Block property declarations, deterministic by block id ──
+            std::vector<uint32> blockIds;
+            blockIds.reserve(graph->GetBlocks().size());
+            for (const auto& entry : graph->GetBlocks())
+                blockIds.push_back(entry.first);
+            std::sort(blockIds.begin(), blockIds.end());
+            for (uint32 bid : blockIds) {
+                auto* block = graph->GetBlock(bid);
+                if (!block || !block->IsEnabled()) continue;
+                const std::string decl = block->GeneratePropertyDecl();
+                if (decl.empty()) continue;
+                ss << decl;
+                if (decl.back() != '\n') ss << "\n";
+            }
+
             // ── 5. Emit 阶段 ──
             ss << "\n// ── Spawn: Emit ──\n";
             ss << "uint VFXEmit(uint aliveCount, uint maxCount, out ParticleData particle) {\n";
@@ -114,6 +130,18 @@ namespace VFX {
             ss << "    particle.velocity = 0;\n";
             ss << "    particle.color = float4(1,1,1,1);\n";
             ss << "    particle.size = 1.0;\n";
+
+            // Spawn context blocks describe emitter emission setup.
+            auto* spawnCtx = graph->GetContext(ContextType::Spawn);
+            if (spawnCtx) {
+                for (uint32 bid : spawnCtx->blockIds) {
+                    auto* block = graph->GetBlock(bid);
+                    if (!block || !block->IsEnabled()) continue;
+                    std::unordered_map<uint32, std::string> pinOutputs;
+                    ss << "    // Spawn Block: " << block->GetName() << "\n";
+                    ss << "    " << block->GenerateHLSL(pinOutputs) << "\n";
+                }
+            }
 
             // 从 Initialize Context 的 Block 生成初始化代码
             auto* initCtx = graph->GetContext(ContextType::Initialize);
@@ -152,6 +180,23 @@ namespace VFX {
             }
 
             ss << "}\n";
+
+            // ── 6b. Output context blocks (render stage configuration) ──
+            auto* outputCtx = graph->GetContext(ContextType::Output);
+            if (outputCtx && !outputCtx->blockIds.empty()) {
+                bool wroteHeader = false;
+                for (uint32 bid : outputCtx->blockIds) {
+                    auto* block = graph->GetBlock(bid);
+                    if (!block || !block->IsEnabled()) continue;
+                    if (!wroteHeader) {
+                        ss << "\n// ── Output Blocks ──\n";
+                        wroteHeader = true;
+                    }
+                    std::unordered_map<uint32, std::string> pinOutputs;
+                    ss << "// Output Block: " << block->GetName() << "\n";
+                    ss << block->GenerateHLSL(pinOutputs) << "\n";
+                }
+            }
 
             // ── 7. 主 Compute Shader ──
             ss << "\n// ── Main Compute Shader ──\n";

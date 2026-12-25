@@ -104,6 +104,8 @@ namespace {
             !NumOk(json, "ProportionalRadius") ||
             !TypeOk(json, "ProportionalEditingEnabled",
                     nlohmann::json::value_t::boolean) ||
+            !TypeOk(json, "ProportionalConnectedOnly",
+                    nlohmann::json::value_t::boolean) ||
             !TypeOk(json, "MeasureEnabled", nlohmann::json::value_t::boolean) ||
             !IntOk(json, "MeasureMode")) {
             s_Log.Error("Viewport config has a field with unexpected type");
@@ -250,6 +252,8 @@ namespace Engine {
             doc["RotationSnapDegrees"] = config.RotationSnapDegrees;
         if (config.ProportionalEditingEnabled)
             doc["ProportionalEditingEnabled"] = true;
+        if (config.ProportionalConnectedOnly)
+            doc["ProportionalConnectedOnly"] = true;
         if (std::isfinite(config.ProportionalRadius) &&
             config.ProportionalRadius != 1.0f)
             doc["ProportionalRadius"] = config.ProportionalRadius;
@@ -318,6 +322,8 @@ namespace Engine {
             json.value("RotationSnapDegrees", 45.0f);
         config.ProportionalEditingEnabled =
             json.value("ProportionalEditingEnabled", false);
+        config.ProportionalConnectedOnly =
+            json.value("ProportionalConnectedOnly", false);
         config.ProportionalRadius =
             json.value("ProportionalRadius", 1.0f);
         config.ProportionalFalloff =

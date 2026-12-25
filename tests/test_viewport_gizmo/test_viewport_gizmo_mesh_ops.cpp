@@ -591,6 +591,104 @@ TEST(EditorMeshProportional, ComputesWeightsAndAppliesSoftTransforms) {
     EXPECT_TRUE(ValidateMeshIndices(transformed));
 }
 
+TEST(EditorMeshProportional, ConnectedOnlyUsesTopologyDistance) {
+    using namespace Engine;
+    // Triangle (0,1,2) plus vertex 3 connected through triangles (2,1,3):
+    // vertex 3 sits close to vertex 0 in space but its shortest edge path
+    // goes through the far-side vertices and exceeds the radius.
+    std::vector<Vertex3D> vertices(4);
+    vertices[0].position = Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Vec3(5.0f, 0.0f, 0.0f);
+    vertices[2].position = Vec3(5.0f, 1.0f, 0.0f);
+    vertices[3].position = Vec3(0.05f, 0.2f, 0.0f);
+    for (Vertex3D& v : vertices) v.normal = Vec3(0.0f, 0.0f, 1.0f);
+    const std::vector<uint32> indices = {0, 1, 2, 2, 1, 3};
+    Mesh mesh(vertices, indices);
+    std::vector<float32> euclidean;
+    std::vector<float32> connected;
+    ASSERT_TRUE(ComputeMeshProportionalWeights(
+        mesh, {0}, 1.0f, ProportionalFalloff::Linear, euclidean, false));
+    EXPECT_FLOAT_EQ(euclidean[0], 1.0f);
+    EXPECT_FLOAT_EQ(euclidean[1], 0.0f);
+    EXPECT_NEAR(euclidean[3], 1.0f - Vec3::Length(vertices[3].position -
+                                                  vertices[0].position),
+                1e-5f);
+    ASSERT_TRUE(ComputeMeshProportionalWeights(
+        mesh, {0}, 1.0f, ProportionalFalloff::Linear, connected, true));
+    EXPECT_FLOAT_EQ(connected[0], 1.0f);
+    EXPECT_FLOAT_EQ(connected[1], 0.0f);
+    EXPECT_FLOAT_EQ(connected[2], 0.0f);
+    EXPECT_FLOAT_EQ(connected[3], 0.0f);
+
+    // Disconnected loose vertex receives zero weight in connected mode but a
+    // positive Euclidean weight when spatially near the selection.
+    std::vector<Vertex3D> looseVerts = vertices;
+    looseVerts[3].position = Vec3(0.05f, 0.2f, 0.0f);
+    Mesh loose(looseVerts, std::vector<uint32>{0, 1, 2});
+    ASSERT_TRUE(ComputeMeshProportionalWeights(
+        loose, {0}, 1.0f, ProportionalFalloff::Linear, euclidean, false));
+    EXPECT_GT(euclidean[3], 0.0f);
+    ASSERT_TRUE(ComputeMeshProportionalWeights(
+        loose, {0}, 1.0f, ProportionalFalloff::Linear, connected, true));
+    EXPECT_FLOAT_EQ(connected[3], 0.0f);
+
+    // Connected translation/transform move only topology-reachable vertices.
+    Mesh translated = mesh;
+    ASSERT_TRUE(ApplyMeshProportionalTranslation(
+        translated, {0}, Vec3(1.0f, 0.0f, 0.0f), 1.0f,
+        ProportionalFalloff::Linear, true));
+    EXPECT_FLOAT_EQ(translated.GetVertices()[0].position.x, 1.0f);
+    EXPECT_FLOAT_EQ(translated.GetVertices()[3].position.x, 0.05f);
+    Mat4 translate;
+    translate.data[14] = 2.0f;
+    Mesh transformed = mesh;
+    ASSERT_TRUE(ApplyMeshProportionalTransform(
+        transformed, {0}, translate, 1.0f, ProportionalFalloff::Linear, true));
+    EXPECT_FLOAT_EQ(transformed.GetVertices()[0].position.z, 2.0f);
+    EXPECT_FLOAT_EQ(transformed.GetVertices()[3].position.z, 0.0f);
+    Mesh reject = mesh;
+    EXPECT_FALSE(ComputeMeshProportionalWeights(
+        reject, {0}, 0.0f, ProportionalFalloff::Linear, connected, true));
+    EXPECT_FALSE(ComputeMeshProportionalWeights(
+        reject, {99u}, 1.0f, ProportionalFalloff::Linear, connected, true));
+    // Near direct edge path: triangle 0-1-3 with v1 at x=0.1 gives weight 0.9.
+    Mesh nearMesh(vertices, std::vector<uint32>{0, 1, 2});
+    nearMesh.SetVertices([&]() {
+        auto v = nearMesh.GetVertices();
+        v[1].position = Vec3(0.1f, 0.0f, 0.0f);
+        return v;
+    }());
+    std::vector<float32> nearWeights;
+    ASSERT_TRUE(ComputeMeshProportionalWeights(
+        nearMesh, {0}, 1.0f, ProportionalFalloff::Linear, nearWeights, true));
+    EXPECT_NEAR(nearWeights[1], 0.9f, 1e-5f);
+
+    // Viewport integration + config persistence of Connected Only.
+    auto obj = std::make_shared<GameObject>("ConnectedProportionalObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(loose));
+    ViewportPanel vp("connected-proportional");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    vp.SetSelectedSubElement({SelectionMode::Vertex, 0, 0, 0.0f});
+    vp.SetProportionalEditingEnabled(true);
+    vp.SetProportionalRadius(1.0f);
+    vp.SetProportionalFalloff(ProportionalFalloff::Linear);
+    vp.SetProportionalConnectedOnly(true);
+    EXPECT_TRUE(vp.IsProportionalConnectedOnly());
+    ASSERT_TRUE(vp.MoveSelectedMeshElement(Vec3(1.0f, 0.0f, 0.0f)));
+    const auto& moved = mc->GetMesh()->GetVertices();
+    EXPECT_FLOAT_EQ(moved[0].position.x, 1.0f);
+    EXPECT_FLOAT_EQ(moved[3].position.x, 0.05f);
+    const ViewportConfig captured = vp.CaptureConfig();
+    EXPECT_TRUE(captured.ProportionalConnectedOnly);
+    ViewportPanel restored("connected-proportional-restored");
+    ASSERT_TRUE(restored.ApplyConfig(captured));
+    EXPECT_TRUE(restored.IsProportionalConnectedOnly());
+    EXPECT_TRUE(restored.IsProportionalEditingEnabled());
+}
+
 TEST(ViewportPanelMeshEdit, MeshProportionalEditingAndPokeSolidifyWrappers) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("ProportionalObject");

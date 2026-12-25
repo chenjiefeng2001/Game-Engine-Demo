@@ -88,6 +88,7 @@ namespace Engine {
         Vec3  CursorPosition = {0.0f, 0.0f, 0.0f}; ///< authored 3D cursor
         float RotationSnapDegrees = 45.0f;         ///< gizmo rotation snap [1,180]
         bool  ProportionalEditingEnabled = false;
+        bool  ProportionalConnectedOnly = false;   ///< geodesic topology falloff
         float ProportionalRadius = 1.0f;           ///< [0.01,1000]
         int   ProportionalFalloff = 5;             ///< 0=Constant..5=Smooth
 
