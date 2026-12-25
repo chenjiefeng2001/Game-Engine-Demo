@@ -107,6 +107,14 @@ namespace Animation {
         return m_State.SetRangeName(rangeId, name);
     }
 
+    bool AnimationTimelinePanel::SetFrameRate(float32 frameRate) {
+        return m_State.SetFrameRate(frameRate);
+    }
+
+    bool AnimationTimelinePanel::SetLoopMode(AnimationLoopMode mode) {
+        return m_State.SetLoopMode(mode);
+    }
+
     void AnimationTimelinePanel::DrawToolbar() {
         if (ImGui::Button("New")) {
             EditorAnimationTimeline timeline;
@@ -185,6 +193,37 @@ namespace Animation {
                 SetStatus(true, "Duration recalculated.", "");
             else
                 SetStatus(false, "", "Duration unchanged.");
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(70.0f);
+        ImGui::InputFloat("Frame Rate", &m_FrameRateInput, 1.0f, 0.0f,
+                          "%.0f");
+        ImGui::SameLine();
+        if (ImGui::Button("Set FPS")) {
+            if (SetFrameRate(m_FrameRateInput))
+                SetStatus(true, "Frame rate set.", "");
+            else
+                SetStatus(false, "", "Set frame rate failed.");
+        }
+        ImGui::SameLine();
+        const char* loopLabels[] = {"Once", "Loop", "PingPong"};
+        int loopIndex = 0;
+        switch (m_State.Timeline().loopMode) {
+            case AnimationLoopMode::Loop: loopIndex = 1; break;
+            case AnimationLoopMode::PingPong: loopIndex = 2; break;
+            default: loopIndex = 0; break;
+        }
+        ImGui::SetNextItemWidth(100.0f);
+        if (ImGui::Combo("Loop Mode", &loopIndex, loopLabels,
+                         IM_ARRAYSIZE(loopLabels))) {
+            const AnimationLoopMode mode =
+                loopIndex == 1 ? AnimationLoopMode::Loop
+                : loopIndex == 2 ? AnimationLoopMode::PingPong
+                                 : AnimationLoopMode::Once;
+            if (SetLoopMode(mode))
+                SetStatus(true, "Loop mode set.", "");
+            else
+                SetStatus(false, "", "Set loop mode failed.");
         }
         ImGui::SameLine();
         if (ImGui::Button("Auto Tangents")) {
