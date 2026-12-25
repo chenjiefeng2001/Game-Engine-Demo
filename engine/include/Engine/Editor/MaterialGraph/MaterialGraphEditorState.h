@@ -236,6 +236,34 @@ namespace MaterialGraph {
             return true;
         }
 
+        /// Snaps every selected node's position to the nearest multiple of
+        /// @p gridSize on both axes (undoable). Rejects invalid grids,
+        /// empty selections, non-finite results and no-op snaps.
+        bool SnapSelectedNodesToGrid(float32 gridSize) {
+            if (!CanMutate() || m_SelectedNodes.empty() ||
+                !std::isfinite(gridSize) || gridSize <= 0.0f)
+                return false;
+            MaterialGraph backup = m_Graph;
+            bool snapped = false;
+            for (uint32 id : m_SelectedNodes) {
+                MaterialNode* node = FindMaterialNode(m_Graph, id);
+                if (!node) continue;
+                const Vec2 next(
+                    std::round(node->position.x / gridSize) * gridSize,
+                    std::round(node->position.y / gridSize) * gridSize);
+                if (!std::isfinite(next.x) || !std::isfinite(next.y)) {
+                    m_Graph = std::move(backup);
+                    return false;
+                }
+                if (!(next == node->position)) snapped = true;
+                node->position = next;
+            }
+            if (!snapped) return false;
+            CommitSnapshot(std::move(backup));
+            m_LastError.clear();
+            return true;
+        }
+
         bool SetNodeValue(uint32 nodeId, uint32 valueIndex, float32 value) {
             if (!CanMutate()) return false;
             const MaterialNode* node = FindMaterialNode(m_Graph, nodeId);

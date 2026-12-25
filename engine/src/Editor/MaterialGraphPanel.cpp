@@ -250,6 +250,12 @@ bool MaterialGraphPanel::NudgeSelectedNodes(float32 dx, float32 dy,
     return true;
 }
 
+bool MaterialGraphPanel::SnapSelectedNodesToGrid(float32 gridSize) {
+    if (!m_State.SnapSelectedNodesToGrid(gridSize)) return false;
+    MarkGraphEdited();
+    return true;
+}
+
 void MaterialGraphPanel::OnImGui() {
     if (!m_Visible) return;
     ImGui::SetNextWindowSize(ImVec2(1280.0f, 780.0f), ImGuiCond_FirstUseEver);
@@ -398,6 +404,19 @@ void MaterialGraphPanel::DrawToolbar() {
                 MaterialGraph::MaterialNodeAlignMode::DistributeHorizontal);
     alignButton("Dist V",
                 MaterialGraph::MaterialNodeAlignMode::DistributeVertical);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Grid");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(64.0f);
+    ImGui::InputFloat("##MaterialSnapGrid", &m_SnapGridSize, 0.0f, 0.0f,
+                      "%.1f");
+    ImGui::SameLine();
+    if (ImGui::Button("Snap Grid")) {
+        if (SnapSelectedNodesToGrid(m_SnapGridSize))
+            SetStatus(true, "Selection snapped to grid.", "");
+        else
+            SetStatus(false, "", "Snap to grid failed.");
+    }
     ImGui::NewLine();
 
     ImGui::EndChild();
