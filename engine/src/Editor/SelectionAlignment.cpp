@@ -305,6 +305,46 @@ std::vector<AlignmentUpdate> PlanSelectionScaleAlign(
     return result;
 }
 
+std::vector<AlignmentUpdate> PlanSelectionSnapToActive(
+    const std::vector<GameObject*>& objects, GameObject& reference) {
+    std::vector<AlignmentUpdate> result;
+    if (objects.empty()) return result;
+    bool hasReference = false;
+    for (GameObject* object : objects)
+        if (object == &reference) hasReference = true;
+    if (!hasReference) return result;
+    const Mat4& refWorldRaw = reference.GetTransform().GetWorldMatrix();
+    const Vec3 refOrigin(refWorldRaw.data[12], refWorldRaw.data[13],
+                         refWorldRaw.data[14]);
+    if (!std::isfinite(refOrigin.x) || !std::isfinite(refOrigin.y) ||
+        !std::isfinite(refOrigin.z))
+        return result;
+    result.reserve(objects.size());
+    for (GameObject* object : objects) {
+        if (!object) return {};
+        if (object == &reference) continue; // the active object already sits
+        const Mat4& world = object->GetTransform().GetWorldMatrix();
+        const Vec3 origin(world.data[12], world.data[13], world.data[14]);
+        if (!std::isfinite(origin.x) || !std::isfinite(origin.y) ||
+            !std::isfinite(origin.z))
+            return {};
+        const Vec3 delta(refOrigin.x - origin.x, refOrigin.y - origin.y,
+                         refOrigin.z - origin.z);
+        if (std::fabs(delta.x) <= 1e-6f && std::fabs(delta.y) <= 1e-6f &&
+            std::fabs(delta.z) <= 1e-6f)
+            continue; // already snapped: omit so a repeat call is a no-op
+        Mat4 worldDelta;
+        worldDelta.data[12] = delta.x;
+        worldDelta.data[13] = delta.y;
+        worldDelta.data[14] = delta.z;
+        AlignmentUpdate update;
+        update.object = object;
+        update.worldDelta = worldDelta;
+        result.push_back(update);
+    }
+    return result;
+}
+
 std::vector<AlignmentUpdate> PlanSelectionDistribute(
     const std::vector<GameObject*>& objects,
     SelectionAlignAxis axis, SelectionDistributeMode mode) {

@@ -1615,6 +1615,16 @@ bool ViewportPanel::AlignSelectionScaleToActive() {
   return ApplyAlignmentUpdates(updates);
 }
 
+bool ViewportPanel::SnapSelectionToActive() {
+  auto active = m_SelectedObject.lock();
+  if (!active) return false;
+  const std::vector<GameObject*> roots = SelectedRootObjects();
+  if (roots.size() < 2) return false;
+  const std::vector<AlignmentUpdate> updates =
+      PlanSelectionSnapToActive(roots, *active);
+  return ApplyAlignmentUpdates(updates);
+}
+
 bool ViewportPanel::DistributeSelection(SelectionAlignAxis axis,
                                         SelectionDistributeMode mode) {
   const std::vector<GameObject*> roots = SelectedRootObjects();
@@ -4131,6 +4141,9 @@ void ViewportPanel::HandleViewportContextMenu() {
         AlignSelectionRotationToActive();
       if (ImGui::MenuItem("Scale to Active", nullptr, false, roots.size() > 1))
         AlignSelectionScaleToActive();
+      if (ImGui::MenuItem("Selection to Active", nullptr, false,
+                          roots.size() > 1))
+        SnapSelectionToActive();
       ImGui::EndMenu();
     }
     if (roots.size() >= 3 && ImGui::BeginMenu("Distribute")) {

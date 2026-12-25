@@ -10076,6 +10076,51 @@ TEST(EditorMeshSelectionTools, SelectsLinkedFlatFaceRegions) {
     EXPECT_EQ(vp.GetSelectedSubElements().size(), 12u);
 }
 
+TEST(SelectionAlignment, SnapSelectionToActivePlansAndApplies) {
+    using namespace Engine;
+    auto makeObject = [](const char* name, const Vec3& pos) {
+        auto obj = std::make_shared<GameObject>(name);
+        obj->GetTransform().SetPosition(pos.x, pos.y, pos.z);
+        return obj;
+    };
+    auto active = makeObject("Active", Vec3(1, 2, 3));
+    auto other = makeObject("Other", Vec3(4, 6, 10));
+    auto already = makeObject("Already", Vec3(1, 2, 3));
+    const auto plan = PlanSelectionSnapToActive(
+        {active.get(), other.get(), already.get()}, *active);
+    // Only "Other" needs to move; the active and the already-snapped object
+    // are omitted.
+    ASSERT_EQ(plan.size(), 1u);
+    EXPECT_EQ(plan[0].object, other.get());
+    ViewportPanel::ApplyWorldDeltaToTransform(other->GetTransform(),
+                                              plan[0].worldDelta);
+    const Vec3 snapped = other->GetTransform().GetPosition();
+    EXPECT_NEAR(snapped.x, 1.0f, 1e-5f);
+    EXPECT_NEAR(snapped.y, 2.0f, 1e-5f);
+    EXPECT_NEAR(snapped.z, 3.0f, 1e-5f);
+    EXPECT_NEAR(already->GetTransform().GetPosition().x, 1.0f, 1e-5f);
+    // A repeat call is a no-op (empty plan).
+    EXPECT_TRUE(PlanSelectionSnapToActive(
+                    {active.get(), other.get()}, *active)
+                    .empty());
+    // Missing reference rejects.
+    auto outsider = makeObject("Outsider", Vec3(9, 9, 9));
+    EXPECT_TRUE(PlanSelectionSnapToActive({other.get()}, *outsider)
+                    .empty());
+
+    ViewportPanel vp("snap-active");
+    vp.SetSelectedObject(other);
+    EXPECT_FALSE(vp.SnapSelectionToActive()); // single selection
+    other->GetTransform().SetPosition(-2, 0, 5);
+    // Add the reference last so it stays the primary (active) selection.
+    vp.AddToSelection(active);
+    ASSERT_TRUE(vp.SnapSelectionToActive());
+    EXPECT_NEAR(other->GetTransform().GetPosition().x, 1.0f, 1e-4f);
+    EXPECT_NEAR(other->GetTransform().GetPosition().y, 2.0f, 1e-4f);
+    EXPECT_NEAR(other->GetTransform().GetPosition().z, 3.0f, 1e-4f);
+    EXPECT_FALSE(vp.SnapSelectionToActive()); // already snapped
+}
+
 TEST(SelectionAlignment, PlanAndApplyScaleAlignToActive) {
     using namespace Engine;
     auto makeObject = [](const char* name, const Vec3& pos, const Vec3& scale) {
