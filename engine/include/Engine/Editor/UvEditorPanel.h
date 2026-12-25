@@ -67,6 +67,7 @@ namespace Engine {
         UvDiagnosticMode m_HeatMode = UvDiagnosticMode::Area;
 
         int32 m_ChannelChoice = 0;
+        int32 m_ChannelTargetChoice = 1;
         int32 m_AxisChoice = 2;
         float32 m_TileSize = 1.0f;
         float32 m_PackPadding = 0.01f;

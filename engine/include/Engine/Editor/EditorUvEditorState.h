@@ -143,6 +143,94 @@ namespace Engine {
             return true;
         }
 
+        // ── Channel management (9.554) ───────────────────────────────
+        /// Copies the active UV document (including unsaved selection edits)
+        /// into @p targetChannel on the bound mesh without changing the active
+        /// channel, selection or history. Rejects same/out-of-range channels,
+        /// mismatched docs or non-finite UVs without touching the mesh.
+        bool CopyChannelTo(uint32 targetChannel) {
+            if (!HasDocument() || !HasTarget() ||
+                targetChannel >= kUvChannelCount ||
+                targetChannel == m_Channel)
+                return false;
+            if (!ValidateUvDocumentForMesh(*m_TargetMesh, m_Document))
+                return false;
+            std::vector<Vertex3D> vertices = m_TargetMesh->GetVertices();
+            if (vertices.size() != m_Document.uvs.size()) return false;
+            for (const Vec2& uv : m_Document.uvs)
+                if (!IsFiniteUv(uv)) return false;
+            for (size_t i = 0; i < vertices.size(); ++i)
+                SetVertexUvChannel(vertices[i], targetChannel,
+                                   m_Document.uvs[i]);
+            m_TargetMesh->SetVertices(vertices);
+            m_LastMeshHash = m_TargetMesh->GetContentHash();
+            return true;
+        }
+
+        /// Swaps the active channel with @p otherChannel on the bound mesh
+        /// and reloads the document from the mesh (selection/history reset,
+        /// selection mode kept). Rejects same/out-of-range channels, invalid
+        /// docs or non-finite UVs without touching the mesh.
+        bool SwapChannelWith(uint32 otherChannel) {
+            if (!HasDocument() || !HasTarget() ||
+                otherChannel >= kUvChannelCount || otherChannel == m_Channel)
+                return false;
+            if (!ValidateUvDocumentForMesh(*m_TargetMesh, m_Document))
+                return false;
+            std::vector<Vertex3D> vertices = m_TargetMesh->GetVertices();
+            if (vertices.size() != m_Document.uvs.size()) return false;
+            std::vector<Vec2> newActive(vertices.size(), Vec2(0.0f, 0.0f));
+            for (size_t i = 0; i < vertices.size(); ++i) {
+                if (!IsFiniteUv(m_Document.uvs[i])) return false;
+                const Vec2 other =
+                    GetVertexUvChannel(vertices[i], otherChannel);
+                if (!IsFiniteUv(other)) return false;
+                newActive[i] = other;
+            }
+            UvDocument next;
+            next.channel = m_Channel;
+            next.uvs = newActive;
+            next.triangles = m_Document.triangles;
+            if (!ValidateUvDocument(next)) return false;
+            for (size_t i = 0; i < vertices.size(); ++i) {
+                SetVertexUvChannel(vertices[i], otherChannel,
+                                   m_Document.uvs[i]);
+                SetVertexUvChannel(vertices[i], m_Channel, newActive[i]);
+            }
+            m_TargetMesh->SetVertices(vertices);
+            const UvSelectionMode mode = m_Controller.Mode();
+            UvDocument backup = m_Document;
+            m_Document = std::move(next);
+            if (!m_Controller.Bind(m_Document)) {
+                m_Document = std::move(backup);
+                m_Controller.Bind(m_Document);
+                m_Controller.SetMode(mode);
+                return false;
+            }
+            m_Controller.SetMode(mode);
+            m_LastMeshHash = m_TargetMesh->GetContentHash();
+            return true;
+        }
+
+        /// Clears @p channel to (0,0). Clearing the active channel writes
+        /// through the document and resets selection/history (mode kept);
+        /// clearing another channel only touches the mesh. Rejects
+        /// out-of-range channels and invalid targets without mutation.
+        bool ClearChannel(uint32 channel) {
+            if (!HasTarget() || channel >= kUvChannelCount) return false;
+            if (channel == m_Channel) {
+                return ApplyWholeDocument([](UvDocument& document) {
+                    if (document.uvs.empty()) return false;
+                    for (Vec2& uv : document.uvs)
+                        uv = Vec2(0.0f, 0.0f);
+                    return true;
+                });
+            }
+            if (!ClearUvChannel(*m_TargetMesh, channel)) return false;
+            m_LastMeshHash = m_TargetMesh->GetContentHash();
+            return true;
+        }
+
         bool HasTarget() const { return m_HasTarget && m_TargetMesh != nullptr; }
         bool HasDocument() const {
             return HasTarget() && ValidateUvDocument(m_Document);

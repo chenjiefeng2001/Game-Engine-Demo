@@ -605,4 +605,162 @@ namespace VFX {
         float m_Time1 = 1.0f;
     };
 
+    // ═══════════════════════════════════════════════════════════════════
+    // Additional mainstream blocks (9.554): Vortex / Collision / Trail /
+    // Point Light fill previously declared categories with no factory entry.
+    // ═══════════════════════════════════════════════════════════════════
+
+    // ── Vortex: tangential swirl around an axis ──
+    class VortexBlock : public VFXBlock {
+    public:
+        VortexBlock(uint32 id)
+            : VFXBlock(id, "Vortex", BlockCategory::Update_Vortex) {
+            AddInputPin("Strength", VFXPinType::Float).f[0] = 1.0f;
+        }
+        std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override {
+            (void)pinOutputs;
+            return "// Vortex: tangential velocity around axis\n"
+                   "float3 _vtxRel = p.position - float3(" +
+                   std::to_string(m_Center[0]) + ", " +
+                   std::to_string(m_Center[1]) + ", " +
+                   std::to_string(m_Center[2]) + ");\n"
+                   "float3 _vtxAxis = normalize(float3(" +
+                   std::to_string(m_Axis[0]) + ", " +
+                   std::to_string(m_Axis[1]) + ", " +
+                   std::to_string(m_Axis[2]) + "));\n"
+                   "float _vtxFalloff = " + std::to_string(m_Radius) +
+                   " / (0.001 + length(_vtxRel));\n"
+                   "p.velocity += cross(_vtxAxis, _vtxRel) * (" +
+                   std::to_string(m_Strength) + " * _vtxFalloff) * dt;\n";
+        }
+        std::string GeneratePropertyDecl() const override {
+            return "float _VortexStrength = " + std::to_string(m_Strength) + ";\n"
+                   "float _VortexRadius = " + std::to_string(m_Radius) + ";\n";
+        }
+        std::unique_ptr<VFXBlock> Clone(uint32 newId) const override {
+            return std::make_unique<VortexBlock>(newId);
+        }
+        void DrawInlineContent() override {
+            ImGui::DragFloat("Strength", &m_Strength, 0.1f, 0.0f, 100.0f);
+            ImGui::DragFloat("Radius", &m_Radius, 0.1f, 0.01f, 100.0f);
+            ImGui::DragFloat3("Center", m_Center, 0.1f);
+            ImGui::DragFloat3("Axis", m_Axis, 0.1f);
+        }
+
+    private:
+        float m_Strength = 1.0f;
+        float m_Radius = 1.0f;
+        float m_Center[3] = {0.0f, 0.0f, 0.0f};
+        float m_Axis[3] = {0.0f, 1.0f, 0.0f};
+    };
+
+    // ── Collision: ground plane bounce with restitution/friction ──
+    class CollisionBlock : public VFXBlock {
+    public:
+        CollisionBlock(uint32 id)
+            : VFXBlock(id, "Collision", BlockCategory::Update_Collision) {
+            AddInputPin("Restitution", VFXPinType::Float).f[0] = 0.5f;
+        }
+        std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override {
+            (void)pinOutputs;
+            return "// Collision: plane collision with bounce and friction\n"
+                   "if (p.position.y < " + std::to_string(m_PlaneY) + ") {\n"
+                   "    p.position.y = " + std::to_string(m_PlaneY) + ";\n"
+                   "    if (p.velocity.y < 0.0) p.velocity.y = -p.velocity.y * " +
+                   std::to_string(m_Restitution) + ";\n"
+                   "    p.velocity.xz *= (1.0 - clamp(" +
+                   std::to_string(m_Friction) + ", 0.0, 1.0));\n"
+                   "}\n";
+        }
+        std::string GeneratePropertyDecl() const override {
+            return "float _CollisionRestitution = " +
+                   std::to_string(m_Restitution) + ";\n"
+                   "float _CollisionFriction = " +
+                   std::to_string(m_Friction) + ";\n"
+                   "float _CollisionPlaneY = " + std::to_string(m_PlaneY) + ";\n";
+        }
+        std::unique_ptr<VFXBlock> Clone(uint32 newId) const override {
+            return std::make_unique<CollisionBlock>(newId);
+        }
+        void DrawInlineContent() override {
+            ImGui::DragFloat("Restitution", &m_Restitution, 0.01f, 0.0f, 1.0f);
+            ImGui::DragFloat("Friction", &m_Friction, 0.01f, 0.0f, 1.0f);
+            ImGui::DragFloat("Plane Y", &m_PlaneY, 0.05f);
+        }
+
+    private:
+        float m_Restitution = 0.5f;
+        float m_Friction = 0.2f;
+        float m_PlaneY = 0.0f;
+    };
+
+    // ── Trail: ribbon/line trail output ──
+    class TrailOutputBlock : public VFXBlock {
+    public:
+        TrailOutputBlock(uint32 id)
+            : VFXBlock(id, "Trail", BlockCategory::Output_Trail) {
+            AddInputPin("Texture", VFXPinType::Texture2D);
+            AddInputPin("Trail Length", VFXPinType::Float).f[0] = 8.0f;
+        }
+        std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override {
+            (void)pinOutputs;
+            return "// TrailOutput: ribbon trail rendering (samples = " +
+                   std::to_string(m_Samples) + ", width = " +
+                   std::to_string(m_Width) + ")\n";
+        }
+        std::string GeneratePropertyDecl() const override {
+            return "int _TrailSamples = " + std::to_string(m_Samples) + ";\n"
+                   "float _TrailWidth = " + std::to_string(m_Width) + ";\n";
+        }
+        std::unique_ptr<VFXBlock> Clone(uint32 newId) const override {
+            return std::make_unique<TrailOutputBlock>(newId);
+        }
+        void DrawInlineContent() override {
+            ImGui::DragInt("Samples", &m_Samples, 1, 2, 64);
+            ImGui::DragFloat("Width", &m_Width, 0.05f, 0.01f, 20.0f);
+            ImGui::Checkbox("Ribbon", &m_Ribbon);
+        }
+
+    private:
+        int m_Samples = 8;
+        float m_Width = 0.5f;
+        bool m_Ribbon = true;
+    };
+
+    // ── Point Light: emissive light output ──
+    class LightOutputBlock : public VFXBlock {
+    public:
+        LightOutputBlock(uint32 id)
+            : VFXBlock(id, "Point Light", BlockCategory::Output_Light) {
+            AddInputPin("Intensity", VFXPinType::Float).f[0] = 1.0f;
+            AddInputPin("Radius", VFXPinType::Float).f[0] = 5.0f;
+        }
+        std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override {
+            (void)pinOutputs;
+            return "// LightOutput: emissive point light contribution\n";
+        }
+        std::string GeneratePropertyDecl() const override {
+            return "float _LightIntensity = " + std::to_string(m_Intensity) + ";\n"
+                   "float _LightRadius = " + std::to_string(m_Radius) + ";\n"
+                   "float4 _LightColor = float4(" +
+                   std::to_string(m_Color[0]) + ", " +
+                   std::to_string(m_Color[1]) + ", " +
+                   std::to_string(m_Color[2]) + ", " +
+                   std::to_string(m_Color[3]) + ");\n";
+        }
+        std::unique_ptr<VFXBlock> Clone(uint32 newId) const override {
+            return std::make_unique<LightOutputBlock>(newId);
+        }
+        void DrawInlineContent() override {
+            ImGui::DragFloat("Intensity", &m_Intensity, 0.05f, 0.0f, 100.0f);
+            ImGui::DragFloat("Radius", &m_Radius, 0.1f, 0.01f, 1000.0f);
+            ImGui::ColorEdit4("Color", m_Color, ImGuiColorEditFlags_AlphaBar);
+        }
+
+    private:
+        float m_Intensity = 1.0f;
+        float m_Radius = 5.0f;
+        float m_Color[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    };
+
 }} // namespace Engine::VFX

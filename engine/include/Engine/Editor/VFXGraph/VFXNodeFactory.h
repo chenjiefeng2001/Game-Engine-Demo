@@ -56,12 +56,16 @@ namespace VFX {
         list.push_back({"Gravity",         BlockCategory::Update_Gravity,     "Update", [](uint32 id) { return std::make_unique<GravityBlock>(id); }});
         list.push_back({"Drag",            BlockCategory::Update_Drag,        "Update", [](uint32 id) { return std::make_unique<DragBlock>(id); }});
         list.push_back({"Turbulence",      BlockCategory::Update_Turbulence,  "Update", [](uint32 id) { return std::make_unique<TurbulenceBlock>(id); }});
+        list.push_back({"Vortex",          BlockCategory::Update_Vortex,      "Update", [](uint32 id) { return std::make_unique<VortexBlock>(id); }});
+        list.push_back({"Collision",       BlockCategory::Update_Collision,   "Update", [](uint32 id) { return std::make_unique<CollisionBlock>(id); }});
         list.push_back({"Color Over Life", BlockCategory::Update_Color,       "Update", [](uint32 id) { return std::make_unique<ColorOverLifeBlock>(id); }});
         list.push_back({"Size Over Life",  BlockCategory::Update_Size,        "Update", [](uint32 id) { return std::make_unique<SizeOverLifeBlock>(id); }});
 
         // Output
         list.push_back({"Quad Billboard",  BlockCategory::Output_Quad,    "Output", [](uint32 id) { return std::make_unique<QuadOutputBlock>(id); }});
         list.push_back({"Mesh",            BlockCategory::Output_Mesh,    "Output", [](uint32 id) { return std::make_unique<MeshOutputBlock>(id); }});
+        list.push_back({"Trail",           BlockCategory::Output_Trail,   "Output", [](uint32 id) { return std::make_unique<TrailOutputBlock>(id); }});
+        list.push_back({"Point Light",     BlockCategory::Output_Light,   "Output", [](uint32 id) { return std::make_unique<LightOutputBlock>(id); }});
 
         // Utility
         list.push_back({"Constant",        BlockCategory::Utility_Constant, "Utility", [](uint32 id) { return std::make_unique<VFXConstantBlock>(id); }});

@@ -1875,4 +1875,114 @@ TEST(EditorUvSelection, SelectsOverlappingAndDegenerateElements) {
               (std::vector<uint32>{0u, 1u}));
 }
 
+TEST(EditorUvDocument, ChannelCopySwapClearAndStateWrappers) {
+    using namespace Engine;
+    auto makeMesh = []() {
+        std::vector<Vertex3D> vertices(3);
+        vertices[0].position = Vec3(0.0f, 0.0f, 0.0f);
+        vertices[1].position = Vec3(1.0f, 0.0f, 0.0f);
+        vertices[2].position = Vec3(0.0f, 1.0f, 0.0f);
+        vertices[0].texCoord = Vec2(0.1f, 0.2f);
+        vertices[1].texCoord = Vec2(0.4f, 0.5f);
+        vertices[2].texCoord = Vec2(0.7f, 0.8f);
+        vertices[0].uv1 = Vec2(1.0f, 0.0f);
+        vertices[1].uv1 = Vec2(0.0f, 1.0f);
+        vertices[2].uv1 = Vec2(0.5f, 0.5f);
+        vertices[0].uv2 = Vec2(0.25f, 0.75f);
+        vertices[1].uv2 = Vec2(0.25f, 0.25f);
+        vertices[2].uv2 = Vec2(0.75f, 0.25f);
+        return Mesh(vertices, std::vector<uint32>{0, 1, 2});
+    };
+
+    Mesh mesh = makeMesh();
+    ASSERT_TRUE(CopyUvChannel(mesh, 0, 2));
+    auto vertices = mesh.GetVertices();
+    EXPECT_EQ(vertices[0].uv2, vertices[0].texCoord);
+    EXPECT_EQ(vertices[1].uv2, vertices[1].texCoord);
+    EXPECT_EQ(vertices[2].uv2, vertices[2].texCoord);
+    EXPECT_EQ(vertices[0].uv1, Vec2(1.0f, 0.0f));
+    EXPECT_FALSE(CopyUvChannel(mesh, 0, 0));
+    EXPECT_FALSE(CopyUvChannel(mesh, 0, 3));
+    EXPECT_FALSE(CopyUvChannel(mesh, 3, 0));
+    Mesh emptyMesh;
+    EXPECT_FALSE(CopyUvChannel(emptyMesh, 0, 1));
+
+    const auto preSwap = mesh.GetVertices();
+    ASSERT_TRUE(SwapUvChannels(mesh, 0, 1));
+    vertices = mesh.GetVertices();
+    EXPECT_EQ(vertices[0].texCoord, preSwap[0].uv1);
+    EXPECT_EQ(vertices[0].uv1, preSwap[0].texCoord);
+    EXPECT_EQ(vertices[2].texCoord, preSwap[2].uv1);
+    EXPECT_EQ(vertices[2].uv2, preSwap[2].uv2);
+    EXPECT_FALSE(SwapUvChannels(mesh, 2, 2));
+    EXPECT_FALSE(SwapUvChannels(mesh, 1, 3));
+
+    const auto preClear = mesh.GetVertices();
+    ASSERT_TRUE(ClearUvChannel(mesh, 1));
+    vertices = mesh.GetVertices();
+    EXPECT_EQ(vertices[0].uv1, Vec2(0.0f, 0.0f));
+    EXPECT_EQ(vertices[2].uv1, Vec2(0.0f, 0.0f));
+    EXPECT_EQ(vertices[0].texCoord, preClear[0].texCoord);
+    EXPECT_EQ(vertices[0].uv2, preClear[0].uv2);
+    EXPECT_FALSE(ClearUvChannel(mesh, 3));
+    EXPECT_FALSE(ClearUvChannel(emptyMesh, 0));
+
+    // Non-finite source/value channels fail closed without mutation.
+    Mesh badFinite = makeMesh();
+    auto badVerts = badFinite.GetVertices();
+    badVerts[1].uv2.x = std::numeric_limits<float>::quiet_NaN();
+    badFinite.SetVertices(badVerts);
+    const auto badBefore = badFinite.GetVertices();
+    EXPECT_FALSE(CopyUvChannel(badFinite, 2, 0));
+    EXPECT_FALSE(SwapUvChannels(badFinite, 2, 0));
+    EXPECT_EQ(badFinite.GetVertices()[0].texCoord, badBefore[0].texCoord);
+    EXPECT_EQ(badFinite.GetVertices()[1].texCoord, badBefore[1].texCoord);
+    EXPECT_EQ(badFinite.GetVertices()[0].uv2, badBefore[0].uv2);
+
+    auto sharedMesh = std::make_shared<Mesh>(makeMesh());
+    UvEditorState state;
+    ASSERT_TRUE(state.BindTarget(sharedMesh, "Channels", 0));
+    ASSERT_TRUE(state.SetSelectionMode(UvSelectionMode::Vertex));
+    ASSERT_TRUE(state.PickElement(Vec2(0.1f, 0.2f), 0.05f, false));
+    ASSERT_EQ(state.Controller().SelectedVertices().size(), 1u);
+    ASSERT_TRUE(state.CopyChannelTo(2));
+    EXPECT_EQ(sharedMesh->GetVertices()[0].uv2, Vec2(0.1f, 0.2f));
+    EXPECT_EQ(sharedMesh->GetVertices()[2].uv2, Vec2(0.7f, 0.8f));
+    EXPECT_EQ(state.Channel(), 0u);
+    ASSERT_TRUE(state.SyncTarget(sharedMesh, "Channels"));
+    EXPECT_EQ(state.Controller().SelectedVertices().size(), 1u);
+    EXPECT_FALSE(state.CopyChannelTo(0));
+    EXPECT_FALSE(state.CopyChannelTo(3));
+
+    const auto beforeSwap = sharedMesh->GetVertices();
+    ASSERT_TRUE(state.SwapChannelWith(1));
+    EXPECT_EQ(state.Channel(), 0u);
+    EXPECT_EQ(state.Document().uvs[0], beforeSwap[0].uv1);
+    EXPECT_EQ(sharedMesh->GetVertices()[0].texCoord, beforeSwap[0].uv1);
+    EXPECT_EQ(sharedMesh->GetVertices()[0].uv1, beforeSwap[0].texCoord);
+    EXPECT_EQ(sharedMesh->GetVertices()[1].uv2, beforeSwap[1].uv2);
+    EXPECT_TRUE(state.Controller().Mode() == UvSelectionMode::Vertex);
+    EXPECT_TRUE(state.Controller().SelectedVertices().empty());
+    EXPECT_FALSE(state.SwapChannelWith(0));
+    EXPECT_FALSE(state.SwapChannelWith(3));
+
+    const auto beforeClear = sharedMesh->GetVertices();
+    ASSERT_TRUE(state.ClearChannel(1));
+    EXPECT_EQ(sharedMesh->GetVertices()[0].uv1, Vec2(0.0f, 0.0f));
+    EXPECT_EQ(state.Document().uvs[0], beforeClear[0].texCoord);
+    ASSERT_TRUE(state.SyncTarget(sharedMesh, "Channels"));
+    EXPECT_EQ(state.Document().uvs[0], beforeClear[0].texCoord);
+    ASSERT_TRUE(state.ClearChannel(0));
+    EXPECT_EQ(state.Document().uvs[0], Vec2(0.0f, 0.0f));
+    EXPECT_EQ(state.Document().uvs[2], Vec2(0.0f, 0.0f));
+    EXPECT_EQ(sharedMesh->GetVertices()[0].texCoord, Vec2(0.0f, 0.0f));
+    EXPECT_EQ(sharedMesh->GetVertices()[0].uv2, beforeClear[0].uv2);
+    EXPECT_FALSE(state.ClearChannel(3));
+
+    UvEditorState emptyState;
+    EXPECT_FALSE(emptyState.CopyChannelTo(1));
+    EXPECT_FALSE(emptyState.SwapChannelWith(1));
+    EXPECT_FALSE(emptyState.ClearChannel(0));
+}
+
 } // namespace
