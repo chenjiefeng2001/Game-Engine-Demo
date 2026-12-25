@@ -78,6 +78,18 @@ namespace Sculpt {
         /// brush center unchanged.
         bool PickBrushCenterAt(float localX, float localY, float viewportWidth,
                                float viewportHeight);
+        /// Viewport drag stroke (used by DrawViewport): Begin picks the
+        /// brush center from the viewport-local pixel point, updates
+        /// BrushCenter and starts a stroke; Append maps another pixel point,
+        /// skips repeated points at the same spot and records a new stroke
+        /// point. Both reject invalid viewport points / invalid brush
+        /// parameters without touching the current stroke or brush center.
+        /// EndStroke applies and clears the accumulated stroke.
+        bool BeginViewportStrokeAt(float localX, float localY,
+                                   float viewportWidth, float viewportHeight);
+        bool AppendViewportStrokePointAt(float localX, float localY,
+                                         float viewportWidth,
+                                         float viewportHeight);
 
     private:
         void DrawToolbar();
