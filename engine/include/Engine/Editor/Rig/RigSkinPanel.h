@@ -10,6 +10,7 @@
 #include "Engine/Editor/Rig/EditorRigHierarchy.h"
 #include "Engine/Editor/Rig/EditorSkinWeightDocument.h"
 #include "Engine/Editor/Rig/EditorRigPose.h"
+#include "Engine/Editor/Rig/EditorSkinWeightBrush.h"
 
 #include <imgui.h>
 #include <string>
@@ -49,6 +50,16 @@ namespace Rig {
         /// translation and X/Y rotation.
         bool MirrorPoseZ();
         bool SmoothWeights(uint32 iterations = 1u, float32 factor = 0.5f);
+        SkinWeightBrushParams& WeightBrush() { return m_WeightBrush; }
+        const SkinWeightBrushParams& WeightBrush() const {
+            return m_WeightBrush;
+        }
+        /// Paints the selected bone's skin weights around @p center using
+        /// the panel's weight brush settings (radius/strength/falloff/
+        /// mirror axis). Rejects without touching the skin when no bone is
+        /// selected, the document is empty/invalid, the brush parameters
+        /// are non-finite or out of range, or the stroke changes no weight.
+        bool PaintSelectedBoneWeightsAt(const Vec3& center);
         bool SelectBone(uint32 boneId);
         uint32 SelectedBoneId() const { return m_SelectedBoneId; }
         /// Renames the selected bone using the Bone Name input's text.
@@ -82,6 +93,8 @@ namespace Rig {
         bool m_HasPoseEvaluation = false;
         EditorRigPoseSnapshot m_PoseClipboard;
         uint32 m_SelectedBoneId = 0;
+        SkinWeightBrushParams m_WeightBrush;
+        float m_BrushCenter[3] = {0.0f, 0.0f, 0.0f};
         char m_BoneName[64] = "Bone";
         char m_FilePath[260] = "rig_skin.json";
         char m_SkinFilePath[260] = "rig_skin_weights.json";

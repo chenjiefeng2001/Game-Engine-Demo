@@ -8523,6 +8523,116 @@ TEST(RigSkinPanel, InitializesAndHidesByDefault) {
     EXPECT_FALSE(panel.Rig().bones.empty());
 }
 
+TEST(RigSkinPanel, PaintSelectedBoneWeights) {
+    namespace R = Engine::Rig;
+    R::RigSkinPanel panel;
+    ASSERT_EQ(panel.Rig().bones.size(), 1u);
+    ASSERT_EQ(panel.Skin().vertexPositions.size(), 2u);
+    ASSERT_TRUE(panel.Skin().IsValid());
+
+    // Default weight brush: radius 1, strength 1, falloff 1, no mirror.
+    EXPECT_FLOAT_EQ(panel.WeightBrush().radius, 1.0f);
+    EXPECT_FLOAT_EQ(panel.WeightBrush().strength, 1.0f);
+    EXPECT_FLOAT_EQ(panel.WeightBrush().falloff, 1.0f);
+    EXPECT_EQ(panel.WeightBrush().mirrorAxis, -1);
+    const auto untouched = panel.Skin();
+
+    // No selected bone: reject without touching the skin.
+    EXPECT_FALSE(panel.PaintSelectedBoneWeightsAt(Engine::Vec3(0, 0, 0)));
+    EXPECT_EQ(panel.Skin().weights, untouched.weights);
+
+    // Add a child bone and make the skin aware of both bones.
+    R::EditorRigTransform childTransform;
+    childTransform.translation = Engine::Vec3(2, 0, 0);
+    childTransform.scale = Engine::Vec3(1, 1, 1);
+    const uint32 childId =
+        R::AddRigBone(panel.Rig(), "Child", 0, childTransform);
+    ASSERT_NE(childId, 0u);
+    // Skin weights index bones by rig position: Root = 0, Child = 1.
+    const int32 childIndex = R::FindRigBoneIndex(panel.Rig(), childId);
+    ASSERT_EQ(childIndex, 1);
+    panel.Skin().boneCount = 2;
+    ASSERT_TRUE(panel.Skin().IsValid());
+    ASSERT_TRUE(panel.SelectBone(childId));
+
+    // Radius 1 at vertex 0: vertex 1 sits on the falloff boundary (dist = 1)
+    // and is not touched; weights {1, 1} normalize to 0.5 / 0.5.
+    ASSERT_TRUE(panel.PaintSelectedBoneWeightsAt(Engine::Vec3(0, 0, 0)));
+    EXPECT_TRUE(panel.Skin().IsValid());
+    EXPECT_EQ(panel.Skin().boneIndices[0][0], 0u);
+    EXPECT_EQ(panel.Skin().boneIndices[0][1], 1u);
+    EXPECT_NEAR(panel.Skin().weights[0][0], 0.5f, 1e-5f);
+    EXPECT_NEAR(panel.Skin().weights[0][1], 0.5f, 1e-5f);
+    EXPECT_FLOAT_EQ(panel.Skin().weights[1][0], 1.0f);
+    EXPECT_EQ(panel.Skin().boneIndices[1][1], 0u);
+
+    // Radius 2 / half strength at vertex 1: vertex 1 dist 0 falloff 1
+    // delta 0.5 -> {1, 0.5} normalizes to {2/3, 1/3}; vertex 0 dist 1
+    // falloff 0.5 delta 0.25 reuses its child slot {0.5, 0.75} -> {0.4, 0.6}.
+    panel.WeightBrush().radius = 2.0f;
+    panel.WeightBrush().strength = 0.5f;
+    ASSERT_TRUE(panel.PaintSelectedBoneWeightsAt(Engine::Vec3(1, 0, 0)));
+    EXPECT_NEAR(panel.Skin().weights[1][0], 2.0f / 3.0f, 1e-5f);
+    EXPECT_NEAR(panel.Skin().weights[1][1], 1.0f / 3.0f, 1e-5f);
+    EXPECT_EQ(panel.Skin().boneIndices[1][1], 1u);
+    EXPECT_NEAR(panel.Skin().weights[0][0], 0.4f, 1e-5f);
+    EXPECT_NEAR(panel.Skin().weights[0][1], 0.6f, 1e-5f);
+    EXPECT_TRUE(panel.Skin().IsValid());
+
+    // Mirror X: painting at (1,0,0) also paints the mirrored centre (-1,0,0).
+    panel.Skin().vertexPositions = {Engine::Vec3(1, 0, 0),
+                                     Engine::Vec3(-1, 0, 0),
+                                     Engine::Vec3(0, 0, 0)};
+    panel.Skin().boneIndices.assign(3, std::array<uint32, 4>{0, 0, 0, 0});
+    panel.Skin().weights.assign(3, std::array<float32, 4>{1, 0, 0, 0});
+    ASSERT_TRUE(panel.Skin().IsValid());
+    panel.WeightBrush().radius = 1.0f;
+    panel.WeightBrush().strength = 1.0f;
+    panel.WeightBrush().falloff = 1.0f;
+    panel.WeightBrush().mirrorAxis = 0;
+    ASSERT_TRUE(panel.PaintSelectedBoneWeightsAt(Engine::Vec3(1, 0, 0)));
+    EXPECT_NEAR(panel.Skin().weights[0][0], 0.5f, 1e-5f);
+    EXPECT_NEAR(panel.Skin().weights[0][1], 0.5f, 1e-5f);
+    EXPECT_NEAR(panel.Skin().weights[1][0], 0.5f, 1e-5f);
+    EXPECT_NEAR(panel.Skin().weights[1][1], 0.5f, 1e-5f);
+    EXPECT_FLOAT_EQ(panel.Skin().weights[2][0], 1.0f);
+
+    // Invalid brush parameters reject and leave the skin untouched.
+    const auto paintedBefore = panel.Skin();
+    panel.WeightBrush().radius = 0.0f;
+    EXPECT_FALSE(panel.PaintSelectedBoneWeightsAt(Engine::Vec3(1, 0, 0)));
+    panel.WeightBrush().radius = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(panel.PaintSelectedBoneWeightsAt(Engine::Vec3(1, 0, 0)));
+    panel.WeightBrush().radius = 1.0f;
+    panel.WeightBrush().strength = std::numeric_limits<float>::infinity();
+    EXPECT_FALSE(panel.PaintSelectedBoneWeightsAt(Engine::Vec3(1, 0, 0)));
+    panel.WeightBrush().strength = 1.0f;
+    panel.WeightBrush().falloff = 0.0f;
+    EXPECT_FALSE(panel.PaintSelectedBoneWeightsAt(Engine::Vec3(1, 0, 0)));
+    panel.WeightBrush().falloff = 1.0f;
+    panel.WeightBrush().mirrorAxis = 3;
+    EXPECT_FALSE(panel.PaintSelectedBoneWeightsAt(Engine::Vec3(1, 0, 0)));
+    panel.WeightBrush().mirrorAxis = -1;
+    EXPECT_FALSE(panel.PaintSelectedBoneWeightsAt(
+        Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0)));
+    // A stroke that changes nothing (centre far away) rejects.
+    EXPECT_FALSE(panel.PaintSelectedBoneWeightsAt(Engine::Vec3(50, 0, 0)));
+    EXPECT_EQ(panel.Skin().weights, paintedBefore.weights);
+    EXPECT_EQ(panel.Skin().boneIndices, paintedBefore.boneIndices);
+
+    // Painting clears stale pose evaluation state.
+    panel.Skin().vertexPositions = {Engine::Vec3(0, 0, 0),
+                                     Engine::Vec3(1, 0, 0)};
+    panel.Skin().boneIndices.assign(2, std::array<uint32, 4>{0, 0, 0, 0});
+    panel.Skin().weights.assign(2, std::array<float32, 4>{1, 0, 0, 0});
+    ASSERT_TRUE(panel.Skin().IsValid());
+    ASSERT_TRUE(panel.EvaluatePoseSkinning());
+    ASSERT_TRUE(panel.HasPoseEvaluation());
+    ASSERT_TRUE(panel.PaintSelectedBoneWeightsAt(Engine::Vec3(0, 0, 0)));
+    EXPECT_FALSE(panel.HasPoseEvaluation());
+    EXPECT_TRUE(panel.DeformedPositions().empty());
+}
+
 TEST(EditorSculptMesh, ValidatesAndComputesNormals) {
     namespace S = Engine::Sculpt;
     S::EditorSculptMesh mesh;
