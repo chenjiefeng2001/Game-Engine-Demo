@@ -160,6 +160,22 @@ namespace Animation {
         return true;
     }
 
+    bool AnimationTimelinePanel::SetPlayheadFromTimelineBar(float32 localX,
+                                                           float32 width) {
+        if (!std::isfinite(localX) || !std::isfinite(width) || width <= 0.0f)
+            return false;
+        const float32 duration = m_State.Timeline().duration;
+        if (!std::isfinite(duration) || duration <= 0.0f) return false;
+        const float32 clamped = std::clamp(localX, 0.0f, width);
+        const float32 time = duration * (clamped / width);
+        if (!std::isfinite(time) || time < 0.0f) return false;
+        m_Playhead = time;
+        if (m_Playing && m_State.Timeline().loopMode == AnimationLoopMode::Once &&
+            m_Playhead >= duration)
+            m_Playing = false;
+        return true;
+    }
+
     bool AnimationTimelinePanel::TogglePlayback() {
         if (m_Playing) {
             m_Playing = false;
@@ -864,7 +880,12 @@ namespace Animation {
         const float px = origin.x + width * (m_Playhead / duration);
         dl->AddLine(ImVec2(px, origin.y), ImVec2(px, origin.y + height),
                     IM_COL32(255, 80, 80, 255), 2.0f);
-        ImGui::Dummy(ImVec2(width, height));
+        // Click/drag anywhere on the timeline bar to scrub the playhead.
+        ImGui::InvisibleButton("##TimelineScrubBar", ImVec2(width, height));
+        if (ImGui::IsItemActive() || ImGui::IsItemClicked()) {
+            const float localX = ImGui::GetIO().MousePos.x - origin.x;
+            SetPlayheadFromTimelineBar(localX, width);
+        }
     }
 
     void AnimationTimelinePanel::OnImGui() {

@@ -1403,4 +1403,95 @@ TEST(RigSkinPanel, CleanupWeightsThresholdAndLimit) {
     EXPECT_EQ(panel.Skin().boneIndices[0][0], 9u);
 }
 
+TEST(RigSkinPanel, MirrorAndCopyPasteWeights) {
+    namespace R = Engine::Rig;
+    R::RigSkinPanel panel;
+    panel.Skin().boneCount = 2;
+    panel.Skin().vertexPositions = {
+        Engine::Vec3(-1, 0, 0), Engine::Vec3(1, 0, 0),
+        Engine::Vec3(2, 0, 0), Engine::Vec3(0, 2, 0)};
+    panel.Skin().boneIndices = {
+        std::array<uint32, 4>{0, 0, 0, 0},
+        std::array<uint32, 4>{1, 0, 0, 0},
+        std::array<uint32, 4>{0, 0, 0, 0},
+        std::array<uint32, 4>{1, 0, 0, 0}};
+    panel.Skin().weights = {
+        std::array<float32, 4>{1, 0, 0, 0},
+        std::array<float32, 4>{1, 0, 0, 0},
+        std::array<float32, 4>{1, 0, 0, 0},
+        std::array<float32, 4>{1, 0, 0, 0}};
+    ASSERT_TRUE(panel.Skin().IsValid());
+    const R::EditorSkinWeightDocument original = panel.Skin();
+
+    // Geometry mirror map: X pairs (-1,0,0)<->(1,0,0), off-plane X has no
+    // match (-1) and a vertex already on the mirror plane maps to itself.
+    std::vector<int32> mirrorMap;
+    ASSERT_TRUE(R::BuildSkinWeightMirrorMap(original, 0, 1e-4f, mirrorMap));
+    ASSERT_EQ(mirrorMap.size(), 4u);
+    EXPECT_EQ(mirrorMap[0], 1);
+    EXPECT_EQ(mirrorMap[1], 0);
+    EXPECT_EQ(mirrorMap[2], -1);
+    EXPECT_EQ(mirrorMap[3], 3);
+    std::vector<int32> kept{7};
+    EXPECT_FALSE(R::BuildSkinWeightMirrorMap(original, 4, 1e-4f, kept));
+    EXPECT_FALSE(R::BuildSkinWeightMirrorMap(original, 0, 0.0f, kept));
+    EXPECT_FALSE(R::BuildSkinWeightMirrorMap(
+        original, 0, std::numeric_limits<float>::quiet_NaN(), kept));
+    EXPECT_EQ(kept, std::vector<int32>({7}));
+
+    // Invalid mirror requests fail closed without modifying the skin.
+    EXPECT_FALSE(panel.MirrorWeights(-1));
+    EXPECT_FALSE(panel.MirrorWeights(3));
+    EXPECT_FALSE(panel.MirrorWeights(0, 0.0f));
+    EXPECT_FALSE(panel.MirrorWeights(0, -0.1f));
+    EXPECT_FALSE(panel.MirrorWeights(
+        0, std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_EQ(panel.Skin().weights, original.weights);
+    EXPECT_EQ(panel.Skin().boneIndices, original.boneIndices);
+
+    // Mirror X swaps the weights of the mirrored pair; unmatched vertices
+    // and positions stay untouched.
+    ASSERT_TRUE(panel.MirrorWeights(0));
+    EXPECT_TRUE(panel.Skin().IsValid());
+    EXPECT_EQ(panel.Skin().boneIndices[0][0], 1u);
+    EXPECT_EQ(panel.Skin().boneIndices[1][0], 0u);
+    EXPECT_EQ(panel.Skin().boneIndices[2][0], 0u);
+    EXPECT_EQ(panel.Skin().boneIndices[3][0], 1u);
+    EXPECT_EQ(panel.Skin().vertexPositions, original.vertexPositions);
+
+    // Mirror Y has only on-plane (self) mappings -> no non-self pair rejects.
+    const auto afterX = panel.Skin();
+    EXPECT_FALSE(panel.MirrorWeights(1));
+    EXPECT_EQ(panel.Skin().weights, afterX.weights);
+    EXPECT_EQ(panel.Skin().boneIndices, afterX.boneIndices);
+
+    // Copy/Paste weights: copy original, mirror current, paste restores copy.
+    EXPECT_FALSE(panel.HasWeightClipboard());
+    EXPECT_FALSE(panel.PasteWeights());
+    panel.Skin() = original;
+    ASSERT_TRUE(panel.CopyWeights());
+    EXPECT_TRUE(panel.HasWeightClipboard());
+    ASSERT_TRUE(panel.MirrorWeights(0));
+    EXPECT_EQ(panel.Skin().boneIndices[0][0], 1u);
+    ASSERT_TRUE(panel.PasteWeights());
+    EXPECT_TRUE(panel.Skin().IsValid());
+    EXPECT_EQ(panel.Skin().boneIndices[0][0], 0u);
+    EXPECT_EQ(panel.Skin().boneIndices[1][0], 1u);
+
+    // Vertex-count mismatch rejects and leaves the current skin untouched.
+    panel.Skin().vertexPositions.pop_back();
+    panel.Skin().boneIndices.pop_back();
+    panel.Skin().weights.pop_back();
+    const auto smaller = panel.Skin();
+    EXPECT_FALSE(panel.PasteWeights());
+    EXPECT_EQ(panel.Skin().weights, smaller.weights);
+    EXPECT_EQ(panel.Skin().boneIndices, smaller.boneIndices);
+
+    // Empty/invalid documents reject copy and mirror.
+    R::RigSkinPanel emptyPanel;
+    emptyPanel.Skin() = R::EditorSkinWeightDocument{};
+    EXPECT_FALSE(emptyPanel.CopyWeights());
+    EXPECT_FALSE(emptyPanel.MirrorWeights(0));
+}
+
 } // namespace

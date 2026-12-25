@@ -33,6 +33,45 @@ namespace Rig {
         return doc.IsValid();
     }
 
+    /// Builds a geometry-based vertex mirror map across world axis (0=X, 1=Y,
+    /// 2=Z): for each vertex i, finds the closest vertex j whose position
+    /// equals the axis-reflected position of i within @p tolerance (ties pick
+    /// the lowest index); unmatched vertices map to -1. Rejects invalid
+    /// documents, invalid axis and non-finite/non-positive tolerance without
+    /// modifying @p outMap.
+    inline bool BuildSkinWeightMirrorMap(const EditorSkinWeightDocument& doc,
+                                         int axis, float32 tolerance,
+                                         std::vector<int32>& outMap) {
+        if (!doc.IsValid() || axis < 0 || axis > 2 ||
+            !std::isfinite(tolerance) || tolerance <= 0.0f)
+            return false;
+        const float32 tol2 = tolerance * tolerance;
+        if (!std::isfinite(tol2)) return false;
+        std::vector<int32> map(doc.vertexPositions.size(), -1);
+        for (size_t i = 0; i < doc.vertexPositions.size(); ++i) {
+            Vec3 target = doc.vertexPositions[i];
+            if (axis == 0) target.x = -target.x;
+            else if (axis == 1) target.y = -target.y;
+            else target.z = -target.z;
+            float32 bestD2 = tol2;
+            int32 best = -1;
+            for (size_t j = 0; j < doc.vertexPositions.size(); ++j) {
+                const Vec3& p = doc.vertexPositions[j];
+                const float32 dx = p.x - target.x;
+                const float32 dy = p.y - target.y;
+                const float32 dz = p.z - target.z;
+                const float32 d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 <= tol2 && (best < 0 || d2 < bestD2)) {
+                    best = static_cast<int32>(j);
+                    bestD2 = d2;
+                }
+            }
+            map[i] = best;
+        }
+        outMap = std::move(map);
+        return true;
+    }
+
     inline bool TransferSkinWeights(const EditorSkinWeightDocument& source,
                                     EditorSkinWeightDocument& target) {
         if (source.vertexPositions.size() != target.vertexPositions.size())
