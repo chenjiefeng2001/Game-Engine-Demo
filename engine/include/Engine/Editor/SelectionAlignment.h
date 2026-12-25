@@ -72,6 +72,14 @@ namespace Engine {
         const std::vector<GameObject*>& objects,
         GameObject& reference);
 
+    /// Moves every selected object's world origin onto the reference
+    /// object's world origin (mainstream "Selection to Active" snap).
+    /// Objects already at the target are omitted from the plan; empty or
+    /// missing-reference input returns an empty plan.
+    std::vector<AlignmentUpdate> PlanSelectionSnapToActive(
+        const std::vector<GameObject*>& objects,
+        GameObject& reference);
+
     /// Distribute three or more objects along an axis. First/last in
     /// axis-center order stay fixed; intermediate objects get equal center
     /// spacing (Centers) or equal empty gaps between bounds (Gaps).

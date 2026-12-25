@@ -45,7 +45,7 @@
 - **Bare2D** 纯 CPU 2D 物理引擎（自制，1302 行完整物理管线）
 - **动画系统**（骨骼蒙皮、混合树、IK、动画状态机、重定向）
 - **glTF/FBX 资产管线**（蒙皮/动画/morph/顶点色/双 UV 集；PBR 材质覆盖 KHR_texture_transform、specular、ior、emissive_strength、clearcoat、sheen、anisotropy、iridescence、transmission+volume、pbrSpecGloss、unlit、doubleSided；FBX 逐键插值与内嵌媒体）
-- **Nova 编辑器 3D 视口**（相机/拾取/Gizmo、蒙皮姿势预览与时间轴、网格编辑（含多对象 Join 合并、Origin to Geometry/3D Cursor、Apply Transform to Mesh/Reset Transform）：元素选择、拖拽/轴向手柄、元素排序（顶点/面按轴向、面按材质）、拓扑删除/逐面挤出/面区域共享顶点挤出/面区域内插 Inset Region/Loop 平滑细分/旋转成型 Spin/螺旋成型 Screw/顶点撕裂分割 Rip/Split/合并到活动顶点/分离选中面/边分裂/翻转三角边/平滑与平直着色/锐边边分离 Edge Split/倒角/内插/环切/补洞/桥接/Poke/实体化/凸包 Convex Hull/平面切割封口/平面二分切割保留两侧/镜像/阵列/径向阵列/扰动/剪切/膨胀、边界/非流形/孤立点/锐边/关联共面片/法线/面积选择过滤/最短顶点路径选择、三轴/枢轴感知旋转缩放、To Sphere、吸附到 3D 游标、表面射线/最近点/顶点吸附、屏幕矩形/圆形/套索框选子元素（Alt+拖拽圆形、Shift+Alt 拖拽套索）、网格清理（焊接/退化面/重复面/孤立点/聚类减面/松散部件拆分与保留最大件/松散部件分离为独立对象/按材质分离为独立对象）、网格拓扑/流形/绕序/面积/体积统计、Twist/Taper/Bend 变形/程序化 Displace 置换、网格比例编辑、对象落地/场景表面落地/网格吸附、修改器栈（含细分曲面/Cast 球化/Shear 剪切/Screw 螺旋）参数编辑与 JSON 持久化、扩展修改器栈、撤销栈、写回资产）
+- **Nova 编辑器 3D 视口**（相机/拾取/Gizmo、蒙皮姿势预览与时间轴、网格编辑（含多对象 Join 合并、Origin to Geometry/3D Cursor、Apply Transform to Mesh/Reset Transform）：元素选择、拖拽/轴向手柄、元素排序（顶点/面按轴向、面按材质）、拓扑删除/逐面挤出/面区域共享顶点挤出/面区域内插 Inset Region/Loop 平滑细分/旋转成型 Spin/螺旋成型 Screw/顶点撕裂分割 Rip/Split/合并到活动顶点/分离选中面/边分裂/翻转三角边/平滑与平直着色/锐边边分离 Edge Split/倒角/内插/环切/补洞/桥接/Poke/实体化/凸包 Convex Hull/平面切割封口/平面二分切割保留两侧/镜像/阵列/径向阵列/扰动/剪切/膨胀、边界/非流形/孤立点/锐边/关联共面片/法线/面积选择过滤/最短顶点路径选择、三轴/枢轴感知旋转缩放、To Sphere、吸附到 3D 游标、表面射线/最近点/顶点吸附、屏幕矩形/圆形/套索框选子元素（Alt+拖拽圆形、Shift+Alt 拖拽套索）、网格清理（焊接/退化面/重复面/孤立点/聚类减面/松散部件拆分与保留最大件/松散部件分离为独立对象/按材质分离为独立对象）、网格拓扑/流形/绕序/面积/体积统计、Twist/Taper/Bend 变形/程序化 Displace 置换、网格比例编辑、对象落地/场景表面落地/网格吸附/选中吸附到活动对象、修改器栈（含细分曲面/Cast 球化/Shear 剪切/Screw 螺旋）参数编辑与 JSON 持久化、扩展修改器栈、撤销栈、写回资产）
 - **DCC 3D 创作工具链**（9.404–9.443，纯引擎层逻辑 + 可停靠 ImGui 面板）：
   - 共享基础：`EditorCanvas2D` 平移/缩放/网格/框选/命中、`EditorIncrementalTransaction` 稀疏增量事务、`EditorSurfaceBrush` 射线表面笔刷
   - UV 编辑器：投影/展开/平均岛缩放/打包、选择/变换/固定/稀疏撤销、诊断与热力图、布局对齐/分布/拉直/翻转/90° 旋转、可停靠面板
@@ -420,7 +420,7 @@ cmake --build build --target AudioPhysicsSandbox
 
 全部创作能力以“纯逻辑头文件优先 + 可停靠 ImGui 面板”的方式实现：核心算法、数据模型、校验、序列化与撤销均位于引擎层，面板只负责交互与绘制。所有失败路径保持 Fail-Closed（不修改已有状态/输出、错误提示可见），UI 标签使用纯 ASCII、显式表格布局，且面板接入 `PanelVisibility`、`MainMenuBar`、`EditorLayoutSpec` 与 `EngineEditor::SyncPanelVisibility` 双向可见性同步；支持与视口选中对象联动（UV / Material Graph / Animation Timeline / Rig and Skin / Sculpt），并暴露只读 `SelectedName()` 供测试与外部查询。
 
-#### 网格编辑增强（9.445–9.504）
+#### 网格编辑增强（9.445–9.506 对象级延伸）
 
 | 组件 | 说明 |
 |------|------|
@@ -475,6 +475,7 @@ cmake --build build --target AudioPhysicsSandbox
 | `PlanSelectionDropToFloor` / `SnapSelectedObjectsToGrid` | 对象模式多选落地计划（世界 AABB 最小 Y 对齐地面，已在地面/无效输入返回空计划）与逐对象世界原点网格吸附计划（有限正网格、已对齐对象省略）；`ViewportPanel` 提供 `DropSelectedObjectsToFloor`/`SnapSelectedObjectsToGrid` 走统一 `ApplyAlignmentUpdates` 撤销，上下文菜单新增 Drop to Floor / Snap to Grid 入口 |
 | `PlanSelectionDropToSurface` | 逐对象世界包围盒中心向下射线命中场景角色网格表面（排除选中根及其后代），按最近目标命中计算 Y 落地增量；无命中/已贴合/非法 maxDistance/空输入返回空计划；`ViewportPanel::DropSelectedObjectsToSceneSurface` 经 SceneObjectsProvider 取目标并统一入撤销栈，上下文菜单新增 Drop to Scene Surface |
 | `PlanSelectionScaleAlign` | 将参考对象的世界缩放复制到其他选中对象并保持各自世界位置与旋转；校验参考在选中集内、分解成功、缩放有限且非零；`ViewportPanel::AlignSelectionScaleToActive` 经 `ApplyAlignmentUpdates` 入撤销栈，Align 菜单新增 Scale to Active |
+| `PlanSelectionSnapToActive` | 将每个选中对象的世界原点平移到参考对象的世界原点（主流 Selection to Active 吸附）；已在目标位（1e-6 容差）的对象从计划中省略使重复调用为无操作；参考缺失/空输入返回空计划；`ViewportPanel::SnapSelectionToActive` 经 `ApplyAlignmentUpdates` 入撤销栈，Align 菜单新增 Selection to Active |
 
 #### 共享基础层（Phase F，9.404–9.406）
 
@@ -732,13 +733,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.505）
+### Native / DCC 编辑器验证（本地 Debug，9.506）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **238/238** 通过（覆盖共享基础层、UV 岛平均缩放、材质图、时间线含自动切线/采样/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/范围事件、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、高级选择过滤含锐边/关联共面片/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **239/239** 通过（覆盖共享基础层、UV 岛平均缩放、材质图、时间线含自动切线/采样/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/范围事件、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、高级选择过滤含锐边/关联共面片/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过 |
