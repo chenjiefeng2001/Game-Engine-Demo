@@ -7143,6 +7143,102 @@ TEST(EditorAnimationTimelineState, RetimeReverseQuantizeReduceAndUndo) {
               3u);
 }
 
+TEST(EditorAnimationTimelineState, TrackFlagCommandsAndLockGating) {
+    namespace A = Engine::Animation;
+    A::EditorAnimationTimelineState state;
+    const uint32 trackA =
+        state.AddTrack("A", Engine::AnimationPropertyType::Float);
+    const uint32 trackB =
+        state.AddTrack("B", Engine::AnimationPropertyType::Float);
+    ASSERT_NE(trackA, 0u);
+    ASSERT_NE(trackB, 0u);
+    const uint32 keyA1 = state.AddKeyframe(trackA, 0.0f, {0, 0, 0, 1});
+    const uint32 keyA2 = state.AddKeyframe(trackA, 1.0f, {1, 0, 0, 1});
+    const uint32 keyB1 = state.AddKeyframe(trackB, 0.0f, {0, 0, 0, 1});
+    ASSERT_NE(keyA1, 0u);
+    ASSERT_NE(keyA2, 0u);
+    ASSERT_NE(keyB1, 0u);
+
+    // Mute: toggles, rejects unchanged/unknown, undo/redo round trips.
+    EXPECT_FALSE(state.SetTrackMuted(trackA, false));
+    ASSERT_TRUE(state.SetTrackMuted(trackA, true));
+    EXPECT_TRUE(
+        A::FindEditorAnimationTrack(state.Timeline(), trackA)->muted);
+    EXPECT_FALSE(state.SetTrackMuted(trackA, true));
+    EXPECT_FALSE(state.SetTrackMuted(999u, true));
+    ASSERT_TRUE(state.Undo());
+    EXPECT_FALSE(
+        A::FindEditorAnimationTrack(state.Timeline(), trackA)->muted);
+    ASSERT_TRUE(state.Redo());
+    EXPECT_TRUE(
+        A::FindEditorAnimationTrack(state.Timeline(), trackA)->muted);
+
+    // Solo.
+    EXPECT_FALSE(state.SetTrackSolo(trackB, false));
+    ASSERT_TRUE(state.SetTrackSolo(trackB, true));
+    EXPECT_TRUE(A::FindEditorAnimationTrack(state.Timeline(), trackB)->solo);
+    EXPECT_FALSE(state.SetTrackSolo(trackB, true));
+    EXPECT_FALSE(state.SetTrackSolo(999u, true));
+
+    // Lock.
+    EXPECT_FALSE(state.IsTrackLocked(trackA));
+    EXPECT_FALSE(state.SetTrackLocked(trackA, false));
+    ASSERT_TRUE(state.SetTrackLocked(trackA, true));
+    EXPECT_TRUE(state.IsTrackLocked(trackA));
+    EXPECT_FALSE(state.IsTrackLocked(trackB));
+    EXPECT_FALSE(state.SetTrackLocked(trackA, true));
+    EXPECT_FALSE(state.SetTrackLocked(999u, true));
+
+    // Locked tracks reject every track/keyframe edit until unlocked.
+    EXPECT_EQ(state.AddKeyframe(trackA, 2.0f, {2, 0, 0, 1}), 0u);
+    EXPECT_FALSE(state.RemoveKeyframe(trackA, keyA1));
+    EXPECT_FALSE(state.MoveKeyframe(trackA, keyA1, 0.5f));
+    EXPECT_FALSE(state.SetKeyframeValue(trackA, keyA1, {5, 0, 0, 1}));
+    EXPECT_FALSE(state.RenameTrack(trackA, "C"));
+    EXPECT_FALSE(state.SetTrackInterpolation(
+        trackA, Engine::AnimationInterpolation::Smooth));
+    ASSERT_TRUE(state.SelectTrack(trackA));
+    EXPECT_FALSE(state.MoveSelectedTrack(1));
+    EXPECT_FALSE(state.TrimSelectedTrack(0.0f, 1.0f));
+    EXPECT_FALSE(state.SplitSelectedTrackAt(0.5f));
+    EXPECT_FALSE(state.RetimeSelectedTrack(2.0f, 0.0f));
+    EXPECT_FALSE(state.ReverseSelectedTrack(1.0f));
+    EXPECT_FALSE(state.QuantizeSelectedTrack(0.1f));
+    EXPECT_FALSE(state.ReduceSelectedTrack(0.01f));
+    EXPECT_FALSE(state.SnapSelectedTrackToFrames());
+    EXPECT_FALSE(state.DeleteSelectedTrack());
+    ASSERT_TRUE(state.SelectKeyframe(trackA, keyA1));
+    EXPECT_FALSE(state.SetSelectedKeyframeTangentMode(
+        A::EditorAnimationTangentMode::Linear));
+    EXPECT_FALSE(state.SetSelectedKeyframeTangentHandles({1, 0, 0, 0},
+                                                          {1, 0, 0, 0}));
+    ASSERT_EQ(state.Timeline().tracks.size(), 2u);
+    const A::EditorAnimationTrack* a =
+        A::FindEditorAnimationTrack(state.Timeline(), trackA);
+    ASSERT_NE(a, nullptr);
+    EXPECT_EQ(a->name, "A");
+    ASSERT_EQ(a->keyframes.size(), 2u);
+    EXPECT_FLOAT_EQ(a->keyframes[0].time, 0.0f);
+
+    // Bulk operations skip the locked track but still edit the unlocked one.
+    ASSERT_TRUE(state.ApplyTangentPresetToAllTracks(
+        A::EditorAnimationTangentMode::Linear));
+    a = A::FindEditorAnimationTrack(state.Timeline(), trackA);
+    EXPECT_EQ(a->keyframes[0].inMode, A::EditorAnimationTangentMode::Auto);
+    const A::EditorAnimationTrack* b =
+        A::FindEditorAnimationTrack(state.Timeline(), trackB);
+    ASSERT_NE(b, nullptr);
+    EXPECT_EQ(b->keyframes[0].inMode, A::EditorAnimationTangentMode::Linear);
+
+    // Unlock: the same edits succeed again.
+    ASSERT_TRUE(state.SetTrackLocked(trackA, false));
+    EXPECT_FALSE(state.IsTrackLocked(trackA));
+    EXPECT_TRUE(state.RenameTrack(trackA, "C"));
+    EXPECT_NE(state.AddKeyframe(trackA, 2.0f, {2, 0, 0, 1}), 0u);
+    ASSERT_TRUE(state.SelectTrack(trackA));
+    EXPECT_TRUE(state.MoveSelectedTrack(1));
+}
+
 TEST(EditorAnimationTimelineState, MoveSelectedTrackReordersWithUndo) {
     namespace A = Engine::Animation;
     A::EditorAnimationTimelineState state;
@@ -7540,6 +7636,77 @@ TEST(EditorAnimationPoseSampler, SamplesAndBlendsLayers) {
     A::EditorAnimationPose blended;
     ASSERT_TRUE(A::BlendEditorAnimationPoseLayers({l1, l2}, 1.0f, blended));
     EXPECT_NEAR(blended.position.x, 5.0f, 1e-4f);
+}
+
+TEST(EditorAnimationPoseSampler, SoloAndMuteSampling) {
+    namespace A = Engine::Animation;
+    A::EditorAnimationTimeline timeline;
+    timeline.loopMode = Engine::AnimationLoopMode::Once;
+    timeline.duration = 2.0f;
+    const uint32 posTrack = A::AddEditorAnimationTrack(
+        timeline, "Position", Engine::AnimationPropertyType::Vec3);
+    const uint32 rotTrack = A::AddEditorAnimationTrack(
+        timeline, "Rotation", Engine::AnimationPropertyType::Vec3);
+    A::EditorAnimationTrack* pos =
+        A::FindEditorAnimationTrack(timeline, posTrack);
+    A::EditorAnimationTrack* rot =
+        A::FindEditorAnimationTrack(timeline, rotTrack);
+    ASSERT_NE(pos, nullptr);
+    ASSERT_NE(rot, nullptr);
+    pos->property = "position";
+    pos->targetPath = "Root";
+    rot->property = "rotation";
+    rot->targetPath = "Root";
+    pos->interpolation = Engine::AnimationInterpolation::Linear;
+    rot->interpolation = Engine::AnimationInterpolation::Linear;
+    {
+        A::EditorAnimationKeyframe k0, k1;
+        k0.id = 1; k0.time = 0.0f; k0.value = {0, 0, 0, 1}; k0.dimension = 3;
+        k1.id = 2; k1.time = 2.0f; k1.value = {10, 0, 0, 1}; k1.dimension = 3;
+        pos->keyframes = {k0, k1};
+    }
+    {
+        A::EditorAnimationKeyframe k0;
+        k0.id = 3; k0.time = 0.0f; k0.value = {0, 90, 0, 1}; k0.dimension = 3;
+        rot->keyframes = {k0};
+    }
+
+    A::EditorAnimationPose pose;
+    ASSERT_TRUE(A::SampleEditorAnimationPose(timeline, "Root", 1.0f, pose));
+    EXPECT_TRUE(pose.hasPosition);
+    EXPECT_TRUE(pose.hasRotation);
+
+    // Solo on one track: only that track contributes.
+    pos->solo = true;
+    ASSERT_TRUE(A::SampleEditorAnimationPose(timeline, "Root", 1.0f, pose));
+    EXPECT_TRUE(pose.hasPosition);
+    EXPECT_FALSE(pose.hasRotation);
+    EXPECT_NEAR(pose.position.x, 5.0f, 1e-4f);
+
+    // A second soloed track contributes again.
+    rot->solo = true;
+    ASSERT_TRUE(A::SampleEditorAnimationPose(timeline, "Root", 1.0f, pose));
+    EXPECT_TRUE(pose.hasPosition);
+    EXPECT_TRUE(pose.hasRotation);
+
+    // Mute wins over solo: a muted solo track is skipped, and the remaining
+    // non-solo track is excluded because solo mode is active.
+    rot->solo = false;
+    pos->muted = true;
+    EXPECT_FALSE(A::SampleEditorAnimationPose(timeline, "Root", 1.0f, pose));
+    pos->muted = false;
+    pos->solo = false;
+
+    // Mute alone excludes just that track.
+    pos->muted = true;
+    ASSERT_TRUE(A::SampleEditorAnimationPose(timeline, "Root", 1.0f, pose));
+    EXPECT_FALSE(pose.hasPosition);
+    EXPECT_TRUE(pose.hasRotation);
+
+    // Solo on a track whose targetPath does not match samples nothing.
+    pos->muted = false;
+    rot->solo = true;
+    EXPECT_FALSE(A::SampleEditorAnimationPose(timeline, "Other", 1.0f, pose));
 }
 
 TEST(EditorAnimationTimelineSerialization, RoundTripsTimeline) {

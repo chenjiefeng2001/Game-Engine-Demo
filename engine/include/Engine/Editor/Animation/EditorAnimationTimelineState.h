@@ -95,6 +95,9 @@ namespace Animation {
             return id;
         }
         bool RemoveTrack(uint32 trackId) {
+            const EditorAnimationTrack* existing =
+                FindEditorAnimationTrack(m_Timeline, trackId);
+            if (existing && existing->locked) return false;
             EditorAnimationTimeline before = m_Timeline;
             if (!RemoveEditorAnimationTrack(m_Timeline, trackId)) return false;
             if (!m_Timeline.IsValid()) { m_Timeline = before; return false; }
@@ -106,7 +109,7 @@ namespace Animation {
         bool RenameTrack(uint32 trackId, const std::string& name) {
             if (name.empty()) return false;
             EditorAnimationTrack* track = FindEditorAnimationTrack(m_Timeline, trackId);
-            if (!track) return false;
+            if (!track || track->locked) return false;
             EditorAnimationTimeline before = m_Timeline;
             track->name = name;
             if (!m_Timeline.IsValid()) { m_Timeline = before; return false; }
@@ -116,7 +119,7 @@ namespace Animation {
         }
         bool SetTrackInterpolation(uint32 trackId, AnimationInterpolation mode) {
             EditorAnimationTrack* track = FindEditorAnimationTrack(m_Timeline, trackId);
-            if (!track) return false;
+            if (!track || track->locked) return false;
             EditorAnimationTimeline before = m_Timeline;
             track->interpolation = mode;
             if (!m_Timeline.IsValid()) { m_Timeline = before; return false; }
@@ -125,11 +128,56 @@ namespace Animation {
             return true;
         }
 
+        // ── Track flag commands (9.519) ──
+        // Mute excludes a track from pose sampling; solo restricts sampling
+        // to solo tracks (when any track is solo); lock blocks edits to the
+        // track (keyframes, rename, interpolation, trim/split, retime,
+        // reorder, delete) until unlocked. Flags are persisted by the
+        // timeline serializer already.
+        bool SetTrackMuted(uint32 trackId, bool muted) {
+            EditorAnimationTrack* track =
+                FindEditorAnimationTrack(m_Timeline, trackId);
+            if (!track || track->muted == muted) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            track->muted = muted;
+            if (!m_Timeline.IsValid()) { m_Timeline = before; return false; }
+            PushUndo(before);
+            m_Redo.clear();
+            return true;
+        }
+        bool SetTrackSolo(uint32 trackId, bool solo) {
+            EditorAnimationTrack* track =
+                FindEditorAnimationTrack(m_Timeline, trackId);
+            if (!track || track->solo == solo) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            track->solo = solo;
+            if (!m_Timeline.IsValid()) { m_Timeline = before; return false; }
+            PushUndo(before);
+            m_Redo.clear();
+            return true;
+        }
+        bool SetTrackLocked(uint32 trackId, bool locked) {
+            EditorAnimationTrack* track =
+                FindEditorAnimationTrack(m_Timeline, trackId);
+            if (!track || track->locked == locked) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            track->locked = locked;
+            if (!m_Timeline.IsValid()) { m_Timeline = before; return false; }
+            PushUndo(before);
+            m_Redo.clear();
+            return true;
+        }
+        bool IsTrackLocked(uint32 trackId) const {
+            const EditorAnimationTrack* track =
+                FindEditorAnimationTrack(m_Timeline, trackId);
+            return track != nullptr && track->locked;
+        }
+
         // ── Keyframe commands ──
         uint32 AddKeyframe(uint32 trackId, float32 time,
                            const std::array<float32, 4>& value) {
             EditorAnimationTrack* track = FindEditorAnimationTrack(m_Timeline, trackId);
-            if (!track || !std::isfinite(time)) return 0;
+            if (!track || track->locked || !std::isfinite(time)) return 0;
             const uint8 dim = track->Dimension();
             EditorAnimationKeyframe key;
             key.id = m_Timeline.nextKeyframeId++;
@@ -150,7 +198,7 @@ namespace Animation {
 
         bool RemoveKeyframe(uint32 trackId, uint32 keyframeId) {
             EditorAnimationTrack* track = FindEditorAnimationTrack(m_Timeline, trackId);
-            if (!track) return false;
+            if (!track || track->locked) return false;
             EditorAnimationTimeline before = m_Timeline;
             for (size_t i = 0; i < track->keyframes.size(); ++i) {
                 if (track->keyframes[i].id == keyframeId) {
@@ -169,7 +217,7 @@ namespace Animation {
         bool MoveKeyframe(uint32 trackId, uint32 keyframeId, float32 newTime) {
             if (!std::isfinite(newTime)) return false;
             EditorAnimationTrack* track = FindEditorAnimationTrack(m_Timeline, trackId);
-            if (!track) return false;
+            if (!track || track->locked) return false;
             EditorAnimationKeyframe* key = FindEditorAnimationKeyframe(*track, keyframeId);
             if (!key) return false;
             EditorAnimationTimeline before = m_Timeline;
@@ -184,7 +232,7 @@ namespace Animation {
         bool SetKeyframeValue(uint32 trackId, uint32 keyframeId,
                               const std::array<float32, 4>& value) {
             EditorAnimationTrack* track = FindEditorAnimationTrack(m_Timeline, trackId);
-            if (!track) return false;
+            if (!track || track->locked) return false;
             EditorAnimationKeyframe* key = FindEditorAnimationKeyframe(*track, keyframeId);
             if (!key) return false;
             for (uint8 i = 0; i < key->dimension; ++i)
@@ -203,7 +251,7 @@ namespace Animation {
                 return false;
             EditorAnimationTrack* track =
                 FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
-            if (!track) return false;
+            if (!track || track->locked) return false;
             EditorAnimationTimeline before = m_Timeline;
             if (!SetAnimationKeyTangentMode(*track, m_Selection.keyframeId,
                                             mode))
@@ -223,7 +271,7 @@ namespace Animation {
                 return false;
             EditorAnimationTrack* track =
                 FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
-            if (!track) return false;
+            if (!track || track->locked) return false;
             EditorAnimationTimeline before = m_Timeline;
             if (!SetAnimationKeyTangentHandles(*track, m_Selection.keyframeId,
                                                inTangent, outTangent))
@@ -240,6 +288,7 @@ namespace Animation {
             EditorAnimationTimeline working = m_Timeline;
             bool applied = false;
             for (EditorAnimationTrack& track : working.tracks) {
+                if (track.locked) continue; // locked tracks are skipped
                 if (track.keyframes.empty()) continue;
                 if (mode == EditorAnimationTangentMode::Auto &&
                     track.keyframes.size() < 2u)
@@ -259,7 +308,7 @@ namespace Animation {
             if (m_Selection.trackId == 0) return false;
             EditorAnimationTrack* track =
                 FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
-            if (!track) return false;
+            if (!track || track->locked) return false;
             EditorAnimationTimeline before = m_Timeline;
             if (!TrimEditorAnimationTrack(*track, startTime, endTime))
                 return false;
@@ -279,7 +328,8 @@ namespace Animation {
                 return false;
             const EditorAnimationTrack* source =
                 FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
-            if (!source || source->keyframes.empty()) return false;
+            if (!source || source->locked || source->keyframes.empty())
+                return false;
             EditorAnimationTrack left;
             EditorAnimationTrack right;
             if (!SplitEditorAnimationTrack(*source, splitTime, left, right))
@@ -330,7 +380,7 @@ namespace Animation {
                 return false;
             EditorAnimationTrack* track =
                 FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
-            if (!track) return false;
+            if (!track || track->locked) return false;
             EditorAnimationTimeline before = m_Timeline;
             if (!RetimeEditorAnimationTrack(*track, scale, offset)) return false;
             if (!m_Timeline.IsValid()) {
@@ -350,7 +400,8 @@ namespace Animation {
                 return false;
             EditorAnimationTrack* track =
                 FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
-            if (!track || track->keyframes.size() < 2u) return false;
+            if (!track || track->locked || track->keyframes.size() < 2u)
+                return false;
             EditorAnimationTimeline before = m_Timeline;
             if (!ReverseEditorAnimationTrack(*track, duration)) return false;
             if (!m_Timeline.IsValid()) {
@@ -367,7 +418,7 @@ namespace Animation {
                 return false;
             EditorAnimationTrack* track =
                 FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
-            if (!track) return false;
+            if (!track || track->locked) return false;
             EditorAnimationTimeline before = m_Timeline;
             if (!QuantizeEditorAnimationTrack(*track, step)) return false;
             if (!m_Timeline.IsValid()) {
@@ -387,7 +438,7 @@ namespace Animation {
                 return false;
             EditorAnimationTrack* track =
                 FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
-            if (!track) return false;
+            if (!track || track->locked) return false;
             const size_t beforeCount = track->keyframes.size();
             EditorAnimationTimeline before = m_Timeline;
             if (!ReduceEditorAnimationTrack(*track, tolerance)) return false;
@@ -432,7 +483,8 @@ namespace Animation {
             if (m_Selection.trackId == 0) return false;
             EditorAnimationTrack* track =
                 FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
-            if (!track || track->keyframes.empty()) return false;
+            if (!track || track->locked || track->keyframes.empty())
+                return false;
             EditorAnimationTimeline before = m_Timeline;
             if (!SnapEditorAnimationTrackToFrames(*track,
                                                    m_Timeline.frameRate))
@@ -449,6 +501,7 @@ namespace Animation {
             EditorAnimationTimeline working = m_Timeline;
             bool changed = false;
             for (EditorAnimationTrack& track : working.tracks) {
+                if (track.locked) continue; // locked tracks are skipped
                 if (track.keyframes.empty()) continue;
                 if (!SnapEditorAnimationTrackToFrames(track,
                                                        working.frameRate))
@@ -820,6 +873,7 @@ namespace Animation {
                 }
             }
             if (!found) return false;
+            if (m_Timeline.tracks[index].locked) return false;
             const size_t newIndex = delta < 0
                                          ? (index > 0 ? index - 1 : index)
                                          : (index + 1 < m_Timeline.tracks.size()
