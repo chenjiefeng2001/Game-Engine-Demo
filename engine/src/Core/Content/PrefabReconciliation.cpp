@@ -216,13 +216,13 @@ void CompareFields(PrefabReconciliationPlan* plan, uint64_t localId,
             }
         }
         std::set<std::string> unknownFields;
-        for (const auto& item : baseComponent->data.items())
+        for (const auto& item : baseComponent->data.Raw().items())
             if (std::find(fields.begin(), fields.end(), item.key()) == fields.end())
                 unknownFields.insert(item.key());
-        for (const auto& item : latestComponent->data.items())
+        for (const auto& item : latestComponent->data.Raw().items())
             if (std::find(fields.begin(), fields.end(), item.key()) == fields.end())
                 unknownFields.insert(item.key());
-        for (const auto& item : localComponent->data.items())
+        for (const auto& item : localComponent->data.Raw().items())
             if (std::find(fields.begin(), fields.end(), item.key()) == fields.end())
                 unknownFields.insert(item.key());
         auto unknownValue = [](const nlohmann::json& data, const std::string& field) {
@@ -265,17 +265,18 @@ void CompareComponents(PrefabReconciliationPlan* plan, uint64_t localId,
         const PrefabComponentData* l = FindComponent(latest, type);
         const PrefabLocalComponentSnapshot* loc = FindLocalComponent(local, type);
         if (!IsSupportedComponentType(type)) {
-            const bool changed =
-                (b ? b->data : nlohmann::json{}) !=
-                (l ? l->data : nlohmann::json{}) ||
-                (b ? b->data : nlohmann::json{}) !=
-                (loc ? loc->data : nlohmann::json{});
+            const nlohmann::json bData =
+                b ? b->data.Raw() : nlohmann::json();
+            const nlohmann::json lData =
+                l ? l->data.Raw() : nlohmann::json();
+            const nlohmann::json locData =
+                loc ? loc->data.Raw() : nlohmann::json();
+            const bool changed = bData != lData || bData != locData;
             if (changed) {
                 const std::string id = "component:" + std::to_string(localId) +
                                        ":" + type;
                 AddConflict(plan, id, PrefabConflictType::UnsupportedComponentChange,
-                            localId, type, "", b ? b->data : nullptr,
-                            l ? l->data : nullptr, loc ? loc->data : nullptr,
+                            localId, type, "", bData, lData, locData,
                             "unsupported component changed");
             }
             continue;

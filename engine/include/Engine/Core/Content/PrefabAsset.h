@@ -10,8 +10,7 @@
 
 #include "Engine/Core/Resources/ResourceGUID.h"
 #include "Engine/Core/RHI/MathTypes.h"
-
-#include <nlohmann/json.hpp>
+#include "Engine/Core/JsonValue.h"
 
 #include <cstdint>
 #include <optional>
@@ -35,7 +34,7 @@ namespace Engine::Content {
 
     struct PrefabComponentData {
         std::string type;
-        nlohmann::json data = nlohmann::json::object();
+        JsonValue data = JsonValue::Object();
     };
 
     struct PrefabEntity {

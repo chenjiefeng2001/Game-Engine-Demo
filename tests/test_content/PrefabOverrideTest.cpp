@@ -6,6 +6,7 @@
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/RenderResources/TextureManager.h"
 #include "Engine/Core/Scene/Scene.h"
+#include "Engine/Core/Scene/PrefabInstanceMetadata.h"
 #include "StubGraphicsFactory.h"
 
 #include <string>

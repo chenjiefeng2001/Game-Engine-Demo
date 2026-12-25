@@ -28,13 +28,14 @@
 
 #include "Engine/Types.h"
 #include "Engine/Core/Scene/Scene.h"
+#include "Engine/Core/JsonValue.h"
 #include "Engine/Editor/EditorMeshEdit.h"
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <vector>
 #include <memory>
 #include <functional>
 #include <stack>
-#include <nlohmann/json.hpp>
 
 namespace Engine {
 
@@ -83,8 +84,8 @@ namespace Engine {
         uint64 m_ObjectID;
         std::string m_ObjectName;
         std::string m_PropertyName;
-        nlohmann::json m_OldValue;
-        nlohmann::json m_NewValue;
+        JsonValue m_OldValue;
+        JsonValue m_NewValue;
 
         // 查找对象指针（通过在场景中搜索 ID）
         GameObject* FindTarget() const;
@@ -98,8 +99,8 @@ namespace Engine {
         struct Entry {
             uint64 objectID = 0;
             std::string objectName;
-            nlohmann::json oldValue;
-            nlohmann::json newValue;
+            JsonValue oldValue;
+            JsonValue newValue;
         };
 
         explicit TransformChangeCommand(std::vector<Entry> entries);
@@ -159,7 +160,7 @@ namespace Engine {
         Scene* m_Scene;
         uint64 m_ObjectID;
         std::string m_ObjectName;
-        nlohmann::json m_SerializedData;
+        JsonValue m_SerializedData;
         uint64 m_ParentID = 0;
         uint64 m_EntityId = 0;   ///< scene entity ID (FindByEntityId domain)
         uint64 m_RestoredID = 0; ///< ID created by redo; cleared on undo
@@ -178,7 +179,7 @@ namespace Engine {
         Scene* m_Scene;
         uint64 m_ObjectID;
         std::string m_ObjectName;
-        nlohmann::json m_SerializedData;
+        JsonValue m_SerializedData;
         uint64 m_ParentID = 0;
         int m_SiblingIndex = -1;
         uint64 m_EntityId = 0;   ///< scene entity ID (FindByEntityId domain)
@@ -202,7 +203,7 @@ namespace Engine {
     private:
         uint64 m_ObjectID;
         std::string m_ComponentType;
-        nlohmann::json m_ComponentData;
+        JsonValue m_ComponentData;
         size_t m_ComponentTypeId = 0;
     };
 
@@ -222,7 +223,7 @@ namespace Engine {
         uint64 m_ObjectID;
         size_t m_ComponentTypeId;
         std::string m_ComponentTypeName;
-        nlohmann::json m_ComponentData;
+        JsonValue m_ComponentData;
     };
 
     // ============================================================
@@ -237,18 +238,16 @@ namespace Engine {
         void Execute() override;
         void Undo() override;
 
-        void SetBeforeSnapshot(nlohmann::json before) { m_BeforeSnapshot = std::move(before); }
-        void SetAfterSnapshot(nlohmann::json after) { m_AfterSnapshot = std::move(after); }
+        void SetBeforeSnapshot(nlohmann::json before);
+        void SetAfterSnapshot(nlohmann::json after);
 
         /** 设置应用到场景的回调 */
-        void SetApplyCallback(std::function<void(const nlohmann::json&)> cb) {
-            m_ApplyCallback = std::move(cb);
-        }
+        void SetApplyCallback(std::function<void(const nlohmann::json&)> cb);
 
     private:
         std::string m_Description;
-        nlohmann::json m_BeforeSnapshot;
-        nlohmann::json m_AfterSnapshot;
+        JsonValue m_BeforeSnapshot;
+        JsonValue m_AfterSnapshot;
         std::function<void(const nlohmann::json&)> m_ApplyCallback;
     };
 

@@ -2273,7 +2273,7 @@ bool EditorSession::ResolvePrefabReconciliationConflict(
     }
     case Engine::Content::PrefabConflictType::EntityParent: {
         if (action == "keep_local") break;
-        nlohmann::json parent = action == "take_source" ? conflict.latest : value;
+        nlohmann::json parent = action == "take_source" ? conflict.latest.Raw() : value;
         if (parent.is_null()) {
             if (object->GetSceneEntityId() == rootEntityId)
                 return failTxn("resolve reconciliation conflict: root parent is immutable");

@@ -1,4 +1,5 @@
 #include "Engine/Core/Scene/Scene.h"
+#include "Engine/Core/Scene/PrefabInstanceMetadata.h"
 #include "Engine/Core/Scene/Serializer.h"
 #include "Engine/Core/RHI/IRenderQueue.h"
 #include "Engine/Core/Physics/PhysicsComponent.h"
@@ -18,16 +19,56 @@
 
 namespace Engine {
 
+    namespace Detail {
+        struct ScenePrefabInstances {
+            std::unordered_map<uint64, PrefabInstanceMetadata> map;
+        };
+    } // namespace Detail
+
     // ──────────────────────────────────────────────
     // 构造 / 析构
     // ──────────────────────────────────────────────
 
     Scene::Scene()
-        : m_Name("Scene") {
+        : m_Name("Scene"),
+          m_PrefabInstances(std::make_unique<Detail::ScenePrefabInstances>()) {
     }
 
     Scene::Scene(std::string name)
-        : m_Name(std::move(name)) {
+        : m_Name(std::move(name)),
+          m_PrefabInstances(std::make_unique<Detail::ScenePrefabInstances>()) {
+    }
+
+    Scene::Scene(const Scene& other)
+        : m_Name(other.m_Name),
+          m_Properties(other.m_Properties),
+          m_Active(other.m_Active),
+          m_Visible(other.m_Visible),
+          m_Objects(other.m_Objects),
+          m_EntityById(other.m_EntityById),
+          m_PrefabInstances(std::make_unique<Detail::ScenePrefabInstances>()),
+          m_NextEntityId(other.m_NextEntityId) {
+        if (other.m_PrefabInstances) {
+            m_PrefabInstances->map = other.m_PrefabInstances->map;
+        }
+    }
+
+    Scene& Scene::operator=(const Scene& other) {
+        if (this == &other) return *this;
+        m_Name = other.m_Name;
+        m_Properties = other.m_Properties;
+        m_Active = other.m_Active;
+        m_Visible = other.m_Visible;
+        m_Objects = other.m_Objects;
+        m_EntityById = other.m_EntityById;
+        if (!m_PrefabInstances) {
+            m_PrefabInstances = std::make_unique<Detail::ScenePrefabInstances>();
+        }
+        m_PrefabInstances->map = other.m_PrefabInstances
+            ? other.m_PrefabInstances->map
+            : std::unordered_map<uint64, PrefabInstanceMetadata>{};
+        m_NextEntityId = other.m_NextEntityId;
+        return *this;
     }
 
     Scene::~Scene() {
@@ -143,7 +184,7 @@ namespace Engine {
                 collect(child.get());
         };
         collect(obj);
-        for (auto it = m_PrefabInstances.begin(); it != m_PrefabInstances.end();) {
+        for (auto it = m_PrefabInstances->map.begin(); it != m_PrefabInstances->map.end();) {
             bool remove = false;
             for (GameObject* node : subtree) {
                 if (it->first == node->GetSceneEntityId()) { remove = true; break; }
@@ -154,10 +195,10 @@ namespace Engine {
                 }
                 if (remove) break;
             }
-            if (remove) it = m_PrefabInstances.erase(it); else ++it;
+            if (remove) it = m_PrefabInstances->map.erase(it); else ++it;
         }
         for (GameObject* node : subtree) {
-            m_PrefabInstances.erase(node->GetSceneEntityId());
+            m_PrefabInstances->map.erase(node->GetSceneEntityId());
             m_EntityById.erase(node->GetSceneEntityId());
         }
 
@@ -189,7 +230,7 @@ namespace Engine {
     void Scene::Clear() {
         OnDestroy();
         m_Objects.clear();
-        m_PrefabInstances.clear();
+        m_PrefabInstances->map.clear();
     }
 
     bool Scene::Contains(GameObject* obj) const {
@@ -870,8 +911,8 @@ namespace Engine {
             return fail("Prefab conflict state has no reconciliation records");
         }
 
-        m_PrefabInstances[rootId] = metadata;
-        NormalizePrefabOverrides(&m_PrefabInstances[rootId].overrides);
+        m_PrefabInstances->map[rootId] = metadata;
+        NormalizePrefabOverrides(&m_PrefabInstances->map[rootId].overrides);
         return true;
     }
     bool Scene::FindPrefabInstanceForEntity(uint64 entityId, uint64* rootId,
@@ -883,8 +924,8 @@ namespace Engine {
         for (const GameObject* cursor = entity; cursor;
              cursor = cursor->GetParent()) {
             const uint64 id = cursor->GetSceneEntityId();
-            const auto it = m_PrefabInstances.find(id);
-            if (it == m_PrefabInstances.end()) continue;
+            const auto it = m_PrefabInstances->map.find(id);
+            if (it == m_PrefabInstances->map.end()) continue;
             if (rootId) *rootId = id;
             if (out) *out = it->second;
             return true;
@@ -895,14 +936,14 @@ namespace Engine {
     bool Scene::GetPrefabInstanceMetadata(uint64 rootId,
                                           PrefabInstanceMetadata* out) const {
         if (!out) return false;
-        const auto it = m_PrefabInstances.find(rootId);
-        if (it == m_PrefabInstances.end()) return false;
+        const auto it = m_PrefabInstances->map.find(rootId);
+        if (it == m_PrefabInstances->map.end()) return false;
         *out = it->second;
         return true;
     }
 
     bool Scene::RemovePrefabInstanceMetadata(uint64 rootId) {
-        return m_PrefabInstances.erase(rootId) != 0;
+        return m_PrefabInstances->map.erase(rootId) != 0;
     }
 
     bool Scene::ValidateComposition(std::string* error) const {

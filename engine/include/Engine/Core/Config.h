@@ -13,12 +13,14 @@
  */
 
 #include "Engine/Types.h"
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <functional>
+#include <vector>
 
-// 前向声明 nlohmann::json
-#include <nlohmann/json.hpp>
+// 前向声明 nlohmann::json（实现位于 Config.cpp 的 pimpl）
+#include <nlohmann/json_fwd.hpp>
 
 namespace Engine {
 
@@ -45,14 +47,14 @@ namespace Engine {
     // ============================================================
     class Config {
     public:
-        Config() = default;
-        virtual ~Config() = default;
+        Config();
+        virtual ~Config();
 
         // 禁止拷贝（但允许移动）
         Config(const Config&) = delete;
         Config& operator=(const Config&) = delete;
-        Config(Config&&) noexcept = default;
-        Config& operator=(Config&&) noexcept = default;
+        Config(Config&&) noexcept;
+        Config& operator=(Config&&) noexcept;
 
         // ── 持久化 ──
 
@@ -125,14 +127,13 @@ namespace Engine {
         void Clear();
 
         /** 获取内部 JSON 数据（只读，用于调试/序列化扩展） */
-        const nlohmann::json& GetRaw() const { return m_Data; }
+        const nlohmann::json& GetRaw() const;
 
     private:
-        // 内部 JSON 存储
-        nlohmann::json m_Data = nlohmann::json::object();
-
-        // 默认模板的副本（只读基准）
-        nlohmann::json m_Defaults = nlohmann::json::object();
+        // Internal JSON storage lives in Config.cpp (pimpl) so Config.h no
+        // longer parses nlohmann/json.hpp.
+        struct Impl;
+        std::unique_ptr<Impl> m_Impl;
         bool m_HasDefaults = false;
 
         // 辅助：确保节存在

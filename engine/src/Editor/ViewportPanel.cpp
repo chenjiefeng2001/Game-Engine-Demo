@@ -1,4 +1,11 @@
 #include "Engine/Editor/ViewportPanel.h"
+#include "Engine/Editor/EditorCamera.h"
+#include "Engine/Editor/SelectionAlignment.h"
+#include "Engine/Editor/EditorMeshCleanup.h"
+#include "Engine/Editor/EditorMeshComponents.h"
+#include "Engine/Editor/EditorMeshSeparation.h"
+#include "Engine/Editor/EditorMeshAnalysis.h"
+#include "Engine/Editor/EditorMeshJoin.h"
 #include "Engine/Editor/EditorMeshProportional.h"
 #include "Engine/Editor/EditorMeshSelectionTools.h"
 #include "Engine/Editor/EditorMeshModifierSerialization.h"
@@ -136,6 +143,15 @@ ViewportPanel::ViewportPanel(const std::string &name) {
   m_Height = 1;
 }
 ViewportPanel::~ViewportPanel() { Cleanup(); }
+
+void ViewportPanel::SetCameraFlySpeed(float speed) {
+  if (!std::isfinite(speed) || speed <= 0.0f) return;
+  m_Config.CameraFlySpeed = speed;
+  if (m_Camera) m_Camera->SetFlySpeed(speed);
+}
+
+EditorCamera& ViewportPanel::GetCamera() { return *m_Camera; }
+const EditorCamera& ViewportPanel::GetCamera() const { return *m_Camera; }
 
 ViewportConfig ViewportPanel::CaptureConfig() const {
   ViewportConfig config = m_Config;

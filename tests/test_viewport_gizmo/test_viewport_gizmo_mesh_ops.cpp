@@ -1,4 +1,8 @@
 #include "test_viewport_gizmo_common.h"
+#include "Engine/Editor/EditorMeshComponents.h"
+#include "Engine/Editor/EditorMeshSeparation.h"
+#include "Engine/Editor/EditorMeshAnalysis.h"
+#include "Engine/Editor/EditorMeshJoin.h"
 
 namespace {
 

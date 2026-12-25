@@ -2,8 +2,7 @@
 
 #include "Engine/Core/Content/ProjectPaths.h"
 #include "Engine/Core/Resources/ResourceGUID.h"
-
-#include <nlohmann/json.hpp>
+#include "Engine/Core/JsonValue.h"
 
 #include <cstdint>
 #include <string>
@@ -33,8 +32,8 @@ namespace Engine::Content {
         std::string newPath;
         int64_t newSourceRevision = -1;
         uint64_t instanceRootEntityId = 0;
-        nlohmann::json oldInstanceMetadata = nlohmann::json::object();
-        nlohmann::json newInstanceMetadata = nlohmann::json::object();
+        JsonValue oldInstanceMetadata = JsonValue::Object();
+        JsonValue newInstanceMetadata = JsonValue::Object();
         int64_t oldRevisionSnapshot = 0;
         int64_t phase1Revision = -1;
         int64_t phase2Revision = -1;

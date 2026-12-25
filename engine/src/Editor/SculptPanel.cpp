@@ -1,4 +1,5 @@
 #include "Engine/Editor/Sculpt/SculptPanel.h"
+#include "Engine/Editor/Sculpt/EditorSculptSerialization.h"
 
 #include <algorithm>
 #include <cmath>

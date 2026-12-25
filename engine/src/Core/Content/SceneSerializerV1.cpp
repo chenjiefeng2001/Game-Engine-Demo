@@ -4,6 +4,7 @@
  */
 
 #include "Engine/Core/Content/SceneSerializerV1.h"
+#include "Engine/Core/Scene/PrefabInstanceMetadata.h"
 #include <nlohmann/json.hpp>
 #include "Engine/Core/Content/Utf8Path.h"
 #include "Engine/Core/Scene/Scene.h"

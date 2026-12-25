@@ -518,6 +518,19 @@ namespace Engine {
         (void)applySnapshot;
     }
 
+    void SnapshotCommand::SetBeforeSnapshot(nlohmann::json before) {
+        m_BeforeSnapshot = std::move(before);
+    }
+
+    void SnapshotCommand::SetAfterSnapshot(nlohmann::json after) {
+        m_AfterSnapshot = std::move(after);
+    }
+
+    void SnapshotCommand::SetApplyCallback(
+        std::function<void(const nlohmann::json&)> cb) {
+        m_ApplyCallback = std::move(cb);
+    }
+
     const char* SnapshotCommand::GetDescription() const {
         return m_Description.c_str();
     }

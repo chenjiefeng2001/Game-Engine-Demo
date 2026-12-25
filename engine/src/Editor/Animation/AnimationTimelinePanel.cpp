@@ -1,4 +1,5 @@
 #include "Engine/Editor/Animation/AnimationTimelinePanel.h"
+#include "Engine/Editor/Animation/EditorAnimationTimelineSerialization.h"
 #include "Engine/Editor/Animation/EditorAnimationSampling.h"
 
 #include <imgui_internal.h>

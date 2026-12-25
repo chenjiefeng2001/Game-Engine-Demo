@@ -1,4 +1,29 @@
     #include "Engine/Editor/EngineEditor.h"
+#include "Engine/Editor/EditorCamera.h"
+#include "Engine/Editor/EditorMeshJoin.h"
+#include "Engine/Editor/MainMenuBar.h"
+#include "Engine/Editor/Toolbar.h"
+#include "Engine/Editor/StatusBar.h"
+#include "Engine/Editor/ViewportPanel.h"
+#include "Engine/Editor/EditorSceneManager.h"
+#include "Engine/Editor/ContentBrowserPanel.h"
+#include "Engine/Editor/AssetBrowserPanel.h"
+#include "Engine/Editor/DependencyGraphPanel.h"
+#include "Engine/Editor/ScenePanel.h"
+#include "Engine/Editor/SceneManagerPanel.h"
+#include "Engine/Editor/SceneViewerPanel.h"
+#include "Engine/Editor/ViewModePanel.h"
+#include "Engine/Editor/ShaderGraph/ShaderGraphPanel.h"
+#include "Engine/Editor/VFXGraph/VFXGraphPanel.h"
+#include "Engine/Editor/VFXGraph/VFXGraphCore.h"
+#include "Engine/Editor/VFXGraph/VFXNodeFactory.h"
+#include "Engine/Editor/Animation/AnimationEditorPanel.h"
+#include "Engine/Editor/Animation/AnimationTimelinePanel.h"
+#include "Engine/Editor/Rig/RigSkinPanel.h"
+#include "Engine/Editor/Sculpt/SculptPanel.h"
+#include "Engine/Editor/UvEditorPanel.h"
+#include "Engine/Editor/MaterialGraphPanel.h"
+#include "Engine/Core/EventBus.h"
     #include "Engine/Editor/SceneManagerPanel.h"
     #include "Engine/Editor/SceneViewerPanel.h"
     #include "Engine/Editor/ViewModePanel.h"
@@ -63,15 +88,107 @@ namespace Engine {
         return nullptr;
     }
 
-    EngineEditor::EngineEditor() = default;
+    struct EngineEditor::Impl {
+        MainMenuBar m_MenuBar;
+        Toolbar m_Toolbar;
+        StatusBar m_StatusBar;
+        ViewportPanel m_Viewport{"Viewport"};
+        EditorSceneManager m_SceneManager;
+        ContentBrowserPanel m_ContentBrowser;
+        AssetBrowserPanel m_AssetBrowser;
+        DependencyGraphPanel m_DepGraph;
+        ScenePanel m_ScenePanel;
+        SceneManagerPanel m_SceneManagerPanel;
+        SceneViewerPanel m_SceneViewerPanel;
+        ViewModePanel m_ViewModePanel;
+        ShaderGraph::ShaderGraphPanel m_ShaderGraphPanel;
+        ShaderGraph::ShaderGraph m_ShaderGraph;
+        VFX::VFXGraphPanel m_VFXGraphPanel;
+        VFX::VFXGraph m_VFXGraph;
+        Animation::AnimationEditorPanel m_AnimationEditorPanel;
+        Animation::AnimationTimelinePanel m_AnimationTimelinePanel;
+        Rig::RigSkinPanel m_RigSkinPanel;
+        Sculpt::SculptPanel m_SculptPanel;
+        UvEditorPanel m_UvEditorPanel;
+        MaterialGraphPanel m_MaterialGraphPanel;
+        IsolationState m_Isolation;
+        HideState m_HideState;
+        uint32 m_VisMask = 0xFFFFFFFF;
+        PanelVisibility m_Visibility;
+        SceneHierarchyPanel* m_SceneHierarchy = nullptr;
+        InspectorPanel* m_Inspector = nullptr;
+        std::function<bool()> m_ExternalPlay;
+        std::function<void()> m_ExternalStop;
+        ConsolePanel* m_Console = nullptr;
+        PerformanceWindow* m_Performance = nullptr;
+        bool m_ShowDockingDemo = false;
+        Application* m_App = nullptr;
+        std::string m_ViewportSettingsPath;
+        std::weak_ptr<GameObject> m_SelectedObject;
+        std::vector<std::string> m_ClipboardEntities;
+        SubscriptionHandle m_PickSubscription;
+        SubscriptionHandle m_SceneSwitchSubscription;
+        EngineEditor::SceneRenderInjector m_SceneRenderInjector;
+    };
+
+    EngineEditor::EngineEditor() : m_Impl(std::make_unique<Impl>()) {}
     EngineEditor::~EngineEditor() {
-        if (!m_ViewportSettingsPath.empty())
+        if (!m_Impl->m_ViewportSettingsPath.empty())
             (void)SaveViewportSettings();
+    }
+
+    MainMenuBar& EngineEditor::GetMenuBar() { return m_Impl->m_MenuBar; }
+    Toolbar& EngineEditor::GetToolbar() { return m_Impl->m_Toolbar; }
+    ViewportPanel& EngineEditor::GetViewport() { return m_Impl->m_Viewport; }
+
+    ViewportConfig EngineEditor::CaptureViewportConfig() const {
+        return m_Impl->m_Viewport.CaptureConfig();
+    }
+    bool EngineEditor::ApplyViewportConfig(const ViewportConfig& config) {
+        return m_Impl->m_Viewport.ApplyConfig(config);
+    }
+
+    void EngineEditor::SetViewportSettingsPath(const std::string& filePath) {
+        m_Impl->m_ViewportSettingsPath = filePath;
+    }
+    const std::string& EngineEditor::GetViewportSettingsPath() const {
+        return m_Impl->m_ViewportSettingsPath;
+    }
+
+    EditorSceneManager& EngineEditor::GetSceneManager() { return m_Impl->m_SceneManager; }
+    ContentBrowserPanel& EngineEditor::GetContentBrowser() { return m_Impl->m_ContentBrowser; }
+    AssetBrowserPanel& EngineEditor::GetAssetBrowser() { return m_Impl->m_AssetBrowser; }
+    DependencyGraphPanel& EngineEditor::GetDependencyGraph() { return m_Impl->m_DepGraph; }
+    SceneViewerPanel& EngineEditor::GetSceneViewerPanel() { return m_Impl->m_SceneViewerPanel; }
+
+    EditorState EngineEditor::GetEditorState() const {
+        return m_Impl->m_SceneManager.GetState();
+    }
+    bool EngineEditor::IsPlaying() const { return m_Impl->m_SceneManager.IsPlaying(); }
+    bool EngineEditor::IsPaused() const { return m_Impl->m_SceneManager.IsPaused(); }
+    bool EngineEditor::IsEditing() const { return m_Impl->m_SceneManager.IsEditing(); }
+
+    void EngineEditor::RegisterConsole(ConsolePanel* panel) {
+        m_Impl->m_Console = panel;
+    }
+    void EngineEditor::RegisterPerformance(PerformanceWindow* window) {
+        m_Impl->m_Performance = window;
+    }
+
+    void EngineEditor::SetSelectedObject(std::shared_ptr<GameObject> obj) {
+        m_Impl->m_SelectedObject = obj;
+    }
+    std::shared_ptr<GameObject> EngineEditor::GetSelectedObject() const {
+        return m_Impl->m_SelectedObject.lock();
+    }
+
+    void EngineEditor::SetSceneRenderInjector(SceneRenderInjector injector) {
+        m_Impl->m_SceneRenderInjector = std::move(injector);
     }
 
     bool EngineEditor::SaveViewportConfigFile(const std::string& filePath) const {
         if (filePath.empty()) return false;
-        return ViewportSerializer::SaveToFile(m_Viewport.CaptureConfig(),
+        return ViewportSerializer::SaveToFile(m_Impl->m_Viewport.CaptureConfig(),
                                               filePath);
     }
 
@@ -79,15 +196,15 @@ namespace Engine {
         if (filePath.empty()) return false;
         ViewportConfig config;
         if (!ViewportSerializer::LoadFromFile(config, filePath)) return false;
-        return m_Viewport.ApplyConfig(config);
+        return m_Impl->m_Viewport.ApplyConfig(config);
     }
 
     bool EngineEditor::SaveViewportSettings() const {
-        return SaveViewportSettingsFile(m_ViewportSettingsPath);
+        return SaveViewportSettingsFile(m_Impl->m_ViewportSettingsPath);
     }
 
     bool EngineEditor::LoadViewportSettings() {
-        return LoadViewportSettingsFile(m_ViewportSettingsPath);
+        return LoadViewportSettingsFile(m_Impl->m_ViewportSettingsPath);
     }
 
     bool EngineEditor::SaveViewportSettingsFile(const std::string& filePath) const {
@@ -96,9 +213,9 @@ namespace Engine {
         if (std::filesystem::exists(filePath))
             settings = ViewportSerializer::LoadEditorSettings(filePath);
         if (settings.viewports.empty())
-            settings.viewports.push_back(m_Viewport.CaptureConfig());
+            settings.viewports.push_back(m_Impl->m_Viewport.CaptureConfig());
         else
-            settings.viewports.front() = m_Viewport.CaptureConfig();
+            settings.viewports.front() = m_Impl->m_Viewport.CaptureConfig();
         if (settings.activePreset.empty())
             settings.activePreset = "Level Design";
         if (!std::isfinite(settings.uiScale) || settings.uiScale <= 0.0f)
@@ -112,11 +229,11 @@ namespace Engine {
         const ViewportSerializer::EditorSettings settings =
             ViewportSerializer::LoadEditorSettings(filePath);
         if (settings.viewports.empty()) return false;
-        return m_Viewport.ApplyConfig(settings.viewports.front());
+        return m_Impl->m_Viewport.ApplyConfig(settings.viewports.front());
     }
 
     void EngineEditor::RegisterSceneHierarchy(SceneHierarchyPanel* panel) {
-        m_SceneHierarchy = panel;
+        m_Impl->m_SceneHierarchy = panel;
         if (panel) {
             // 连接 Hierarchy 的选择信号 → EngineEditor 的统一选择回调
             panel->SetSelectionCallback([this](GameObject* obj) {
@@ -126,7 +243,7 @@ namespace Engine {
     }
 
     void EngineEditor::RegisterInspector(InspectorPanel* panel) {
-        m_Inspector = panel;
+        m_Impl->m_Inspector = panel;
         if (panel) {
             // S4b 记录端接线：Inspector 属性修改经帧首快照对比生成
             // PropertyChangeCommand（Transform/Name 域），进入全局撤销栈
@@ -138,30 +255,30 @@ namespace Engine {
 
     void EngineEditor::SetExternalPlayback(std::function<bool()> play,
                                            std::function<void()> stop) {
-        m_ExternalPlay = std::move(play);
-        m_ExternalStop = std::move(stop);
+        m_Impl->m_ExternalPlay = std::move(play);
+        m_Impl->m_ExternalStop = std::move(stop);
 
         auto menuPlayFn = [this]() {
-            const bool ok = m_ExternalPlay ? m_ExternalPlay() : m_SceneManager.Play();
+            const bool ok = m_Impl->m_ExternalPlay ? m_Impl->m_ExternalPlay() : m_Impl->m_SceneManager.Play();
             if (!ok) ENGINE_LOG_WARN("Editor", "[PIE] play not started (refused or failed)");
         };
         auto menuStopFn = [this]() {
-            if (m_ExternalStop) m_ExternalStop(); else m_SceneManager.Stop();
+            if (m_Impl->m_ExternalStop) m_Impl->m_ExternalStop(); else m_Impl->m_SceneManager.Stop();
         };
 
-        m_MenuBar.SetPlayCallback(menuPlayFn);
-        m_MenuBar.SetStopCallback(menuStopFn);
-        m_MenuBar.SetPauseCallback({});
-        m_MenuBar.SetStepCallback({});
-        m_MenuBar.SetExternalPlaybackMode(true);
+        m_Impl->m_MenuBar.SetPlayCallback(menuPlayFn);
+        m_Impl->m_MenuBar.SetStopCallback(menuStopFn);
+        m_Impl->m_MenuBar.SetPauseCallback({});
+        m_Impl->m_MenuBar.SetStepCallback({});
+        m_Impl->m_MenuBar.SetExternalPlaybackMode(true);
 
         // 工具栏走非乐观 PlayAction：以真实返回值置位
-        m_Toolbar.SetPlayCallback([this]() -> bool {
-            return m_ExternalPlay ? m_ExternalPlay() : m_SceneManager.Play();
+        m_Impl->m_Toolbar.SetPlayCallback([this]() -> bool {
+            return m_Impl->m_ExternalPlay ? m_Impl->m_ExternalPlay() : m_Impl->m_SceneManager.Play();
         });
-        m_Toolbar.SetStopCallback(menuStopFn);
-        m_Toolbar.SetPauseCallback({});
-        m_Toolbar.SetStepCallback({});
+        m_Impl->m_Toolbar.SetStopCallback(menuStopFn);
+        m_Impl->m_Toolbar.SetPauseCallback({});
+        m_Impl->m_Toolbar.SetStepCallback({});
         // 外部播放的状态回写由宿主经 GetToolbar().SetPlayState 驱动
         //（GP01 会话的 onPlayStateChanged），不再依赖引擎 StateChangeCallback
     }
@@ -169,38 +286,38 @@ namespace Engine {
     // ── 统一选择回调（Hierarchy ↔ Inspector ↔ Viewport Gizmo 联动） ──
     void EngineEditor::OnSelectionChanged(GameObject* obj) {
         // 单选入口：替换视口选择集（多选见 SyncSelectionFromViewport）。
-        m_SelectedObject = ResolveSharedObject(m_SceneManager.GetScene(), obj);
-        m_Viewport.SetSelectedObject(m_SelectedObject.lock());
+        m_Impl->m_SelectedObject = ResolveSharedObject(m_Impl->m_SceneManager.GetScene(), obj);
+        m_Impl->m_Viewport.SetSelectedObject(m_Impl->m_SelectedObject.lock());
 
         // 更新 Inspector 目标
-        if (m_Inspector) {
-            m_Inspector->SetTarget(obj);
+        if (m_Impl->m_Inspector) {
+            m_Impl->m_Inspector->SetTarget(obj);
         }
 
         // 同步摄像机焦点（用于聚焦等操作）
         if (obj) {
-            m_Viewport.GetCamera().SetFocusPoint(obj->GetTransform().GetPosition());
+            m_Impl->m_Viewport.GetCamera().SetFocusPoint(obj->GetTransform().GetPosition());
         }
     }
 
     // 多选后同步：视口选择集是权威，主选中驱动 Inspector/Gizmo/焦点。
     void EngineEditor::SyncSelectionFromViewport() {
-        auto primary = m_Viewport.GetSelectedObject();
-        m_SelectedObject = primary;
-        if (m_Inspector) {
-            m_Inspector->SetTarget(primary.get());
+        auto primary = m_Impl->m_Viewport.GetSelectedObject();
+        m_Impl->m_SelectedObject = primary;
+        if (m_Impl->m_Inspector) {
+            m_Impl->m_Inspector->SetTarget(primary.get());
         }
         if (primary) {
-            m_Viewport.GetCamera().SetFocusPoint(
+            m_Impl->m_Viewport.GetCamera().SetFocusPoint(
                 primary->GetTransform().GetPosition());
         }
     }
 
     void EngineEditor::Init(Application* app) {
-        m_App = app;
+        m_Impl->m_App = app;
         if (!app) return;
 
-        m_MenuBar.SetPanelVisibility(&m_Visibility);
+        m_Impl->m_MenuBar.SetPanelVisibility(&m_Impl->m_Visibility);
 
         // ── 初始化主视口 OpenGL 上下文 ──
         {
@@ -208,28 +325,28 @@ namespace Engine {
             if (ctx) {
                 auto* oglCtx = static_cast<OpenGLContext*>(ctx);
                 GladGLContext& gl = oglCtx->GetGL();
-                m_Viewport.SetRenderContext(ctx);
-                m_Viewport.SetGLContext(&gl);
-                m_Viewport.InitResources(&app->GetFactory(),
+                m_Impl->m_Viewport.SetRenderContext(ctx);
+                m_Impl->m_Viewport.SetGLContext(&gl);
+                m_Impl->m_Viewport.InitResources(&app->GetFactory(),
                                           "assets/shaders/3d_lit.vert",
                                           "assets/shaders/3d_lit.frag");
                 // Phase 7: Enable FBO readback for Avalonia texture interop
-                m_Viewport.EnableReadback(true);
+                m_Impl->m_Viewport.EnableReadback(true);
             }
         }
 
         // 9.355: opt-in sidecar restore after the host's default camera setup
         // and after the render context is attached so view mode forwards.
-        if (!m_ViewportSettingsPath.empty() &&
-            std::filesystem::exists(m_ViewportSettingsPath)) {
+        if (!m_Impl->m_ViewportSettingsPath.empty() &&
+            std::filesystem::exists(m_Impl->m_ViewportSettingsPath)) {
             if (!LoadViewportSettings()) {
                 ENGINE_LOG_WARN("Editor",
                                 "Persisted viewport settings rejected: {}",
-                                m_ViewportSettingsPath);
+                                m_Impl->m_ViewportSettingsPath);
             }
         }
 
-        m_Viewport.SetResizeCallback([app](int32 w, int32 h) {
+        m_Impl->m_Viewport.SetResizeCallback([app](int32 w, int32 h) {
             if (auto* ctx = app->GetRenderContext()) {
                 ctx->OnResize(w, h);
             }
@@ -237,22 +354,22 @@ namespace Engine {
 
         // 设置场景渲染回调：由 Application 子类注入具体绘制逻辑
         // MRT 单次 Pass：Fragment Shader 同时输出颜色(location=0) 和 ID(location=1)
-        m_Viewport.SetSceneRenderCallback([this, app](const float* viewProj16, const float* camPos3, bool isPicking) {
-            if (m_SceneRenderInjector) {
-                m_SceneRenderInjector(viewProj16, camPos3, isPicking);
+        m_Impl->m_Viewport.SetSceneRenderCallback([this, app](const float* viewProj16, const float* camPos3, bool isPicking) {
+            if (m_Impl->m_SceneRenderInjector) {
+                m_Impl->m_SceneRenderInjector(viewProj16, camPos3, isPicking);
             }
         });
 
         // ── 【核心修复】：闭环处理实体的右键创建与删除 ──
-        m_Viewport.SetSceneCreateCallback([this](const std::string& type) {
-            Scene* scene = m_SceneManager.GetScene();
+        m_Impl->m_Viewport.SetSceneCreateCallback([this](const std::string& type) {
+            Scene* scene = m_Impl->m_SceneManager.GetScene();
             if (!scene) return;
 
             auto obj = std::make_shared<GameObject>("New " + type);
 
             // 计算在摄像机前方 5 米处的生成位置
-            Vec3 pos = m_Viewport.GetCamera().GetPosition();
-            Vec3 fwd = m_Viewport.GetCamera().GetForwardVector();
+            Vec3 pos = m_Impl->m_Viewport.GetCamera().GetPosition();
+            Vec3 fwd = m_Impl->m_Viewport.GetCamera().GetForwardVector();
             obj->GetTransform().SetPosition(Vec3(pos.x + fwd.x * 5.0f,
                                                  pos.y + fwd.y * 5.0f,
                                                  pos.z + fwd.z * 5.0f));
@@ -261,17 +378,17 @@ namespace Engine {
             OnSelectionChanged(obj.get()); // 自动选中新建的物体
         });
 
-        m_Viewport.SetSceneDeleteCallback([this]() {
-            Scene* scene = m_SceneManager.GetScene();
+        m_Impl->m_Viewport.SetSceneDeleteCallback([this]() {
+            Scene* scene = m_Impl->m_SceneManager.GetScene();
             if (!scene) return;
             // Multi-select: delete every selected object (copy first;
             // removal mutates the scene's object list).
             std::vector<std::shared_ptr<GameObject>> toDelete;
-            for (const auto& weak : m_Viewport.GetSelection()) {
+            for (const auto& weak : m_Impl->m_Viewport.GetSelection()) {
                 if (auto obj = weak.lock()) toDelete.push_back(obj);
             }
             if (toDelete.empty()) {
-                if (auto selected = m_SelectedObject.lock()) toDelete.push_back(selected);
+                if (auto selected = m_Impl->m_SelectedObject.lock()) toDelete.push_back(selected);
             }
             // Undoable deletes (9.277): each removal is a
             // DeleteGameObjectCommand on the global stack; undo
@@ -288,17 +405,17 @@ namespace Engine {
 
         // Ctrl+D: duplicate every selected entity (with subtree) and
         // select the copies, matching mainstream editor behavior.
-        m_Viewport.SetSceneDuplicateCallback([this]() {
-            Scene* scene = m_SceneManager.GetScene();
+        m_Impl->m_Viewport.SetSceneDuplicateCallback([this]() {
+            Scene* scene = m_Impl->m_SceneManager.GetScene();
             if (!scene) return;
             std::vector<uint64> sourceIds;
-            for (const auto& weak : m_Viewport.GetSelection()) {
+            for (const auto& weak : m_Impl->m_Viewport.GetSelection()) {
                 if (auto obj = weak.lock()) {
                     sourceIds.push_back(static_cast<uint64>(obj->GetID()));
                 }
             }
             if (sourceIds.empty()) {
-                if (auto selected = m_SelectedObject.lock()) {
+                if (auto selected = m_Impl->m_SelectedObject.lock()) {
                     sourceIds.push_back(static_cast<uint64>(selected->GetID()));
                 }
             }
@@ -341,21 +458,21 @@ namespace Engine {
                     std::make_unique<CreateGameObjectCommand>(scene, copy));
             }
             // Select all copies: clear, add each, then sync the primary.
-            m_Viewport.SetSelectedObject(copies.front());
+            m_Impl->m_Viewport.SetSelectedObject(copies.front());
             for (size_t i = 1; i < copies.size(); ++i) {
-                m_Viewport.AddToSelection(copies[i]);
+                m_Impl->m_Viewport.AddToSelection(copies[i]);
             }
             SyncSelectionFromViewport();
         });
 
         // 9.484: separate selected faces into a new sibling object while
         // keeping its local transform and parent hierarchy.
-        m_Viewport.SetSeparateMeshCallback(
+        m_Impl->m_Viewport.SetSeparateMeshCallback(
             [this](const Mesh& separatedMesh,
                    const std::string& suggestedName) -> bool {
-                Scene* scene = m_SceneManager.GetScene();
+                Scene* scene = m_Impl->m_SceneManager.GetScene();
                 if (!scene) return false;
-                auto source = m_Viewport.GetSelectedObject();
+                auto source = m_Impl->m_Viewport.GetSelectedObject();
                 if (!source) return false;
                 std::string name = suggestedName;
                 int suffix = 2;
@@ -382,12 +499,12 @@ namespace Engine {
 
         // 9.487: separate loose mesh components into sibling objects; the
         // largest part remains on the source object.
-        m_Viewport.SetSeparateLoosePartsCallback(
+        m_Impl->m_Viewport.SetSeparateLoosePartsCallback(
             [this](const std::vector<Mesh>& parts,
                    const std::string& suggestedBaseName) -> bool {
-                Scene* scene = m_SceneManager.GetScene();
+                Scene* scene = m_Impl->m_SceneManager.GetScene();
                 if (!scene || parts.empty()) return false;
-                auto source = m_Viewport.GetSelectedObject();
+                auto source = m_Impl->m_Viewport.GetSelectedObject();
                 if (!source) return false;
                 std::vector<std::shared_ptr<GameObject>> objects;
                 objects.reserve(parts.size());
@@ -418,9 +535,9 @@ namespace Engine {
                     stack.PushCommand(
                         std::make_unique<CreateGameObjectCommand>(scene, obj));
                 }
-                m_Viewport.SetSelectedObject(objects.front());
+                m_Impl->m_Viewport.SetSelectedObject(objects.front());
                 for (size_t i = 1u; i < objects.size(); ++i)
-                    m_Viewport.AddToSelection(objects[i]);
+                    m_Impl->m_Viewport.AddToSelection(objects[i]);
                 SyncSelectionFromViewport();
                 return true;
             });
@@ -428,18 +545,18 @@ namespace Engine {
         // 9.488: join selected mesh objects into the active object. Source
         // meshes are transformed into the active object's local space and
         // removed; deletion and geometry changes are undoable.
-        m_Viewport.SetSceneJoinCallback([this]() -> bool {
-            if (!m_Viewport.CanJoinSelectedMeshObjects()) return false;
-            Scene* scene = m_SceneManager.GetScene();
+        m_Impl->m_Viewport.SetSceneJoinCallback([this]() -> bool {
+            if (!m_Impl->m_Viewport.CanJoinSelectedMeshObjects()) return false;
+            Scene* scene = m_Impl->m_SceneManager.GetScene();
             if (!scene) return false;
-            auto target = m_Viewport.GetSelectedObject();
+            auto target = m_Impl->m_Viewport.GetSelectedObject();
             if (!target) return false;
             auto* targetMc = target->GetComponent<MeshComponent>();
             auto targetMesh = targetMc ? targetMc->GetMesh() : nullptr;
             if (!targetMesh || !targetMc->HasMesh()) return false;
 
             std::vector<std::shared_ptr<GameObject>> objects;
-            for (const auto& weak : m_Viewport.GetSelection()) {
+            for (const auto& weak : m_Impl->m_Viewport.GetSelection()) {
                 auto obj = weak.lock();
                 if (!obj) continue;
                 if (std::find(objects.begin(), objects.end(), obj) ==
@@ -485,7 +602,7 @@ namespace Engine {
             stack.PushCommand(std::make_unique<MeshGeometryChangeCommand>(
                 static_cast<uint64>(target->GetID()), target->GetName(),
                 std::move(before), std::move(after)));
-            m_Viewport.SetSelectedObject(target);
+            m_Impl->m_Viewport.SetSelectedObject(target);
             SyncSelectionFromViewport();
             return true;
         });
@@ -494,15 +611,15 @@ namespace Engine {
         // Copy collapses selected descendants into subtree roots; paste
         // creates fresh Scene IDs after the active entity, pushes undo
         // commands parents-first and selects the pasted roots.
-        m_Viewport.SetSceneCopyCallback([this]() {
-            Scene* scene = m_SceneManager.GetScene();
+        m_Impl->m_Viewport.SetSceneCopyCallback([this]() {
+            Scene* scene = m_Impl->m_SceneManager.GetScene();
             if (!scene) return;
             std::vector<std::shared_ptr<GameObject>> selected;
-            for (const auto& weak : m_Viewport.GetSelection()) {
+            for (const auto& weak : m_Impl->m_Viewport.GetSelection()) {
                 if (auto obj = weak.lock()) selected.push_back(obj);
             }
             if (selected.empty()) {
-                if (auto current = m_SelectedObject.lock())
+                if (auto current = m_Impl->m_SelectedObject.lock())
                     selected.push_back(current);
             }
             if (selected.empty()) return;
@@ -527,17 +644,17 @@ namespace Engine {
                 next.push_back(std::move(json));
             }
             if (next.empty()) return;
-            m_ClipboardEntities = std::move(next);
+            m_Impl->m_ClipboardEntities = std::move(next);
             ENGINE_LOG_INFO("Viewport", "Copied {} entities",
-                            m_ClipboardEntities.size());
+                            m_Impl->m_ClipboardEntities.size());
         });
-        m_Viewport.SetScenePasteAvailableCallback(
-            [this]() { return !m_ClipboardEntities.empty(); });
-        m_Viewport.SetScenePasteCallback([this]() {
-            Scene* scene = m_SceneManager.GetScene();
-            if (!scene || m_ClipboardEntities.empty()) return;
-            auto active = m_Viewport.GetSelectedObject();
-            if (!active) active = m_SelectedObject.lock();
+        m_Impl->m_Viewport.SetScenePasteAvailableCallback(
+            [this]() { return !m_Impl->m_ClipboardEntities.empty(); });
+        m_Impl->m_Viewport.SetScenePasteCallback([this]() {
+            Scene* scene = m_Impl->m_SceneManager.GetScene();
+            if (!scene || m_Impl->m_ClipboardEntities.empty()) return;
+            auto active = m_Impl->m_Viewport.GetSelectedObject();
+            if (!active) active = m_Impl->m_SelectedObject.lock();
             uint64 parentId = 0;
             int insertIndex = -1;
             if (active) {
@@ -562,7 +679,7 @@ namespace Engine {
             }
             std::vector<uint64> createdIds;
             std::vector<std::shared_ptr<GameObject>> pastedRoots;
-            for (const auto& json : m_ClipboardEntities) {
+            for (const auto& json : m_Impl->m_ClipboardEntities) {
                 uint64 rootId = 0;
                 std::vector<uint64> ids;
                 std::string error;
@@ -605,9 +722,9 @@ namespace Engine {
                 stack.PushCommand(
                     std::make_unique<CreateGameObjectCommand>(scene, obj));
             }
-            m_Viewport.SetSelectedObject(pastedRoots.front());
+            m_Impl->m_Viewport.SetSelectedObject(pastedRoots.front());
             for (size_t i = 1; i < pastedRoots.size(); ++i)
-                m_Viewport.AddToSelection(pastedRoots[i]);
+                m_Impl->m_Viewport.AddToSelection(pastedRoots[i]);
             SyncSelectionFromViewport();
             ENGINE_LOG_INFO("Viewport", "Pasted {} entities",
                             pastedRoots.size());
@@ -615,52 +732,52 @@ namespace Engine {
 
         // Ctrl+I / context menu: local view. Isolates the selected subtree
         // by hiding every other mesh; toggling again restores the snapshot.
-        m_Viewport.SetSceneIsolateCallback([this]() {
-            Scene* scene = m_SceneManager.GetScene();
+        m_Impl->m_Viewport.SetSceneIsolateCallback([this]() {
+            Scene* scene = m_Impl->m_SceneManager.GetScene();
             if (!scene) return;
-            if (m_Isolation.active) {
-                RestoreIsolationFromScene(*scene, m_Isolation);
+            if (m_Impl->m_Isolation.active) {
+                RestoreIsolationFromScene(*scene, m_Impl->m_Isolation);
                 ENGINE_LOG_INFO("Editor", "Isolation off: mesh visibility restored");
                 return;
             }
-            auto selected = m_SelectedObject.lock();
+            auto selected = m_Impl->m_SelectedObject.lock();
             if (!selected) return;
-            m_Isolation.active = true;
-            m_Isolation.isolatedObjectId = selected->GetSceneEntityId();
-            const uint32 hidden = ApplyIsolationToScene(*scene, m_Isolation);
+            m_Impl->m_Isolation.active = true;
+            m_Impl->m_Isolation.isolatedObjectId = selected->GetSceneEntityId();
+            const uint32 hidden = ApplyIsolationToScene(*scene, m_Impl->m_Isolation);
             ENGINE_LOG_INFO("Editor", "Isolation on: {} meshes hidden", hidden);
         });
 
         // H / Alt+H / context menu: hide the selected subtrees, or restore
         // every hidden mesh. The snapshot is per-object, so repeated hides
         // never lose the original visibility.
-        m_Viewport.SetSceneHideCallback([this]() {
-            Scene* scene = m_SceneManager.GetScene();
+        m_Impl->m_Viewport.SetSceneHideCallback([this]() {
+            Scene* scene = m_Impl->m_SceneManager.GetScene();
             if (!scene) return;
             std::vector<GameObject*> targets;
-            for (const auto& weak : m_Viewport.GetSelection()) {
+            for (const auto& weak : m_Impl->m_Viewport.GetSelection()) {
                 if (auto obj = weak.lock()) targets.push_back(obj.get());
             }
             if (targets.empty()) {
-                if (auto selected = m_SelectedObject.lock())
+                if (auto selected = m_Impl->m_SelectedObject.lock())
                     targets.push_back(selected.get());
             }
             if (targets.empty()) return;
             const uint32 hidden =
-                HideObjectsInScene(*scene, targets, m_HideState);
+                HideObjectsInScene(*scene, targets, m_Impl->m_HideState);
             ENGINE_LOG_INFO("Editor", "Hide: {} meshes hidden", hidden);
         });
-        m_Viewport.SetSceneUnhideCallback([this]() {
-            Scene* scene = m_SceneManager.GetScene();
+        m_Impl->m_Viewport.SetSceneUnhideCallback([this]() {
+            Scene* scene = m_Impl->m_SceneManager.GetScene();
             if (!scene) return;
-            UnhideAllInScene(*scene, m_HideState);
+            UnhideAllInScene(*scene, m_Impl->m_HideState);
             ENGINE_LOG_INFO("Editor", "Show all: mesh visibility restored");
         });
 
         // Ctrl+A / Alt+A / context menu: select all, deselect all, invert.
         // The viewport selection list is authoritative; sync drives the rest.
-        m_Viewport.SetSceneSelectAllCallback([this]() {
-            Scene* scene = m_SceneManager.GetScene();
+        m_Impl->m_Viewport.SetSceneSelectAllCallback([this]() {
+            Scene* scene = m_Impl->m_SceneManager.GetScene();
             if (!scene) return;
             std::vector<std::shared_ptr<GameObject>> all;
             std::function<void(GameObject*)> collect = [&](GameObject* obj) {
@@ -669,16 +786,16 @@ namespace Engine {
                 for (const auto& child : obj->GetChildren()) collect(child.get());
             };
             for (const auto& root : scene->GetObjects()) collect(root.get());
-            m_Viewport.ClearSelection();
-            for (const auto& obj : all) m_Viewport.AddToSelection(obj);
+            m_Impl->m_Viewport.ClearSelection();
+            for (const auto& obj : all) m_Impl->m_Viewport.AddToSelection(obj);
             SyncSelectionFromViewport();
         });
-        m_Viewport.SetSceneSelectNoneCallback([this]() {
-            m_Viewport.ClearSelection();
+        m_Impl->m_Viewport.SetSceneSelectNoneCallback([this]() {
+            m_Impl->m_Viewport.ClearSelection();
             SyncSelectionFromViewport();
         });
-        m_Viewport.SetSceneSelectInvertCallback([this]() {
-            Scene* scene = m_SceneManager.GetScene();
+        m_Impl->m_Viewport.SetSceneSelectInvertCallback([this]() {
+            Scene* scene = m_Impl->m_SceneManager.GetScene();
             if (!scene) return;
             std::vector<std::shared_ptr<GameObject>> all;
             std::function<void(GameObject*)> collect = [&](GameObject* obj) {
@@ -689,18 +806,18 @@ namespace Engine {
             for (const auto& root : scene->GetObjects()) collect(root.get());
             std::vector<std::shared_ptr<GameObject>> next;
             for (const auto& obj : all) {
-                if (!m_Viewport.IsSelected(obj.get())) next.push_back(obj);
+                if (!m_Impl->m_Viewport.IsSelected(obj.get())) next.push_back(obj);
             }
-            m_Viewport.ClearSelection();
-            for (const auto& obj : next) m_Viewport.AddToSelection(obj);
+            m_Impl->m_Viewport.ClearSelection();
+            for (const auto& obj : next) m_Impl->m_Viewport.AddToSelection(obj);
             SyncSelectionFromViewport();
         });
 
         // Home = frame everything: the viewport has no scene, so the
         // bounds come from here (entity positions padded by one unit).
-        m_Viewport.SetSceneBoundsCallback(
+        m_Impl->m_Viewport.SetSceneBoundsCallback(
             [this](Vec3& center, float32& radius) -> bool {
-                Scene* scene = m_SceneManager.GetScene();
+                Scene* scene = m_Impl->m_SceneManager.GetScene();
                 if (!scene || scene->GetObjects().empty()) return false;
                 bool any = false;
                 Vec3 min(0.0f, 0.0f, 0.0f);
@@ -732,15 +849,15 @@ namespace Engine {
             });
 
         // ── 3D 场景可视化叠加层（SceneViewerPanel → ViewportPanel 包围盒/标签） ──
-        m_Viewport.SetLayerDrawCallback([this](EditorCamera* camera, float32 dt) {
-            m_SceneViewerPanel.OnOverlay(dt, camera);
+        m_Impl->m_Viewport.SetLayerDrawCallback([this](EditorCamera* camera, float32 dt) {
+            m_Impl->m_SceneViewerPanel.OnOverlay(dt, camera);
         });
 
         // 9.334: all live scene entities as shared pointers for object-mode
         // proportional editing neighbor collection.
-        m_Viewport.SetSceneObjectsProvider([this]() {
+        m_Impl->m_Viewport.SetSceneObjectsProvider([this]() {
             std::vector<std::shared_ptr<GameObject>> all;
-            Scene* scene = m_SceneManager.GetScene();
+            Scene* scene = m_Impl->m_SceneManager.GetScene();
             if (!scene) return all;
             std::function<void(const std::shared_ptr<GameObject>&)> visit =
                 [&](const std::shared_ptr<GameObject>& obj) {
@@ -757,7 +874,7 @@ namespace Engine {
         // serialized to the committed .mesh format at the component's
         // resolved project-relative asset path (relative to the engine
         // filesystem base path, default CWD).
-        m_Viewport.SetSaveMeshAssetCallback([this](GameObject& object) -> bool {
+        m_Impl->m_Viewport.SetSaveMeshAssetCallback([this](GameObject& object) -> bool {
             auto* mc = object.GetComponent<MeshComponent>();
             if (!mc || !mc->HasMesh()) return false;
             const std::string& assetPath = mc->GetResolvedAssetPath();
@@ -786,12 +903,12 @@ namespace Engine {
 
         // 9.335: ruler click -> CPU surface raycast (mesh triangles, AABB
         // fallback) from the native editor camera through the picked pixel.
-        m_Viewport.SetMeasurePointCallback(
+        m_Impl->m_Viewport.SetMeasurePointCallback(
             [this](float ndcX, float ndcY, int32 /*entityId*/,
                    Vec3& outWorld) -> bool {
-                Scene* scene = m_SceneManager.GetScene();
+                Scene* scene = m_Impl->m_SceneManager.GetScene();
                 if (!scene) return false;
-                EditorCamera& camera = m_Viewport.GetCamera();
+                EditorCamera& camera = m_Impl->m_Viewport.GetCamera();
                 Vec3 rayOrigin, rayDirection;
                 camera.ScreenToRay(ndcX, ndcY, rayOrigin, rayDirection);
                 if (!std::isfinite(rayOrigin.x) || !std::isfinite(rayOrigin.y) ||
@@ -824,11 +941,11 @@ namespace Engine {
         // ── 连接 Viewport 拾取回调（鼠标点击 → 查找 Entity ID → 发布选中事件） ──
         // Ctrl/Shift 点击走多选：在视口选择集上增删（主选中=最后点击），
         // 不替换现有选择；普通点击仍发布单选事件。
-        m_Viewport.SetPickCallback([this](float ndcX, float ndcY, int32 entityId,
+        m_Impl->m_Viewport.SetPickCallback([this](float ndcX, float ndcY, int32 entityId,
                                           bool additive) {
             (void)ndcX;
             (void)ndcY;
-            Scene* scene = m_SceneManager.GetScene();
+            Scene* scene = m_Impl->m_SceneManager.GetScene();
             if (!scene) return;
 
             if (entityId > 0) {
@@ -841,12 +958,12 @@ namespace Engine {
                 ENGINE_LOG_INFO("Viewport", "Selected Entity ID: {} - {}", entityId, obj->GetName());
                 // Selection filter (9.301): the mask panel's categories now
                 // really gate viewport picks.
-                if (!PassesSelectionFilter(*obj, m_Viewport.GetSelectionMask())) return;
+                if (!PassesSelectionFilter(*obj, m_Impl->m_Viewport.GetSelectionMask())) return;
                 if (additive) {
-                    if (m_Viewport.IsSelected(obj)) {
-                        m_Viewport.RemoveFromSelection(obj);
+                    if (m_Impl->m_Viewport.IsSelected(obj)) {
+                        m_Impl->m_Viewport.RemoveFromSelection(obj);
                     } else if (auto shared = ResolveSharedObject(scene, obj)) {
-                        m_Viewport.AddToSelection(shared);
+                        m_Impl->m_Viewport.AddToSelection(shared);
                     }
                     // No EntitySelectedEvent here: its subscriber runs
                     // OnSelectionChanged, which REPLACES the selection
@@ -862,16 +979,16 @@ namespace Engine {
         });
 
         // ── 框选（9.292）：矩形内全部实体 → 选择集 ──
-        m_Viewport.SetMultiPickCallback(
+        m_Impl->m_Viewport.SetMultiPickCallback(
             [this](const std::vector<int32>& entityIds, bool additive) {
-                Scene* scene = m_SceneManager.GetScene();
+                Scene* scene = m_Impl->m_SceneManager.GetScene();
                 if (!scene) return;
-                if (!additive) m_Viewport.ClearSelection();
+                if (!additive) m_Impl->m_Viewport.ClearSelection();
                 for (int32 id : entityIds) {
                     if (auto* obj = scene->FindByID(static_cast<uint32>(id))) {
-                        if (!PassesSelectionFilter(*obj, m_Viewport.GetSelectionMask())) continue;
+                        if (!PassesSelectionFilter(*obj, m_Impl->m_Viewport.GetSelectionMask())) continue;
                         if (auto shared = ResolveSharedObject(scene, obj))
-                            m_Viewport.AddToSelection(shared);
+                            m_Impl->m_Viewport.AddToSelection(shared);
                     }
                 }
                 if (entityIds.empty() && !additive) {
@@ -882,7 +999,7 @@ namespace Engine {
             });
 
         // ── 通过 EventBus 订阅拾取结果（解耦：Viewport → EngineEditor） ──
-        m_PickSubscription = EventBus::Subscribe<EntitySelectedEvent>(
+        m_Impl->m_PickSubscription = EventBus::Subscribe<EntitySelectedEvent>(
             [this](const EntitySelectedEvent& e) {
                 if (e.Entity) {
                     OnSelectionChanged(e.Entity);
@@ -893,56 +1010,56 @@ namespace Engine {
         );
 
         // ── 通过 EventBus 订阅场景切换（解耦：EditorSceneManager → 所有面板） ──
-        m_SceneSwitchSubscription = EventBus::Subscribe<SceneSwitchedEvent>(
+        m_Impl->m_SceneSwitchSubscription = EventBus::Subscribe<SceneSwitchedEvent>(
             [this](const SceneSwitchedEvent& e) {
-                if (m_SceneHierarchy) {
-                    m_SceneHierarchy->SetScene(e.ActiveScene);
+                if (m_Impl->m_SceneHierarchy) {
+                    m_Impl->m_SceneHierarchy->SetScene(e.ActiveScene);
                 }
                 // Isolation references entities of the old scene; nothing
                 // to restore there (9.300).
-                if (m_Isolation.active) m_Isolation = IsolationState{};
+                if (m_Impl->m_Isolation.active) m_Impl->m_Isolation = IsolationState{};
                 // Hidden meshes belong to the old scene as well.
-                m_HideState = HideState{};
+                m_Impl->m_HideState = HideState{};
             }
         );
 
-        m_MenuBar.SetExitCallback([app]() {
+        m_Impl->m_MenuBar.SetExitCallback([app]() {
             if (app) { app->GetWindow().SetShouldClose(true); }
         });
 
-        m_MenuBar.SetNewSceneCallback([this]() {
+        m_Impl->m_MenuBar.SetNewSceneCallback([this]() {
             Log::Info("[Editor] New Scene");
-            Scene* s = m_SceneManager.GetScene();
+            Scene* s = m_Impl->m_SceneManager.GetScene();
             if (s) { s->Clear(); s->SetName("Untitled Scene"); }
-            if (m_SceneHierarchy) m_SceneHierarchy->SetSelected(nullptr);
-            m_SelectedObject.reset();
+            if (m_Impl->m_SceneHierarchy) m_Impl->m_SceneHierarchy->SetSelected(nullptr);
+            m_Impl->m_SelectedObject.reset();
         });
 
-        m_MenuBar.SetOpenSceneCallback([this](const std::string& path) {
+        m_Impl->m_MenuBar.SetOpenSceneCallback([this](const std::string& path) {
             std::string fp = path;
             if (fp.empty()) {
                 fp = FileDialog::OpenFile(
                     "Scene (*.scene)\0*.scene\0All\0*.*\0\0");
             }
             if (!fp.empty()) {
-                Scene* s = m_SceneManager.GetScene();
+                Scene* s = m_Impl->m_SceneManager.GetScene();
                 if (s && s->LoadFromFile(fp)) {
-                    if (m_SceneHierarchy) m_SceneHierarchy->SetSelected(nullptr);
-                    m_SelectedObject.reset();
+                    if (m_Impl->m_SceneHierarchy) m_Impl->m_SceneHierarchy->SetSelected(nullptr);
+                    m_Impl->m_SelectedObject.reset();
                 }
             }
         });
 
-        m_MenuBar.SetSaveSceneCallback([this]() {
-            Scene* s = m_SceneManager.GetScene();
+        m_Impl->m_MenuBar.SetSaveSceneCallback([this]() {
+            Scene* s = m_Impl->m_SceneManager.GetScene();
             if (!s) return;
             std::string fp = FileDialog::SaveFile(
                 "Scene (*.scene)\0*.scene\0All\0*.*\0\0", "scene");
             if (!fp.empty()) s->SaveToFile(fp);
         });
 
-        m_MenuBar.SetSaveAsCallback([this]() {
-            Scene* s = m_SceneManager.GetScene();
+        m_Impl->m_MenuBar.SetSaveAsCallback([this]() {
+            Scene* s = m_Impl->m_SceneManager.GetScene();
             if (!s) return;
             std::string fp = FileDialog::SaveFile(
                 "Scene (*.scene)\0*.scene\0All\0*.*\0\0", "scene");
@@ -951,44 +1068,44 @@ namespace Engine {
 
         // 默认接线：引擎内置 PIE（宿主可经 SetExternalPlayback 整体接管，
         // 届时以下 Play/Stop/Pause/Step 回调被覆盖，Pause/Step 隐藏）
-        auto playFn  = [this]() -> bool { return m_SceneManager.Play(); };
-        auto stopFn  = [this]() { m_SceneManager.Stop(); };
-        auto pauseFn = [this]() { m_SceneManager.TogglePause(); };
-        auto stepFn  = [this]() { m_SceneManager.StepFrame(); };
+        auto playFn  = [this]() -> bool { return m_Impl->m_SceneManager.Play(); };
+        auto stopFn  = [this]() { m_Impl->m_SceneManager.Stop(); };
+        auto pauseFn = [this]() { m_Impl->m_SceneManager.TogglePause(); };
+        auto stepFn  = [this]() { m_Impl->m_SceneManager.StepFrame(); };
 
-        m_MenuBar.SetPlayCallback([this]() {
-            if (!m_SceneManager.Play())
+        m_Impl->m_MenuBar.SetPlayCallback([this]() {
+            if (!m_Impl->m_SceneManager.Play())
                 ENGINE_LOG_WARN("Editor", "[PIE] play not started (no scene or already playing)");
         });
-        m_MenuBar.SetStopCallback(stopFn);
-        m_MenuBar.SetPauseCallback(pauseFn);
-        m_MenuBar.SetStepCallback(stepFn);
+        m_Impl->m_MenuBar.SetStopCallback(stopFn);
+        m_Impl->m_MenuBar.SetPauseCallback(pauseFn);
+        m_Impl->m_MenuBar.SetStepCallback(stepFn);
 
-        m_Toolbar.SetPlayCallback(playFn);
-        m_Toolbar.SetStopCallback(stopFn);
-        m_Toolbar.SetPauseCallback(pauseFn);
-        m_Toolbar.SetStepCallback(stepFn);
+        m_Impl->m_Toolbar.SetPlayCallback(playFn);
+        m_Impl->m_Toolbar.SetStopCallback(stopFn);
+        m_Impl->m_Toolbar.SetPauseCallback(pauseFn);
+        m_Impl->m_Toolbar.SetStepCallback(stepFn);
 
-        m_SceneManager.SetStateChangeCallback([this](EditorState st) {
+        m_Impl->m_SceneManager.SetStateChangeCallback([this](EditorState st) {
             switch (st) {
-                case EditorState::Edit:  m_Toolbar.SetPlayState(Toolbar::PlayState::Stopped); break;
-                case EditorState::Play:  m_Toolbar.SetPlayState(Toolbar::PlayState::Playing); break;
-                case EditorState::Pause: m_Toolbar.SetPlayState(Toolbar::PlayState::Paused);  break;
+                case EditorState::Edit:  m_Impl->m_Toolbar.SetPlayState(Toolbar::PlayState::Stopped); break;
+                case EditorState::Play:  m_Impl->m_Toolbar.SetPlayState(Toolbar::PlayState::Playing); break;
+                case EditorState::Pause: m_Impl->m_Toolbar.SetPlayState(Toolbar::PlayState::Paused);  break;
             }
         });
 
         // ── S4b：Undo 三线打通 ──
         // 执行端：对象解析回调（按当前活跃场景 FindID，替代桩 nullptr）
         UndoManager::Get().SetObjectResolver([this](uint64 id) -> GameObject* {
-            Scene* s = m_SceneManager.GetScene();
+            Scene* s = m_Impl->m_SceneManager.GetScene();
             return s ? s->FindByID(static_cast<uint32>(id)) : nullptr;
         });
         // UI 端：菜单 Undo/Redo 真实驱动全局栈
-        m_MenuBar.SetUndoCallback([]() { UndoManager::Get().GetGlobalStack().Undo(); });
-        m_MenuBar.SetRedoCallback([]() { UndoManager::Get().GetGlobalStack().Redo(); });
+        m_Impl->m_MenuBar.SetUndoCallback([]() { UndoManager::Get().GetGlobalStack().Undo(); });
+        m_Impl->m_MenuBar.SetRedoCallback([]() { UndoManager::Get().GetGlobalStack().Redo(); });
 
-        m_Toolbar.SetViewModeCallback([this](int m) {
-            if (auto* ctx = m_App ? m_App->GetRenderContext() : nullptr) {
+        m_Impl->m_Toolbar.SetViewModeCallback([this](int m) {
+            if (auto* ctx = m_Impl->m_App ? m_Impl->m_App->GetRenderContext() : nullptr) {
                 switch (m) {
                     case 0: ctx->SetViewMode(ViewMode::Normal);       break;
                     case 1: ctx->SetViewMode(ViewMode::Wireframe);    break;
@@ -1000,131 +1117,131 @@ namespace Engine {
 
         // The dedicated view-mode panel is opt-in from Renderer Debug; keep it
         // hidden until the user opens it so it cannot float over the editor.
-        m_ViewModePanel.SetVisible(false);
-        m_ViewModePanel.SetModeChangeCallback([this](ViewMode mode) {
-            if (auto* ctx = m_App ? m_App->GetRenderContext() : nullptr)
+        m_Impl->m_ViewModePanel.SetVisible(false);
+        m_Impl->m_ViewModePanel.SetModeChangeCallback([this](ViewMode mode) {
+            if (auto* ctx = m_Impl->m_App ? m_Impl->m_App->GetRenderContext() : nullptr)
                 ctx->SetViewMode(mode);
         });
 
         // P1-c：Toolbar Reset Layout 按钮已摘除（与 View>Reset Layout 构成
         // 同类双入口，GP-DX-011 CAT 族）—— 布局重置唯一入口 = View 菜单。
 
-        m_Visibility.sceneHierarchy  = true;
-        m_Visibility.inspector       = true;
-        m_Visibility.console         = true;
-        m_Visibility.performance     = true;
-        m_Visibility.contentBrowser  = false;
-        m_Visibility.assetBrowser    = false;
-        m_Visibility.depGraph        = false;
-        m_Visibility.viewport        = true;
-        m_Visibility.rendererDebug   = false;
-        m_Visibility.sceneManager    = true;   // 场景管理器
-        m_Visibility.sceneViewerPanel = true;  // 场景查看器
-        m_Visibility.scenePanelTabbed = false; // 默认不合并
+        m_Impl->m_Visibility.sceneHierarchy  = true;
+        m_Impl->m_Visibility.inspector       = true;
+        m_Impl->m_Visibility.console         = true;
+        m_Impl->m_Visibility.performance     = true;
+        m_Impl->m_Visibility.contentBrowser  = false;
+        m_Impl->m_Visibility.assetBrowser    = false;
+        m_Impl->m_Visibility.depGraph        = false;
+        m_Impl->m_Visibility.viewport        = true;
+        m_Impl->m_Visibility.rendererDebug   = false;
+        m_Impl->m_Visibility.sceneManager    = true;   // 场景管理器
+        m_Impl->m_Visibility.sceneViewerPanel = true;  // 场景查看器
+        m_Impl->m_Visibility.scenePanelTabbed = false; // 默认不合并
         // 其他面板通过 View → Editor Settings 控制
 
         // ── 初始化 VFX 编辑器 — 使用 CreateDefaultTemplate ──
         {
-            m_VFXGraphPanel.SetGraph(&m_VFXGraph);
-            m_VFXGraphPanel.SetTitle("VFX Graph Editor");
-            m_VFXGraph.CreateDefaultTemplate();
+            m_Impl->m_VFXGraphPanel.SetGraph(&m_Impl->m_VFXGraph);
+            m_Impl->m_VFXGraphPanel.SetTitle("VFX Graph Editor");
+            m_Impl->m_VFXGraph.CreateDefaultTemplate();
         }
 
         // ── 初始化 Shader Graph 编辑器 — 创建默认示例图 ──
         {
-            m_ShaderGraphPanel.SetGraph(&m_ShaderGraph);
-            m_ShaderGraphPanel.SetTitle("Shader Graph Editor");
+            m_Impl->m_ShaderGraphPanel.SetGraph(&m_Impl->m_ShaderGraph);
+            m_Impl->m_ShaderGraphPanel.SetTitle("Shader Graph Editor");
 
             // 创建默认的 PBR Master + Color 节点
             auto masterNode = std::make_unique<ShaderGraph::PBRMasterNode>(0);
-            uint32 masterId = m_ShaderGraph.AddNode(std::move(masterNode));
-            m_ShaderGraph.SetMasterNodeId(masterId);
+            uint32 masterId = m_Impl->m_ShaderGraph.AddNode(std::move(masterNode));
+            m_Impl->m_ShaderGraph.SetMasterNodeId(masterId);
 
             auto colorNode = std::make_unique<ShaderGraph::ColorNode>(0);
-            uint32 colorId = m_ShaderGraph.AddNode(std::move(colorNode));
-            auto* color = m_ShaderGraph.GetNode(colorId);
+            uint32 colorId = m_Impl->m_ShaderGraph.AddNode(std::move(colorNode));
+            auto* color = m_Impl->m_ShaderGraph.GetNode(colorId);
             if (color) {
                 color->SetPosition(50, 200);
             }
 
             auto fresnelNode = std::make_unique<ShaderGraph::FresnelNode>(0);
-            uint32 fresnelId = m_ShaderGraph.AddNode(std::move(fresnelNode));
-            auto* fresnel = m_ShaderGraph.GetNode(fresnelId);
+            uint32 fresnelId = m_Impl->m_ShaderGraph.AddNode(std::move(fresnelNode));
+            auto* fresnel = m_Impl->m_ShaderGraph.GetNode(fresnelId);
             if (fresnel) {
                 fresnel->SetPosition(50, 350);
             }
 
             auto multiplyNode = std::make_unique<ShaderGraph::MultiplyNode>(0);
-            uint32 mulId = m_ShaderGraph.AddNode(std::move(multiplyNode));
-            auto* mul = m_ShaderGraph.GetNode(mulId);
+            uint32 mulId = m_Impl->m_ShaderGraph.AddNode(std::move(multiplyNode));
+            auto* mul = m_Impl->m_ShaderGraph.GetNode(mulId);
             if (mul) {
                 mul->SetPosition(350, 250);
             }
 
-            auto* master = m_ShaderGraph.GetNode(masterId);
+            auto* master = m_Impl->m_ShaderGraph.GetNode(masterId);
             if (master) {
                 master->SetPosition(600, 200);
             }
 
             // Connect: Color -> Multiply.A, Fresnel -> Multiply.B, Multiply -> Master.Albedo
             if (color && fresnel && mul && master) {
-                m_ShaderGraph.AddLink(colorId, color->GetOutputPins()[0].id,
+                m_Impl->m_ShaderGraph.AddLink(colorId, color->GetOutputPins()[0].id,
                                      mulId, mul->GetInputPins()[0].id);
-                m_ShaderGraph.AddLink(fresnelId, fresnel->GetOutputPins()[0].id,
+                m_Impl->m_ShaderGraph.AddLink(fresnelId, fresnel->GetOutputPins()[0].id,
                                      mulId, mul->GetInputPins()[1].id);
-                m_ShaderGraph.AddLink(mulId, mul->GetOutputPins()[0].id,
+                m_Impl->m_ShaderGraph.AddLink(mulId, mul->GetOutputPins()[0].id,
                                      masterId, master->GetInputPins()[0].id);
             }
         }
 
         // ── 设置 PIE 面板切换回调 ──
-        m_SceneManager.SetPanelSwitchCallback([this](Scene* activeScene) {
+        m_Impl->m_SceneManager.SetPanelSwitchCallback([this](Scene* activeScene) {
             // 切换 Hierarchy 的数据源
-            if (m_SceneHierarchy) {
-                m_SceneHierarchy->SetScene(activeScene);
+            if (m_Impl->m_SceneHierarchy) {
+                m_Impl->m_SceneHierarchy->SetScene(activeScene);
             }
 
             // 切换 Inspector 目标（如果当前选中的对象在新场景中存在）
-            if (m_Inspector) {
-                auto selected = m_SelectedObject.lock();
+            if (m_Impl->m_Inspector) {
+                auto selected = m_Impl->m_SelectedObject.lock();
                 if (selected) {
                     // 按 ID 在激活场景中查找对应对象
                     GameObject* newTarget = activeScene ? activeScene->FindByID(selected->GetID()) : nullptr;
-                    m_Inspector->SetTarget(newTarget);
+                    m_Impl->m_Inspector->SetTarget(newTarget);
                     if (!newTarget) {
-                        m_SelectedObject.reset();
+                        m_Impl->m_SelectedObject.reset();
                     }
                 } else {
-                    m_Inspector->SetTarget(nullptr);
+                    m_Impl->m_Inspector->SetTarget(nullptr);
                 }
             }
 
             // 更新 Viewport 的场景引用（用于 Gizmo 的选中对象查找）
             // 注：Viewport 只持有选中对象的 shared_ptr，场景切换后路径已失效，
             // 需要在 Play 前用 m_SelectedObject 重新匹配
-            if (m_Inspector) {
-                auto selected = m_SelectedObject.lock();
+            if (m_Impl->m_Inspector) {
+                auto selected = m_Impl->m_SelectedObject.lock();
                 if (selected && activeScene) {
                     GameObject* newTarget = activeScene->FindByID(selected->GetID());
                     if (newTarget) {
                         // 从新场景中重建 shared_ptr
                         for (const auto& obj : activeScene->GetObjects()) {
                             if (obj.get() == newTarget) {
-                                m_SelectedObject = obj;
-                                m_Viewport.SetSelectedObject(obj);
+                                m_Impl->m_SelectedObject = obj;
+                                m_Impl->m_Viewport.SetSelectedObject(obj);
                                 break;
                             }
                             auto found = FindInChildren(obj, newTarget);
                             if (found) {
-                                m_SelectedObject = found;
-                                m_Viewport.SetSelectedObject(found);
+                                m_Impl->m_SelectedObject = found;
+                                m_Impl->m_Viewport.SetSelectedObject(found);
                                 break;
                             }
                         }
                     } else {
-                        m_SelectedObject.reset();
+                        m_Impl->m_SelectedObject.reset();
                         std::shared_ptr<GameObject> nullObj;
-                        m_Viewport.SetSelectedObject(nullObj);
+                        m_Impl->m_Viewport.SetSelectedObject(nullObj);
                     }
                 }
             }
@@ -1133,17 +1250,17 @@ namespace Engine {
     }
 
     void EngineEditor::OnUpdate(float32 dt) {
-        Scene* scene = m_SceneManager.GetScene();
+        Scene* scene = m_Impl->m_SceneManager.GetScene();
         if (!scene) return;
-        if (m_SceneManager.IsPlaying()) scene->Update(dt);
-        else if (m_SceneManager.IsPaused() && m_SceneManager.IsStepRequested()) {
+        if (m_Impl->m_SceneManager.IsPlaying()) scene->Update(dt);
+        else if (m_Impl->m_SceneManager.IsPaused() && m_Impl->m_SceneManager.IsStepRequested()) {
             scene->Update(dt);
-            m_SceneManager.ConsumeStepRequest();
+            m_Impl->m_SceneManager.ConsumeStepRequest();
         }
 
         // ── 更新主视口（相机输入 + 场景渲染到 FBO） ──
         // 主视口始终视为焦点视口
-        m_Viewport.OnUpdate(dt, true);
+        m_Impl->m_Viewport.OnUpdate(dt, true);
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -1195,11 +1312,11 @@ namespace Engine {
         // S4b：Undo/Redo 菜单项启用状态每帧对齐全局栈真实深度
         {
             const auto& gs = UndoManager::Get().GetGlobalStack();
-            m_MenuBar.SetCanUndo(gs.GetUndoCount() > 0);
-            m_MenuBar.SetCanRedo(gs.GetRedoCount() > 0);
+            m_Impl->m_MenuBar.SetCanUndo(gs.GetUndoCount() > 0);
+            m_Impl->m_MenuBar.SetCanRedo(gs.GetRedoCount() > 0);
         }
         if (ImGui::BeginMenuBar()) {
-            m_MenuBar.OnMenuBar();
+            m_Impl->m_MenuBar.OnMenuBar();
             ImGui::EndMenuBar();
         }
 
@@ -1212,7 +1329,7 @@ namespace Engine {
             ImGui::BeginChild("##ToolbarStrip", ImVec2(0, 0),
                               ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
                               ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-            m_Toolbar.OnImGui();
+            m_Impl->m_Toolbar.OnImGui();
             ImGui::EndChild();
             ImGui::PopStyleVar();
         }
@@ -1269,7 +1386,7 @@ namespace Engine {
         // 引导/重置判定（GP1-DX 启动调查）：仅当 Viewport 窗口已存在且
         // 未停靠时才重建 —— 首帧窗口尚未创建，若此时判定会每次启动都
         // 误触发重建、绕过 imgui.ini 持久化（实测复现后修正）。
-        const bool resetRequested = m_MenuBar.ConsumeResetLayoutSignal();
+        const bool resetRequested = m_Impl->m_MenuBar.ConsumeResetLayoutSignal();
         bool viewportFloating = false;
         if (const ImGuiWindow* vpWin = ImGui::FindWindowByName("Viewport"))
             viewportFloating = (vpWin->DockNode == nullptr);
@@ -1304,22 +1421,22 @@ namespace Engine {
             menuFlag = panel->IsVisible();   // 回读：关闭按钮的结果反映到菜单
         };
 
-        if (m_Visibility.viewport) {
+        if (m_Impl->m_Visibility.viewport) {
             // ViewportPanel::OnImGui 内部调用 ImGui::Begin("Viewport")
-            m_Viewport.OnImGui();
+            m_Impl->m_Viewport.OnImGui();
         }
-        if (m_Inspector) {
+        if (m_Impl->m_Inspector) {
             // InspectorPanel::OnImGui 内部调用 ImGui::Begin("Inspector")
-            SyncPanelVisibility(m_Visibility.inspector, m_Inspector,
+            SyncPanelVisibility(m_Impl->m_Visibility.inspector, m_Impl->m_Inspector,
                                       [](InspectorPanel* p) { p->OnImGui(); });
         }
-        if (m_Console) {
+        if (m_Impl->m_Console) {
             // ConsolePanel::OnImGui 内部调用 ImGui::Begin("Console")
-            SyncPanelVisibility(m_Visibility.console, m_Console,
+            SyncPanelVisibility(m_Impl->m_Visibility.console, m_Impl->m_Console,
                                       [](ConsolePanel* p) { p->OnImGui(); });
         }
-        if (m_Performance) {
-            SyncPanelVisibility(m_Visibility.performance, m_Performance,
+        if (m_Impl->m_Performance) {
+            SyncPanelVisibility(m_Impl->m_Visibility.performance, m_Impl->m_Performance,
                                       [](PerformanceWindow* p) { p->OnImGui(); });
         }
 
@@ -1328,36 +1445,36 @@ namespace Engine {
         // 而 ContentBrowserPanel 与 DependencyGraphPanel 的自身 m_Visible 默认
         // false，OnImGui 开头即早退 —— 于是 View > Content Browser 与
         // View > Dependency Graph 两个菜单项都是死的。
-        SyncPanelVisibility(m_Visibility.contentBrowser, &m_ContentBrowser,
+        SyncPanelVisibility(m_Impl->m_Visibility.contentBrowser, &m_Impl->m_ContentBrowser,
                             [](ContentBrowserPanel* p) { p->OnImGui(); });
-        SyncPanelVisibility(m_Visibility.assetBrowser, &m_AssetBrowser,
+        SyncPanelVisibility(m_Impl->m_Visibility.assetBrowser, &m_Impl->m_AssetBrowser,
                             [](AssetBrowserPanel* p) { p->OnImGui(); });
-        SyncPanelVisibility(m_Visibility.depGraph, &m_DepGraph,
+        SyncPanelVisibility(m_Impl->m_Visibility.depGraph, &m_Impl->m_DepGraph,
                             [](DependencyGraphPanel* p) { p->OnImGui(); });
 
         // ── 场景面板 — 三种视图 ──
         // 根据 PanelVisibility 决定渲染哪个/哪些窗口
-        if (m_Visibility.scenePanelTabbed) {
+        if (m_Impl->m_Visibility.scenePanelTabbed) {
             // 合并模式：所有场景面板在一个 Tab 窗口中
             // 首次使用时注册所有面板指针（m_SceneHierarchy 可能稍后才注册）
             static bool panelsRegistered = false;
-            if (!panelsRegistered && m_SceneHierarchy) {
-                m_ScenePanel.RegisterPanels(m_SceneHierarchy,
-                                             &m_SceneViewerPanel,
-                                             &m_SceneManagerPanel);
+            if (!panelsRegistered && m_Impl->m_SceneHierarchy) {
+                m_Impl->m_ScenePanel.RegisterPanels(m_Impl->m_SceneHierarchy,
+                                             &m_Impl->m_SceneViewerPanel,
+                                             &m_Impl->m_SceneManagerPanel);
                 panelsRegistered = true;
             }
-            m_ScenePanel.OnImGui();
+            m_Impl->m_ScenePanel.OnImGui();
         } else {
             // 独立模式：三个面板各自独立渲染
-            if (m_SceneHierarchy) {
+            if (m_Impl->m_SceneHierarchy) {
                 // SceneHierarchyPanel::OnImGui 内部调用 ImGui::Begin("Hierarchy")
-                SyncPanelVisibility(m_Visibility.sceneHierarchy, m_SceneHierarchy,
+                SyncPanelVisibility(m_Impl->m_Visibility.sceneHierarchy, m_Impl->m_SceneHierarchy,
                                           [](SceneHierarchyPanel* p) { p->OnImGui(); });
             }
-            SyncPanelVisibility(m_Visibility.sceneViewerPanel, &m_SceneViewerPanel,
+            SyncPanelVisibility(m_Impl->m_Visibility.sceneViewerPanel, &m_Impl->m_SceneViewerPanel,
                                       [](SceneViewerPanel* p) { p->OnImGui(); });
-            SyncPanelVisibility(m_Visibility.sceneManager, &m_SceneManagerPanel,
+            SyncPanelVisibility(m_Impl->m_Visibility.sceneManager, &m_Impl->m_SceneManagerPanel,
                                       [](SceneManagerPanel* p) { p->OnImGui(); });
         }
 
@@ -1375,67 +1492,67 @@ namespace Engine {
 
         // ── 底部状态栏（实时渲染统计） ──
         {
-            if (auto* ctx = m_App ? m_App->GetRenderContext() : nullptr) {
-                m_StatusBar.SetFPS(ImGui::GetIO().Framerate);
-                m_StatusBar.SetFrameTime(ImGui::GetIO().DeltaTime * 1000.0f);
-                m_StatusBar.SetDrawCalls(ctx->GetAndResetDrawCallCount());
-                m_StatusBar.SetTriangleCount(ctx->GetAndResetTriangleCount());
+            if (auto* ctx = m_Impl->m_App ? m_Impl->m_App->GetRenderContext() : nullptr) {
+                m_Impl->m_StatusBar.SetFPS(ImGui::GetIO().Framerate);
+                m_Impl->m_StatusBar.SetFrameTime(ImGui::GetIO().DeltaTime * 1000.0f);
+                m_Impl->m_StatusBar.SetDrawCalls(ctx->GetAndResetDrawCallCount());
+                m_Impl->m_StatusBar.SetTriangleCount(ctx->GetAndResetTriangleCount());
                 uint64 vram = ctx->GetTextureVRAMBytes() + ctx->GetBufferVRAMBytes();
-                m_StatusBar.SetMemoryUsage(static_cast<uint64>(vram / (1024 * 1024)), 1024);
+                m_Impl->m_StatusBar.SetMemoryUsage(static_cast<uint64>(vram / (1024 * 1024)), 1024);
             }
-            m_StatusBar.OnImGui();
+            m_Impl->m_StatusBar.OnImGui();
         }
 
         // ── 书签快捷键 ──
-        HandleCameraBookmarkShortcuts(m_Viewport.GetCamera());
+        HandleCameraBookmarkShortcuts(m_Impl->m_Viewport.GetCamera());
 
         // ── Renderer Debug ──
-        if (m_Visibility.rendererDebug) {
-            ImGui::Begin("Renderer Debug", &m_Visibility.rendererDebug);
-            if (auto* ctx = m_App ? m_App->GetRenderContext() : nullptr) {
+        if (m_Impl->m_Visibility.rendererDebug) {
+            ImGui::Begin("Renderer Debug", &m_Impl->m_Visibility.rendererDebug);
+            if (auto* ctx = m_Impl->m_App ? m_Impl->m_App->GetRenderContext() : nullptr) {
                 ImGui::Text("Draw Calls:  %u", ctx->GetAndResetDrawCallCount());
                 ImGui::Text("Vertices:    %u", ctx->GetAndResetVertexCount());
                 ImGui::Text("Triangles:   %u", ctx->GetAndResetTriangleCount());
             }
 
-            if (m_Performance) {
+            if (m_Impl->m_Performance) {
                 ImGui::Separator();
-                m_Performance->DrawDebugPanels();
+                m_Impl->m_Performance->DrawDebugPanels();
             }
 
             ImGui::Separator();
-            bool viewModeVisible = m_ViewModePanel.IsVisible();
+            bool viewModeVisible = m_Impl->m_ViewModePanel.IsVisible();
             if (ImGui::Checkbox("View Mode Panel", &viewModeVisible))
-                m_ViewModePanel.SetVisible(viewModeVisible);
-            m_ViewModePanel.OnImGui();
+                m_Impl->m_ViewModePanel.SetVisible(viewModeVisible);
+            m_Impl->m_ViewModePanel.OnImGui();
 
             ImGui::End();
         }
 
         // ── 工具面板（通过 Tools 菜单触发） ──
-        if (m_Visibility.shaderGraph) {
-            m_ShaderGraphPanel.OnImGui();
+        if (m_Impl->m_Visibility.shaderGraph) {
+            m_Impl->m_ShaderGraphPanel.OnImGui();
         }
-        if (m_Visibility.vfxEditor) {
-            m_VFXGraphPanel.OnImGui();
+        if (m_Impl->m_Visibility.vfxEditor) {
+            m_Impl->m_VFXGraphPanel.OnImGui();
         }
         // 动画编辑器 — 菜单切换开/关
-        if (m_Visibility.animationEditor) {
-            m_AnimationEditorPanel.SetVisible(true);  // 重置可见性（克服关闭按钮的清零）
-            m_AnimationEditorPanel.OnImGui();
+        if (m_Impl->m_Visibility.animationEditor) {
+            m_Impl->m_AnimationEditorPanel.SetVisible(true);  // 重置可见性（克服关闭按钮的清零）
+            m_Impl->m_AnimationEditorPanel.OnImGui();
         }
 
         // UV Editor (9.411): dockable tool panel bound to the viewport selection.
         {
             std::shared_ptr<Mesh> uvMesh;
             std::string uvTargetName;
-            if (std::shared_ptr<GameObject> selected = m_Viewport.GetSelectedObject()) {
+            if (std::shared_ptr<GameObject> selected = m_Impl->m_Viewport.GetSelectedObject()) {
                 if (auto* mc = selected->GetComponent<MeshComponent>(); mc && mc->HasMesh()) {
                     uvMesh = mc->GetMesh();
                     uvTargetName = selected->GetName();
                 }
             }
-            SyncPanelVisibility(m_Visibility.uvEditor, &m_UvEditorPanel,
+            SyncPanelVisibility(m_Impl->m_Visibility.uvEditor, &m_Impl->m_UvEditorPanel,
                 [&](UvEditorPanel* p) {
                     p->SyncTarget(uvMesh, uvTargetName);
                     p->OnImGui();
@@ -1446,13 +1563,13 @@ namespace Engine {
         {
             std::shared_ptr<Mesh> materialMesh;
             std::string materialTargetName;
-            if (std::shared_ptr<GameObject> selected = m_Viewport.GetSelectedObject()) {
+            if (std::shared_ptr<GameObject> selected = m_Impl->m_Viewport.GetSelectedObject()) {
                 if (auto* mc = selected->GetComponent<MeshComponent>(); mc && mc->HasMesh()) {
                     materialMesh = mc->GetMesh();
                     materialTargetName = selected->GetName();
                 }
             }
-            SyncPanelVisibility(m_Visibility.materialGraph, &m_MaterialGraphPanel,
+            SyncPanelVisibility(m_Impl->m_Visibility.materialGraph, &m_Impl->m_MaterialGraphPanel,
                 [&](MaterialGraphPanel* p) {
                     p->SyncTarget(materialMesh, materialTargetName);
                     p->OnImGui();
@@ -1463,14 +1580,14 @@ namespace Engine {
         {
             std::shared_ptr<Mesh> animationMesh;
             std::string animationTargetName;
-            if (std::shared_ptr<GameObject> selected = m_Viewport.GetSelectedObject()) {
+            if (std::shared_ptr<GameObject> selected = m_Impl->m_Viewport.GetSelectedObject()) {
                 if (auto* mc = selected->GetComponent<MeshComponent>(); mc && mc->HasMesh()) {
                     animationMesh = mc->GetMesh();
                     animationTargetName = selected->GetName();
                 }
             }
-            SyncPanelVisibility(m_Visibility.animationTimeline,
-                                &m_AnimationTimelinePanel,
+            SyncPanelVisibility(m_Impl->m_Visibility.animationTimeline,
+                                &m_Impl->m_AnimationTimelinePanel,
                 [&](Animation::AnimationTimelinePanel* p) {
                     p->SyncTarget(animationMesh, animationTargetName);
                     p->OnImGui();
@@ -1481,13 +1598,13 @@ namespace Engine {
         {
             std::shared_ptr<Mesh> rigMesh;
             std::string rigTargetName;
-            if (std::shared_ptr<GameObject> selected = m_Viewport.GetSelectedObject()) {
+            if (std::shared_ptr<GameObject> selected = m_Impl->m_Viewport.GetSelectedObject()) {
                 if (auto* mc = selected->GetComponent<MeshComponent>(); mc && mc->HasMesh()) {
                     rigMesh = mc->GetMesh();
                     rigTargetName = selected->GetName();
                 }
             }
-            SyncPanelVisibility(m_Visibility.rigSkin, &m_RigSkinPanel,
+            SyncPanelVisibility(m_Impl->m_Visibility.rigSkin, &m_Impl->m_RigSkinPanel,
                 [&](Rig::RigSkinPanel* p) {
                     p->SyncTarget(rigMesh, rigTargetName);
                     p->OnImGui();
@@ -1498,20 +1615,20 @@ namespace Engine {
         {
             std::shared_ptr<Mesh> sculptMesh;
             std::string sculptTargetName;
-            if (std::shared_ptr<GameObject> selected = m_Viewport.GetSelectedObject()) {
+            if (std::shared_ptr<GameObject> selected = m_Impl->m_Viewport.GetSelectedObject()) {
                 if (auto* mc = selected->GetComponent<MeshComponent>(); mc && mc->HasMesh()) {
                     sculptMesh = mc->GetMesh();
                     sculptTargetName = selected->GetName();
                 }
             }
-            SyncPanelVisibility(m_Visibility.sculpt, &m_SculptPanel,
+            SyncPanelVisibility(m_Impl->m_Visibility.sculpt, &m_Impl->m_SculptPanel,
                 [&](Sculpt::SculptPanel* p) {
                     p->SyncTarget(sculptMesh, sculptTargetName);
                     p->OnImGui();
                 });
         }
 
-        if (m_ShowDockingDemo) ImGui::ShowDemoWindow(&m_ShowDockingDemo);
+        if (m_Impl->m_ShowDockingDemo) ImGui::ShowDemoWindow(&m_Impl->m_ShowDockingDemo);
 
         ImGui::End(); // EditorRootWindow
     }

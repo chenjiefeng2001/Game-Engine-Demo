@@ -435,6 +435,13 @@ TEST(EditorLayoutSpec, ConsoleIsDockedAndThereforeMustStartVisible) {
 TEST(EditorLayoutSpec, EveryDockedPanelGoesThroughTwoWayVisibilitySync) {
     const std::string editorCpp = ReadRepoFile("engine/src/Editor/EngineEditor.cpp");
     ASSERT_FALSE(editorCpp.empty()) << "读不到 EngineEditor.cpp";
+    // 9.546: EngineEditor state lives in EngineEditor::Impl; normalize the
+    // pimpl member-access prefix so this source invariant stays layout-agnostic.
+    std::string normalizedCpp = editorCpp;
+    for (size_t pos = normalizedCpp.find("m_Impl->"); pos != std::string::npos;
+         pos = normalizedCpp.find("m_Impl->", pos)) {
+        normalizedCpp.erase(pos, 8);
+    }
 
     // EngineEditor 拥有、逐帧绘制的全部面板（停靠区 + 可选面板）。
     // 字段名取自 PanelVisibility，与 View 菜单写的是同一批 bool。
@@ -445,7 +452,7 @@ TEST(EditorLayoutSpec, EveryDockedPanelGoesThroughTwoWayVisibilitySync) {
     };
     for (const char* f : kFields) {
         const std::string call = std::string("SyncPanelVisibility(m_Visibility.") + f;
-        EXPECT_NE(editorCpp.find(call), std::string::npos)
+        EXPECT_NE(normalizedCpp.find(call), std::string::npos)
             << "m_Visibility." << f
             << " 对应的面板没有走 SyncPanelVisibility —— 菜单与面板关闭按钮各写"
             << "一个 bool，失步时要么菜单无效、要么关闭按钮按了又弹回";
