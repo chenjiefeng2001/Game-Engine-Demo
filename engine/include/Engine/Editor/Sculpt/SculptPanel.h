@@ -170,6 +170,8 @@ namespace Sculpt {
         SculptStroke m_Stroke;
         float m_BrushCenter[3] = {0.0f, 0.0f, 0.0f};
         float m_MaskValue = 1.0f;
+        int m_SmoothIterations = 1;
+        int m_MaskBlurIterations = 1;
         std::deque<EditorSculptMesh> m_UndoStack;
         std::deque<EditorSculptMesh> m_RedoStack;
         char m_FilePath[260] = "sculpt_mesh.json";

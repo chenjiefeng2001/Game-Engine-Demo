@@ -538,6 +538,13 @@ namespace MaterialGraph {
         }
 
         const std::string& LastError() const { return m_LastError; }
+        /// Returns and clears the last error message (used to surface a
+        /// concrete failure reason exactly once, without stale repeats).
+        std::string TakeLastError() {
+            std::string error = m_LastError;
+            m_LastError.clear();
+            return error;
+        }
 
     private:
         bool CanMutate() {

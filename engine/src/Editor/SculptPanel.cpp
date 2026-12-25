@@ -416,9 +416,14 @@ namespace Sculpt {
                                  (mirrorZ ? 4u : 0u);
         }
         ImGui::SameLine();
+        ImGui::SetNextItemWidth(60.0f);
+        ImGui::InputInt("##SculptSmoothIterations", &m_SmoothIterations);
+        ImGui::SameLine();
         if (ImGui::Button("Smooth Mesh")) {
-            if (SmoothMesh(1)) SetStatus(true, "Mesh smoothed.", "");
-            else SetStatus(false, "", "Smooth failed.");
+            if (SmoothMesh(m_SmoothIterations))
+                SetStatus(true, "Mesh smoothed.", "");
+            else
+                SetStatus(false, "", "Smooth failed.");
         }
         ImGui::SameLine();
         if (ImGui::Button("Clear Mask")) {
@@ -431,9 +436,14 @@ namespace Sculpt {
             else SetStatus(false, "", "Invert mask failed.");
         }
         ImGui::SameLine();
+        ImGui::SetNextItemWidth(60.0f);
+        ImGui::InputInt("##SculptMaskBlurIterations", &m_MaskBlurIterations);
+        ImGui::SameLine();
         if (ImGui::Button("Blur Mask")) {
-            if (BlurMask(1)) SetStatus(true, "Mask blurred.", "");
-            else SetStatus(false, "", "Blur mask failed.");
+            if (BlurMask(m_MaskBlurIterations))
+                SetStatus(true, "Mask blurred.", "");
+            else
+                SetStatus(false, "", "Blur mask failed.");
         }
         ImGui::SameLine();
         if (ImGui::Button("Load Selected Mesh")) {

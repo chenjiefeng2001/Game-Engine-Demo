@@ -42,6 +42,13 @@ namespace Engine {
         const std::string& SelectedName() const { return m_SelectedName; }
         MaterialGraph::MaterialGraphEditorState& State() { return m_State; }
         const MaterialGraph::MaterialGraphEditorState& State() const { return m_State; }
+        const std::string& Status() const { return m_Status; }
+        bool IsStatusOk() const { return m_StatusOk; }
+        /// Adds a node of @p kind at the canvas centre (palette action).
+        /// Returns true on success. On failure the status text includes the
+        /// consumed editor-state LastError when one is present (e.g.
+        /// "Add node failed." or "Finish or cancel the active drag first.").
+        bool AddNodeAtCanvasCenter(MaterialGraph::MaterialNodeKind kind);
 
         /// Selects every node in the graph (Ctrl+A). Rejects an empty graph.
         bool SelectAllNodes();
@@ -124,6 +131,7 @@ namespace Engine {
         std::string m_SelectedName;
         bool m_StatusOk = true;
         std::string m_Status = "Material graph ready.";
+        std::string m_LastStateError;
     };
 
 } // namespace Engine

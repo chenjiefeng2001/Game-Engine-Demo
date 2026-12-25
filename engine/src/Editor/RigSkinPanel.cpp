@@ -95,6 +95,17 @@ namespace Rig {
         return true;
     }
 
+    bool RigSkinPanel::RotateSelectedBoneYDegrees(float32 degrees) {
+        if (!std::isfinite(degrees)) return false;
+        const uint32 targetId =
+            m_SelectedBoneId != 0u
+                ? m_SelectedBoneId
+                : (m_Rig.bones.empty() ? 0u : m_Rig.bones.front().id);
+        if (targetId == 0u) return false;
+        const float32 radians = degrees * (3.14159265358979323846f / 180.0f);
+        return OffsetBoneRotation(targetId, Vec3(0.0f, radians, 0.0f));
+    }
+
     bool RigSkinPanel::CopyPose() {
         EditorRigPoseSnapshot snapshot;
         if (!CaptureRigPose(m_Rig, snapshot)) return false;
@@ -429,6 +440,20 @@ namespace Rig {
                          m_RotateDegrees[1] * kDegToRad,
                          m_RotateDegrees[2] * kDegToRad)))
                 SetStatus(true, "Bone rotated.", "");
+            else
+                SetStatus(false, "", "Bone rotation failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Pose Rot Y +15")) {
+            if (RotateSelectedBoneYDegrees(15.0f))
+                SetStatus(true, "Bone rotated +15 Y.", "");
+            else
+                SetStatus(false, "", "Bone rotation failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Pose Rot Y -15")) {
+            if (RotateSelectedBoneYDegrees(-15.0f))
+                SetStatus(true, "Bone rotated -15 Y.", "");
             else
                 SetStatus(false, "", "Bone rotation failed.");
         }
