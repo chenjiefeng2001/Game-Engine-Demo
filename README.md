@@ -420,7 +420,7 @@ cmake --build build --target AudioPhysicsSandbox
 
 全部创作能力以“纯逻辑头文件优先 + 可停靠 ImGui 面板”的方式实现：核心算法、数据模型、校验、序列化与撤销均位于引擎层，面板只负责交互与绘制。所有失败路径保持 Fail-Closed（不修改已有状态/输出、错误提示可见），UI 标签使用纯 ASCII、显式表格布局，且面板接入 `PanelVisibility`、`MainMenuBar`、`EditorLayoutSpec` 与 `EngineEditor::SyncPanelVisibility` 双向可见性同步；支持与视口选中对象联动（UV / Material Graph / Animation Timeline / Rig and Skin / Sculpt），并暴露只读 `SelectedName()` 供测试与外部查询。
 
-#### 网格编辑增强（9.445–9.530 对象级延伸）
+#### 网格编辑增强（9.445–9.531 对象级延伸）
 
 | 组件 | 说明 |
 |------|------|
@@ -505,10 +505,10 @@ cmake --build build --target AudioPhysicsSandbox
 | `MaterialGraph/MaterialGraph.h` | 类型化端口与值兼容、19 类节点、稳定节点/连线 ID、Kahn 环检测与严格校验、Fail-Closed 增删改连 |
 | `MaterialGraph/MaterialGraphCompiler.h` | CPU 求值与标量/向量/颜色广播、PBR `MaterialSurface`、`ApplyMaterialSurfaceToPbr`、确定性 GLSL 330 生成、纹理槽排序；`PreparedMaterialEvaluation` 一次校验/拓扑/索引预计算后多次求值 |
 | `MaterialGraph/MaterialGraphSerialization.h` | Schema v1 确定性 JSON/文本/文件读写，严格反序列化；剪贴板子图复制/粘贴与 ID 重映射、失败回滚 |
-| `MaterialGraph/MaterialGraphEditorState.h` | 选择、有界快照撤销/重做、节点/连线命令、拖拽预览事务、复制/粘贴/复制选中、批量位置命令 |
+| `MaterialGraph/MaterialGraphEditorState.h` | 选择、有界快照撤销/重做、节点/连线命令、拖拽预览事务、复制/粘贴/复制选中、批量位置命令、`SnapSelectedNodesToGrid(gridSize)`（选中节点位置按最近 `gridSize` 取整，可撤销；非法网格/空选择/无变化拒绝） |
 | `MaterialGraph/MaterialGraphPreview.h` | CPU RGBA8 球体预览：棋盘背景、等距柱状 UV、切线空间法线映射、Blinn-Phong PBR、Alpha 合成、Gamma 2.2；设置校验与纹理 provider Fail-Closed |
 | `MaterialGraph/MaterialGraphLayout.h` | 节点尺寸/目录搜索、最长路径 DAG 自动布局与重心迭代、对齐/分布（含间距/空间校验）、原子应用 |
-| `MaterialGraphPanel.h/.cpp` | 可停靠材质图面板：工具栏（文件/历史/剪贴板/自动布局/对齐分布）、平移缩放画布、节点拖动事务、引脚拉线、搜索目录、属性检查器、校验问题列表、无 GL 上下文的 CPU 预览绘制、画布键盘快捷键（Delete 删除、Ctrl+Z/Y 撤销/重做、Ctrl+C/V/D 复制/粘贴/复制选中、Ctrl+A 经 `SelectAllNodes` 全选、方向键经 `NudgeSelectedNodes` 微移选中节点（`kNodeNudgeStep=5`，Shift 为 `kNodeNudgeLargeStep=50`），均经状态层入撤销并置预览失效） |
+| `MaterialGraphPanel.h/.cpp` | 可停靠材质图面板：工具栏（文件/历史/剪贴板/自动布局/对齐分布）、平移缩放画布、节点拖动事务、引脚拉线、搜索目录、属性检查器、校验问题列表、无 GL 上下文的 CPU 预览绘制、画布键盘快捷键（Delete 删除、Ctrl+Z/Y 撤销/重做、Ctrl+C/V/D 复制/粘贴/复制选中、Ctrl+A 经 `SelectAllNodes` 全选、方向键经 `NudgeSelectedNodes` 微移选中节点（`kNodeNudgeStep=5`，Shift 为 `kNodeNudgeLargeStep=50`），均经状态层入撤销并置预览失效）、Grid 输入与 `Snap Grid` 按钮（`SnapSelectedNodesToGrid` 对齐网格） |
 
 #### 动画时间线（M3，9.420–9.426）
 
@@ -735,13 +735,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.530）
+### Native / DCC 编辑器验证（本地 Debug，9.531）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **265/265** 通过（覆盖共享基础层、UV 岛平均缩放/球面投影与 More/Less 选择、材质图、时间线含自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **266/266** 通过（覆盖共享基础层、UV 岛平均缩放/球面投影与 More/Less 选择、材质图、时间线含自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过 |

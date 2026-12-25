@@ -51,6 +51,10 @@ namespace Engine {
         /// empty selection and non-finite deltas.
         bool NudgeSelectedNodes(float32 dx, float32 dy,
                                 bool largeStep = false);
+        /// Snaps the selected nodes to the nearest multiple of @p gridSize
+        /// (undoable). Rejects invalid grids, empty selections and no-op
+        /// snaps. Invalidates the preview on success.
+        bool SnapSelectedNodesToGrid(float32 gridSize);
         static constexpr float32 kNodeNudgeStep = 5.0f;
         static constexpr float32 kNodeNudgeLargeStep = 50.0f;
 
@@ -96,6 +100,7 @@ namespace Engine {
         char m_SearchBuffer[64] = "";
         int32 m_CategoryFilter = 0;
         float32 m_AlignSpacing = 24.0f;
+        float32 m_SnapGridSize = 50.0f;
         float32 m_PreviewTime = 0.0f;
 
         MaterialGraph::MaterialPreviewSettings m_PreviewSettings;

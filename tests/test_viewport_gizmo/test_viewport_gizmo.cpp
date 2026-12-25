@@ -6865,6 +6865,59 @@ TEST(MaterialGraphPanel, SelectAllAndNudgeCommands) {
     EXPECT_FALSE(panel.NudgeSelectedNodes(1.0f, 1.0f));
 }
 
+TEST(MaterialGraphPanel, SnapSelectedNodesToGrid) {
+    namespace MG = Engine::MaterialGraph;
+    Engine::MaterialGraphPanel panel;
+    const MG::MaterialGraph& graph = panel.State().Graph();
+    ASSERT_EQ(graph.nodes.size(), 2u);
+    uint32 colorId = 0u;
+    uint32 outputId = 0u;
+    for (const MG::MaterialNode& node : graph.nodes) {
+        if (node.kind == MG::MaterialNodeKind::Output) outputId = node.id;
+        if (node.kind == MG::MaterialNodeKind::Color) colorId = node.id;
+    }
+    ASSERT_NE(colorId, 0u);
+    ASSERT_NE(outputId, 0u);
+
+    // No selection / invalid grids reject.
+    EXPECT_FALSE(panel.SnapSelectedNodesToGrid(50.0f));
+    ASSERT_TRUE(panel.SelectAllNodes());
+    EXPECT_FALSE(panel.SnapSelectedNodesToGrid(0.0f));
+    EXPECT_FALSE(panel.SnapSelectedNodesToGrid(-10.0f));
+    EXPECT_FALSE(panel.SnapSelectedNodesToGrid(
+        std::numeric_limits<float>::quiet_NaN()));
+
+    // Grid 50: Color (60,120) -> (50,100); Output (360,120) -> (350,100).
+    ASSERT_TRUE(panel.SnapSelectedNodesToGrid(50.0f));
+    EXPECT_FLOAT_EQ(
+        MG::FindMaterialNode(panel.State().Graph(), colorId)->position.x,
+        50.0f);
+    EXPECT_FLOAT_EQ(
+        MG::FindMaterialNode(panel.State().Graph(), colorId)->position.y,
+        100.0f);
+    EXPECT_FLOAT_EQ(
+        MG::FindMaterialNode(panel.State().Graph(), outputId)->position.x,
+        350.0f);
+    EXPECT_FLOAT_EQ(
+        MG::FindMaterialNode(panel.State().Graph(), outputId)->position.y,
+        100.0f);
+
+    // Already snapped -> no-op reject.
+    EXPECT_FALSE(panel.SnapSelectedNodesToGrid(50.0f));
+
+    // Undo restores the pre-snap positions.
+    ASSERT_TRUE(panel.State().Undo());
+    EXPECT_FLOAT_EQ(
+        MG::FindMaterialNode(panel.State().Graph(), colorId)->position.x,
+        60.0f);
+    EXPECT_FLOAT_EQ(
+        MG::FindMaterialNode(panel.State().Graph(), outputId)->position.x,
+        360.0f);
+    EXPECT_FLOAT_EQ(
+        MG::FindMaterialNode(panel.State().Graph(), colorId)->position.y,
+        120.0f);
+}
+
 TEST(EditorAnimationTimeline, ModelValidatesSortsAndRecalculatesDuration) {
     namespace A = Engine::Animation;
     A::EditorAnimationTimeline timeline;
