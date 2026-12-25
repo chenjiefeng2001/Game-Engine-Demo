@@ -93,6 +93,8 @@ namespace MaterialGraph {
         Normalize,
         Noise,
         Fract,
+        Fresnel,
+        Checker,
         Count
     };
 
@@ -197,6 +199,13 @@ namespace MaterialGraph {
             set(MaterialNodeKind::Fract, "Fract", "Math",
                 {{"In", MaterialValueType::Vec4, false}},
                 {{"Result", MaterialValueType::Vec4, false}});
+            set(MaterialNodeKind::Fresnel, "Fresnel", "Procedural",
+                {{"Normal", MaterialValueType::Vec3, true}},
+                {{"Value", MaterialValueType::Float, false}});
+            set(MaterialNodeKind::Checker, "Checker", "Procedural",
+                {{"UV", MaterialValueType::Vec2, true}},
+                {{"Value", MaterialValueType::Float, false},
+                 {"Color", MaterialValueType::Color, false}});
             return d;
         }();
         const size_t index = static_cast<size_t>(kind);
@@ -220,6 +229,9 @@ namespace MaterialGraph {
         ///  Panner: values[0..1] speed
         ///  Clamp: values[0] min, values[1] max
         ///  Power: values[0] exponent
+        ///  Noise: values[0] scale
+        ///  Fresnel: values[0] exponent
+        ///  Checker: values[0] scale (cells per UV unit)
         float32 values[4] = {0.0f, 0.0f, 0.0f, 0.0f};
         std::string texturePath;
         bool enabled = true;
@@ -557,6 +569,12 @@ namespace MaterialGraph {
                 break;
             case MaterialNodeKind::Noise:
                 node.values[0] = 1.0f;
+                break;
+            case MaterialNodeKind::Fresnel:
+                node.values[0] = 5.0f;
+                break;
+            case MaterialNodeKind::Checker:
+                node.values[0] = 4.0f;
                 break;
             default:
                 break;
