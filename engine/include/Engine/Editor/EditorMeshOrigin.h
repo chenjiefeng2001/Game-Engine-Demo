@@ -61,6 +61,39 @@ namespace Engine {
         return true;
     }
 
+    /// Bakes @p transform into every mesh vertex: positions by the full
+    /// matrix, normals/tangents by the inverse-transpose linear part
+    /// (delegated to TransformMeshVertices). Indices, flags, materials and
+    /// spans are untouched. Rejects invalid/empty meshes and non-finite or
+    /// singular transforms; @p mesh is untouched on failure.
+    inline bool BakeTransformIntoMesh(Mesh& mesh, const Mat4& transform) {
+        if (!ValidateMeshIndices(mesh) || mesh.GetVertices().empty())
+            return false;
+        std::vector<uint32> vertices;
+        vertices.reserve(mesh.GetVertices().size());
+        for (uint32 v = 0; v < static_cast<uint32>(mesh.GetVertices().size());
+             ++v)
+            vertices.push_back(v);
+        return TransformMeshVertices(mesh, vertices, transform);
+    }
+
+    /// True when @p transform equals the identity matrix within @p epsilon.
+    inline bool IsIdentityMat4(const Mat4& transform, float epsilon = 1e-6f) {
+        if (!std::isfinite(epsilon) || epsilon < 0.0f) return false;
+        for (float value : transform.data) {
+            if (!std::isfinite(value)) return false;
+        }
+        for (int row = 0; row < 4; ++row) {
+            for (int col = 0; col < 4; ++col) {
+                const float expected = (row == col) ? 1.0f : 0.0f;
+                if (std::fabs(transform.data[col * 4 + row] - expected) >
+                    epsilon)
+                    return false;
+            }
+        }
+        return true;
+    }
+
     /// Computes the local-space translation that compensates for shifting
     /// mesh vertices by -@p localOrigin: linear part of @p localMatrix times
     /// @p localOrigin (translation component ignored). Rejects non-finite

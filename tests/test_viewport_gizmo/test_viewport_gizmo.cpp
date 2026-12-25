@@ -9049,6 +9049,116 @@ TEST(EditorMeshOrigin, BoundsShiftAndViewportOriginCommands) {
     EXPECT_FALSE(emptyVp.CanSetSelectedMeshOrigin());
 }
 
+TEST(EditorMeshOrigin, BakeTransformAndResetObjectTransform) {
+    using namespace Engine;
+    Mat4 identity;
+    EXPECT_TRUE(IsIdentityMat4(identity));
+    Mat4 translated;
+    translated.data[12] = 2.0f;
+    EXPECT_FALSE(IsIdentityMat4(translated));
+    Mat4 nearly = identity;
+    nearly.data[12] = 1e-9f;
+    EXPECT_TRUE(IsIdentityMat4(nearly, 1e-6f));
+    Mat4 nanMatrix = identity;
+    nanMatrix.data[5] = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(IsIdentityMat4(nanMatrix));
+
+    Mesh quad = MakeUnitOpenQuad();
+    quad.SetVertexFlags({1, 2, 3, 4});
+    Mesh baked = quad;
+    Mat4 scale;
+    scale.data[0] = 2.0f;
+    ASSERT_TRUE(BakeTransformIntoMesh(baked, scale));
+    EXPECT_NEAR(baked.GetVertices()[1].position.x, 2.0f, 1e-5f);
+    EXPECT_EQ(baked.GetVertexFlags(), (std::vector<uint8_t>{1, 2, 3, 4}));
+    EXPECT_EQ(baked.GetIndexCount(), 6u);
+    Mat4 singular;
+    singular.data[0] = 0.0f;
+    singular.data[5] = 0.0f;
+    singular.data[10] = 0.0f;
+    Mesh rejected = quad;
+    EXPECT_FALSE(BakeTransformIntoMesh(rejected, singular));
+    Mesh empty;
+    EXPECT_FALSE(BakeTransformIntoMesh(empty, identity));
+    EXPECT_EQ(rejected.GetVertices()[0].position.x, 0.0f);
+
+    auto obj = std::make_shared<GameObject>("BakeObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    Mesh source = MakeUnitOpenQuad();
+    source.SetVertexFlags({1, 2, 3, 4});
+    mc->SetMesh(std::make_shared<Mesh>(source));
+    obj->GetTransform().SetPosition(2, 3, 4);
+    obj->GetTransform().SetScale(Vec3(2, 1, 1));
+    const float sinHalf = std::sin(3.14159265358979323846f * 0.25f);
+    const float cosHalf = std::cos(3.14159265358979323846f * 0.25f);
+    obj->GetTransform().SetRotationQuat(Quat(0, 0, sinHalf, cosHalf));
+    auto captureWorld = [&]() {
+        std::vector<Vec3> world;
+        for (const Vertex3D& v : mc->GetMesh()->GetVertices())
+            world.push_back(obj->GetTransform().LocalToWorld(v.position));
+        return world;
+    };
+    const std::vector<Vec3> beforeBake = captureWorld();
+    ViewportPanel vp("bake-transform");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    vp.SetSelectedSubElement({SelectionMode::Vertex, 0, 0, 0.0f});
+    ASSERT_TRUE(vp.CanApplySelectedMeshTransform());
+    ASSERT_TRUE(vp.ApplySelectedMeshTransform());
+    EXPECT_NEAR(obj->GetTransform().GetPosition().x, 0.0f, 1e-6f);
+    EXPECT_NEAR(obj->GetTransform().GetScale().x, 1.0f, 1e-6f);
+    EXPECT_EQ(obj->GetTransform().GetRotationQuat(),
+              Quat(0.0f, 0.0f, 0.0f, 1.0f));
+    EXPECT_TRUE(vp.GetSelectedSubElements().empty());
+    ASSERT_EQ(mc->GetMesh()->GetVertexCount(), 4u);
+    EXPECT_EQ(mc->GetMesh()->GetVertexFlags(),
+              (std::vector<uint8_t>{1, 2, 3, 4}));
+    const std::vector<Vec3> afterBake = captureWorld();
+    for (size_t i = 0; i < beforeBake.size(); ++i) {
+        EXPECT_NEAR(afterBake[i].x, beforeBake[i].x, 1e-4f);
+        EXPECT_NEAR(afterBake[i].y, beforeBake[i].y, 1e-4f);
+        EXPECT_NEAR(afterBake[i].z, beforeBake[i].z, 1e-4f);
+    }
+    EXPECT_FALSE(vp.CanApplySelectedMeshTransform());
+    EXPECT_FALSE(vp.ApplySelectedMeshTransform());
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 4u);
+
+    Mesh normalsSource = MakeUnitOpenQuad();
+    {
+        std::vector<Vertex3D> normalVerts = normalsSource.GetVertices();
+        for (Vertex3D& v : normalVerts) v.normal = Vec3(0, 1, 0);
+        normalsSource.SetVertices(normalVerts);
+    }
+    mc->SetMesh(std::make_shared<Mesh>(normalsSource));
+    obj->GetTransform().SetPosition(0, 0, 0);
+    obj->GetTransform().SetRotationQuat(Quat(0, 0, 0, 1));
+    obj->GetTransform().SetScale(Vec3(2, 1, 2));
+    ASSERT_TRUE(vp.ApplySelectedMeshTransform());
+    const Vec3 bakedNormal = mc->GetMesh()->GetVertices()[0].normal;
+    EXPECT_NEAR(Vec3::Length(bakedNormal), 1.0f, 1e-4f);
+    // Y-normal is invariant under the X/Z scale: inverse-transpose of
+    // diag(2,1,2) maps (0,1,0) to itself (normalized).
+    EXPECT_NEAR(bakedNormal.x, 0.0f, 1e-4f);
+    EXPECT_NEAR(bakedNormal.y, 1.0f, 1e-4f);
+    EXPECT_NEAR(bakedNormal.z, 0.0f, 1e-4f);
+
+    obj->GetTransform().SetPosition(1, 2, 3);
+    ASSERT_TRUE(vp.ResetSelectedObjectTransform());
+    EXPECT_NEAR(obj->GetTransform().GetPosition().x, 0.0f, 1e-6f);
+    EXPECT_EQ(obj->GetTransform().GetRotationQuat(),
+              Quat(0.0f, 0.0f, 0.0f, 1.0f));
+    EXPECT_NEAR(obj->GetTransform().GetScale().x, 1.0f, 1e-6f);
+    EXPECT_FALSE(vp.ResetSelectedObjectTransform());
+    ViewportPanel emptyVp("bake-empty");
+    EXPECT_FALSE(emptyVp.ApplySelectedMeshTransform());
+    EXPECT_FALSE(emptyVp.ResetSelectedObjectTransform());
+    auto noMesh = std::make_shared<GameObject>("BakeNoMesh");
+    emptyVp.SetSelectedObject(noMesh);
+    EXPECT_FALSE(emptyVp.CanApplySelectedMeshTransform());
+    EXPECT_FALSE(emptyVp.ResetSelectedObjectTransform());
+}
+
 TEST(EditorMeshSnap, RaycastClosestPointAndVertexSnap) {
     using namespace Engine;
     const Mesh quad = MakeUnitOpenQuad();
