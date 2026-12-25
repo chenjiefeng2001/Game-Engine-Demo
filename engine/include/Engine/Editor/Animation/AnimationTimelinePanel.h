@@ -51,6 +51,10 @@ namespace Animation {
         /// state. Rejects when no keyframe is selected or any used component
         /// is non-finite.
         bool SetSelectedKeyframeValue(const std::array<float32, 4>& value);
+        /// Recalculates the timeline duration from its content (keyframes,
+        /// markers, events, ranges). Returns true only when the duration
+        /// actually changed; a no-op leaves undo history untouched.
+        bool RecalculateTimelineDuration();
 
     private:
         void DrawToolbar();

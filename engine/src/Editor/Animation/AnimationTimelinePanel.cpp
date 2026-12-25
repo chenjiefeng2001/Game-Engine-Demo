@@ -76,6 +76,12 @@ namespace Animation {
         return m_State.SetKeyframeValue(trackId, keyframeId, value);
     }
 
+    bool AnimationTimelinePanel::RecalculateTimelineDuration() {
+        const float32 before = m_State.Timeline().duration;
+        const float32 after = m_State.RecalculateDuration();
+        return after != before;
+    }
+
     void AnimationTimelinePanel::DrawToolbar() {
         if (ImGui::Button("New")) {
             EditorAnimationTimeline timeline;
@@ -147,6 +153,13 @@ namespace Animation {
                 SetStatus(true, "Playhead snapped to frame.", "");
             else
                 SetStatus(false, "", "Snap failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Recalc Duration")) {
+            if (RecalculateTimelineDuration())
+                SetStatus(true, "Duration recalculated.", "");
+            else
+                SetStatus(false, "", "Duration unchanged.");
         }
         ImGui::SameLine();
         if (ImGui::Button("Auto Tangents")) {
