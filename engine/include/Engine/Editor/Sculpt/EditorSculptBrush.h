@@ -49,7 +49,10 @@ namespace Sculpt {
 
     inline void ApplySculptBrush(EditorSculptMesh& mesh,
                                  const SculptBrushParams& params) {
-        if (params.radius <= 0.0f) return;
+        if (!std::isfinite(params.radius) || params.radius <= 0.0f ||
+            !std::isfinite(params.strength) ||
+            !std::isfinite(params.falloff))
+            return;
         Vec3 centers[8];
         int centerCount = 0;
         for (uint32 mask = 0u; mask < 8u; ++mask) {
@@ -93,7 +96,8 @@ namespace Sculpt {
                 if (f <= 0.0f) continue;
                 if (params.type == SculptBrushType::Mask) {
                     const float32 maskAmount = params.strength * f;
-                    if (maskAmount <= 0.0f) continue;
+                    if (maskAmount == 0.0f) continue;
+                    // Negative strength erases the mask (clamped to 0..1).
                     v.mask = (std::max)(
                         0.0f,
                         (std::min)(1.0f, v.mask + maskAmount));
@@ -101,8 +105,10 @@ namespace Sculpt {
                 }
                 const float32 maskFactor =
                     1.0f - (std::max)(0.0f, (std::min)(1.0f, v.mask));
+                // Negative strength inverts the brush (pull instead of
+                // push, expand instead of pinch, dig instead of raise).
                 const float32 amount = params.strength * f * maskFactor;
-                if (amount <= 0.0f) continue;
+                if (amount == 0.0f) continue;
                 switch (params.type) {
                     case SculptBrushType::Draw:
                         v.position += v.normal * amount;

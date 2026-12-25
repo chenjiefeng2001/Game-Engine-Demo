@@ -52,6 +52,13 @@ namespace Sculpt {
         ImGui::SameLine();
         ImGui::SliderFloat("Strength", &m_Brush.strength, 0.0f, 1.0f);
         ImGui::SameLine();
+        ImGui::SliderFloat("Falloff", &m_Brush.falloff, 0.1f, 10.0f, "%.1f");
+        ImGui::SameLine();
+        if (ImGui::Checkbox("Invert", &m_InvertBrush)) {
+            m_Brush.strength = m_InvertBrush ? -std::fabs(m_Brush.strength)
+                                              : std::fabs(m_Brush.strength);
+        }
+        ImGui::SameLine();
         bool mirrorX = (m_Brush.mirrorMask & 1u) != 0u;
         bool mirrorY = (m_Brush.mirrorMask & 2u) != 0u;
         bool mirrorZ = (m_Brush.mirrorMask & 4u) != 0u;
