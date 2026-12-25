@@ -420,6 +420,33 @@ namespace Engine {
         return true;
     }
 
+    /// Selects all triangle faces belonging to material slot
+    /// @p materialIndex via mesh spans (clamped to valid index bounds).
+    /// Outputs sorted unique face indices; invalid mesh, empty spans or no
+    /// matching span returns false and leaves @p outFaces untouched.
+    inline bool FindMeshFacesByMaterial(const Mesh& mesh, uint32 materialIndex,
+                                        std::vector<uint32>& outFaces) {
+        if (!ValidateMeshIndices(mesh)) return false;
+        const std::vector<MeshSpan>& spans = mesh.GetSpans();
+        const size_t indexCount = mesh.GetIndices().size();
+        if (spans.empty() || indexCount < 3u) return false;
+        std::vector<uint32> faces;
+        for (const MeshSpan& span : spans) {
+            if (span.materialIndex != materialIndex) continue;
+            const uint64 begin = span.firstIndex;
+            const uint64 end =
+                (std::min)(static_cast<uint64>(span.firstIndex) +
+                               static_cast<uint64>(span.indexCount),
+                           static_cast<uint64>(indexCount));
+            for (uint64 index = begin; index + 2 < end; index += 3)
+                faces.push_back(static_cast<uint32>(index / 3));
+        }
+        if (faces.empty()) return false;
+        MeshSelectionDetail::SortUnique(faces);
+        outFaces = std::move(faces);
+        return true;
+    }
+
     /// Finds interior faces: faces whose every edge is used by at least
     /// three faces (fully surrounded geometry such as duplicated walls or
     /// hidden internal sheets). Outputs faces ascending; vertices are the

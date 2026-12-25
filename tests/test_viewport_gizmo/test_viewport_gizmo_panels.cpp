@@ -1512,6 +1512,122 @@ TEST(EditorShaderGraph, AddsVector4GradientAndTexelSizeNodes) {
     EXPECT_EQ(loaded.GetNode(texelId)->GetName(), "Texel Size");
 }
 
+TEST(EditorShaderGraph, AddsRerouteCustomHlslAndSubgraphNodes) {
+    namespace SG = Engine::ShaderGraph;
+    const auto factoryList = SG::GetNodeFactoryList();
+    const auto findFactory = [&factoryList](const std::string& name)
+        -> const SG::NodeFactoryEntry* {
+        for (const auto& entry : factoryList)
+            if (name == entry.name) return &entry;
+        return nullptr;
+    };
+    const SG::NodeFactoryEntry* rerouteEntry = findFactory("Reroute");
+    const SG::NodeFactoryEntry* customEntry = findFactory("Custom HLSL");
+    const SG::NodeFactoryEntry* subgraphEntry = findFactory("Subgraph");
+    ASSERT_NE(rerouteEntry, nullptr);
+    ASSERT_NE(customEntry, nullptr);
+    ASSERT_NE(subgraphEntry, nullptr);
+    EXPECT_EQ(rerouteEntry->category, SG::NodeCategory::Reroute);
+    EXPECT_EQ(customEntry->category, SG::NodeCategory::CustomHLSL);
+    EXPECT_EQ(subgraphEntry->category, SG::NodeCategory::SubgraphRef);
+
+    std::unique_ptr<SG::ShaderNode> reroute = rerouteEntry->factory(51u);
+    ASSERT_NE(reroute, nullptr);
+    EXPECT_EQ(reroute->GetId(), 51u);
+    EXPECT_EQ(reroute->GetName(), "Reroute");
+    EXPECT_EQ(reroute->GetCategory(), SG::NodeCategory::Reroute);
+    ASSERT_EQ(reroute->GetInputPins().size(), 1u);
+    ASSERT_EQ(reroute->GetOutputPins().size(), 1u);
+    EXPECT_EQ(reroute->GetInputPins()[0].type, SG::PinType::DynamicVector);
+    EXPECT_EQ(reroute->GenerateHLSL({}), "0");
+    std::unordered_map<uint32, std::string> routed{
+        {reroute->GetInputPins()[0].id, "sourceExpr"}};
+    EXPECT_EQ(reroute->GenerateHLSL(routed), "sourceExpr");
+    auto rerouteClone = reroute->Clone(61u);
+    ASSERT_NE(rerouteClone, nullptr);
+    EXPECT_EQ(rerouteClone->GetId(), 61u);
+    EXPECT_EQ(rerouteClone->GetName(), "Reroute");
+
+    std::unique_ptr<SG::ShaderNode> custom = customEntry->factory(52u);
+    ASSERT_NE(custom, nullptr);
+    EXPECT_EQ(custom->GetName(), "Custom HLSL");
+    EXPECT_EQ(custom->GetCategory(), SG::NodeCategory::CustomHLSL);
+    ASSERT_EQ(custom->GetInputPins().size(), 1u);
+    ASSERT_EQ(custom->GetOutputPins().size(), 1u);
+    EXPECT_EQ(custom->GetInputPins()[0].name, "myInput");
+    EXPECT_EQ(custom->GetInputPins()[0].type, SG::PinType::Float);
+    EXPECT_EQ(custom->GetOutputPins()[0].name, "result");
+    EXPECT_EQ(custom->GetOutputPins()[0].type, SG::PinType::Float);
+    EXPECT_EQ(custom->GenerateHLSL({}), "0 * 2.0");
+    std::unordered_map<uint32, std::string> customLinks{
+        {custom->GetInputPins()[0].id, "col"}};
+    EXPECT_EQ(custom->GenerateHLSL(customLinks), "col * 2.0");
+    const std::string customCode =
+        "// @input float a\n// @input float3 b\n// @output float sum\n"
+        "return a + b.x;";
+    custom->SetHLSLCode(customCode);
+    ASSERT_EQ(custom->GetInputPins().size(), 2u);
+    ASSERT_EQ(custom->GetOutputPins().size(), 1u);
+    EXPECT_EQ(custom->GetInputPins()[0].name, "a");
+    EXPECT_EQ(custom->GetInputPins()[1].name, "b");
+    EXPECT_EQ(custom->GetInputPins()[1].type, SG::PinType::Float3);
+    EXPECT_EQ(custom->GetOutputPins()[0].name, "sum");
+    std::unordered_map<uint32, std::string> customLinks2{
+        {custom->GetInputPins()[0].id, "x"},
+        {custom->GetInputPins()[1].id, "vec"}};
+    EXPECT_EQ(custom->GenerateHLSL(customLinks2), "x + vec.x");
+    auto customClone = custom->Clone(62u);
+    ASSERT_NE(customClone, nullptr);
+    EXPECT_EQ(customClone->GetHLSLCode(), customCode);
+    EXPECT_EQ(customClone->GetInputPins().size(), 2u);
+    std::unordered_map<uint32, std::string> cloneLinks{
+        {customClone->GetInputPins()[0].id, "x"},
+        {customClone->GetInputPins()[1].id, "vec"}};
+    EXPECT_EQ(customClone->GenerateHLSL(cloneLinks), "x + vec.x");
+
+    std::unique_ptr<SG::ShaderNode> subgraph = subgraphEntry->factory(53u);
+    ASSERT_NE(subgraph, nullptr);
+    EXPECT_EQ(subgraph->GetName(), "Subgraph");
+    EXPECT_EQ(subgraph->GetCategory(), SG::NodeCategory::SubgraphRef);
+    subgraph->SetSubgraphPath("sub/double.sg");
+    EXPECT_EQ(subgraph->GetSubgraphPath(), "sub/double.sg");
+    std::unordered_map<uint32, std::string> subLinks{
+        {subgraph->GetInputPins()[0].id, "v"}};
+    EXPECT_EQ(subgraph->GenerateHLSL(subLinks), "v");
+    auto subgraphClone = subgraph->Clone(63u);
+    ASSERT_NE(subgraphClone, nullptr);
+    EXPECT_EQ(subgraphClone->GetSubgraphPath(), "sub/double.sg");
+
+    SG::ShaderGraph graph;
+    const uint32 rerouteId = graph.AddNode(rerouteEntry->factory(0));
+    const uint32 customId = graph.AddNode(customEntry->factory(0));
+    const uint32 subgraphId = graph.AddNode(subgraphEntry->factory(0));
+    ASSERT_NE(rerouteId, 0u);
+    ASSERT_NE(customId, 0u);
+    ASSERT_NE(subgraphId, 0u);
+    auto* customInGraph =
+        dynamic_cast<SG::CustomHLSLNode*>(graph.GetNode(customId));
+    ASSERT_NE(customInGraph, nullptr);
+    customInGraph->SetHLSLCode(customCode);
+    graph.GetNode(subgraphId)->SetSubgraphPath("sub/double.sg");
+    const std::string json = graph.ToJSON();
+    SG::ShaderGraph loaded;
+    ASSERT_TRUE(loaded.FromJSON(json));
+    ASSERT_EQ(loaded.GetNodes().size(), 3u);
+    ASSERT_NE(loaded.GetNode(rerouteId), nullptr);
+    EXPECT_EQ(loaded.GetNode(rerouteId)->GetName(), "Reroute");
+    const auto* loadedCustom =
+        dynamic_cast<const SG::CustomHLSLNode*>(
+            loaded.GetNode(customId));
+    ASSERT_NE(loadedCustom, nullptr);
+    EXPECT_EQ(loadedCustom->GetHLSLCode(), customCode);
+    EXPECT_EQ(loadedCustom->GetInputPins().size(), 2u);
+    EXPECT_EQ(loadedCustom->GetOutputPins().size(), 1u);
+    ASSERT_NE(loaded.GetNode(subgraphId), nullptr);
+    EXPECT_EQ(loaded.GetNode(subgraphId)->GetSubgraphPath(),
+              "sub/double.sg");
+}
+
 TEST(EditorVFXGraph, CompilerEmitsBlockPropertiesAndSpawnOutputBlocks) {
     namespace VFX = Engine::VFX;
     VFX::VFXGraph graph;

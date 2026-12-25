@@ -2863,19 +2863,9 @@ bool ViewportPanel::SelectMeshFacesByMaterial(uint32 materialIndex) {
   auto* mc = selected->GetComponent<MeshComponent>();
   auto mesh = mc ? mc->GetMesh() : nullptr;
   if (!mesh) return false;
-  const std::vector<MeshSpan> spans = mesh->GetSpans();
   const size_t faceCount = mesh->GetIndices().size() / 3;
   std::vector<uint32> faces;
-  for (const MeshSpan& span : spans) {
-    if (span.materialIndex != materialIndex) continue;
-    const uint64 end = static_cast<uint64>(span.firstIndex) + span.indexCount;
-    const uint64 indexLimit =
-        (std::min)(end, static_cast<uint64>(mesh->GetIndices().size()));
-    for (uint64 index = span.firstIndex; index + 2 < indexLimit; index += 3) {
-      faces.push_back(static_cast<uint32>(index / 3));
-    }
-  }
-  if (faces.empty()) return false;
+  if (!FindMeshFacesByMaterial(*mesh, materialIndex, faces)) return false;
   ClearSelectedSubElement();
   for (uint32 face : faces) {
     if (face < faceCount)

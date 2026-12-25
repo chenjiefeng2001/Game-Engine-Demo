@@ -292,6 +292,10 @@ namespace ShaderGraph {
             // Texture
             {"Sample Texture2D", NodeCategory::Texture, [](uint32 id) { return std::make_unique<SampleTexture2DNode>(id); }},
             {"Texel Size",    NodeCategory::Texture, [](uint32 id) { return std::make_unique<TexelSizeNode>(id); }},
+            // Utility / routing
+            {"Reroute",       NodeCategory::Reroute,   [](uint32 id) { return std::make_unique<RerouteNode>(id); }},
+            {"Custom HLSL",   NodeCategory::CustomHLSL,[](uint32 id) { return std::make_unique<CustomHLSLNode>(id); }},
+            {"Subgraph",      NodeCategory::SubgraphRef,[](uint32 id) { return std::make_unique<SubgraphRefNode>(id); }},
         };
     }
 
