@@ -82,6 +82,31 @@ namespace Animation {
         return after != before;
     }
 
+    bool AnimationTimelinePanel::MoveSelectedEvent(float32 newTime) {
+        const uint32 eventId = m_State.GetSelection().eventId;
+        if (eventId == 0u) return false;
+        return m_State.MoveEvent(eventId, newTime);
+    }
+
+    bool AnimationTimelinePanel::RenameSelectedEvent(const std::string& name) {
+        const uint32 eventId = m_State.GetSelection().eventId;
+        if (eventId == 0u) return false;
+        return m_State.SetEventName(eventId, name);
+    }
+
+    bool AnimationTimelinePanel::SetSelectedEventPayload(
+        const std::string& payload) {
+        const uint32 eventId = m_State.GetSelection().eventId;
+        if (eventId == 0u) return false;
+        return m_State.SetEventPayload(eventId, payload);
+    }
+
+    bool AnimationTimelinePanel::RenameSelectedRange(const std::string& name) {
+        const uint32 rangeId = m_State.GetSelection().rangeId;
+        if (rangeId == 0u) return false;
+        return m_State.SetRangeName(rangeId, name);
+    }
+
     void AnimationTimelinePanel::DrawToolbar() {
         if (ImGui::Button("New")) {
             EditorAnimationTimeline timeline;
@@ -599,11 +624,23 @@ namespace Animation {
                 else
                     SetStatus(false, "", "Update range failed.");
             }
+            ImGui::SameLine();
+            if (ImGui::Button("Rename Range")) {
+                if (RenameSelectedRange(m_RangeName))
+                    SetStatus(true, "Range renamed.", "");
+                else
+                    SetStatus(false, "", "Rename range failed.");
+            }
         }
         for (size_t i = 0; i < m_State.Timeline().events.size(); ++i) {
             const EditorAnimationEvent& event = m_State.Timeline().events[i];
             ImGui::PushID(static_cast<int>(2000 + i));
-            ImGui::Text("%s @ %.2f", event.name.c_str(), event.time);
+            char label[128];
+            std::snprintf(label, sizeof(label), "%s @ %.2f",
+                          event.name.c_str(), event.time);
+            if (ImGui::Selectable(label,
+                                  m_State.GetSelection().eventId == event.id))
+                m_State.SelectEvent(event.id);
             ImGui::SameLine();
             if (ImGui::SmallButton("x")) {
                 m_State.RemoveEvent(event.id);
@@ -611,6 +648,28 @@ namespace Animation {
                 break;
             }
             ImGui::PopID();
+        }
+        if (m_State.GetSelection().eventId != 0u) {
+            if (ImGui::Button("Move Event to Playhead")) {
+                if (MoveSelectedEvent(m_Playhead))
+                    SetStatus(true, "Event moved.", "");
+                else
+                    SetStatus(false, "", "Move event failed.");
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Rename Event")) {
+                if (RenameSelectedEvent(m_EventName))
+                    SetStatus(true, "Event renamed.", "");
+                else
+                    SetStatus(false, "", "Rename event failed.");
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Set Event Payload")) {
+                if (SetSelectedEventPayload(m_EventPayload))
+                    SetStatus(true, "Event payload set.", "");
+                else
+                    SetStatus(false, "", "Set event payload failed.");
+            }
         }
         ImGui::EndChild();
     }

@@ -55,6 +55,12 @@ namespace Animation {
         /// markers, events, ranges). Returns true only when the duration
         /// actually changed; a no-op leaves undo history untouched.
         bool RecalculateTimelineDuration();
+        /// Event / range editing around the timeline selection. Reject when
+        /// nothing is selected or the state command rejects.
+        bool MoveSelectedEvent(float32 newTime);
+        bool RenameSelectedEvent(const std::string& name);
+        bool SetSelectedEventPayload(const std::string& payload);
+        bool RenameSelectedRange(const std::string& name);
 
     private:
         void DrawToolbar();

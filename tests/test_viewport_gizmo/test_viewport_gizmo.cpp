@@ -8293,6 +8293,69 @@ TEST(AnimationTimelinePanel, MarkerOrderAndDurationRecalc) {
     EXPECT_FLOAT_EQ(markers[2].time, 2.0f);
 }
 
+TEST(AnimationTimelinePanel, EventEditingAndRangeRename) {
+    namespace A = Engine::Animation;
+    A::AnimationTimelinePanel panel;
+    const uint32 hitId = panel.State().AddEvent(1.0f, "Hit", "payload0");
+    const uint32 stepId = panel.State().AddEvent(2.0f, "Step", "");
+    ASSERT_NE(hitId, 0u);
+    ASSERT_NE(stepId, 0u);
+    ASSERT_EQ(panel.State().Timeline().events.size(), 2u);
+
+    // Nothing selected: all event/range editing commands reject.
+    EXPECT_FALSE(panel.MoveSelectedEvent(3.0f));
+    EXPECT_FALSE(panel.RenameSelectedEvent("Hit2"));
+    EXPECT_FALSE(panel.SetSelectedEventPayload("payload1"));
+    EXPECT_FALSE(panel.RenameSelectedRange("Walk"));
+    EXPECT_FALSE(panel.State().SelectEvent(9999u));
+
+    // Select the Hit event and move it past Step (2.5): list re-sorts.
+    ASSERT_TRUE(panel.State().SelectEvent(hitId));
+    ASSERT_TRUE(panel.MoveSelectedEvent(2.5f));
+    {
+        const auto& events = panel.State().Timeline().events;
+        ASSERT_EQ(events.size(), 2u);
+        EXPECT_EQ(events[0].id, stepId);
+        EXPECT_FLOAT_EQ(events[0].time, 2.0f);
+        EXPECT_EQ(events[1].id, hitId);
+        EXPECT_FLOAT_EQ(events[1].time, 2.5f);
+    }
+    EXPECT_EQ(panel.State().GetSelection().eventId, hitId);
+    // Same time / NaN reject without changing the event.
+    EXPECT_FALSE(panel.MoveSelectedEvent(2.5f));
+    EXPECT_FALSE(panel.MoveSelectedEvent(
+        std::numeric_limits<float>::quiet_NaN()));
+
+    // Rename and payload edit.
+    ASSERT_TRUE(panel.RenameSelectedEvent("Hit2"));
+    EXPECT_FALSE(panel.RenameSelectedEvent("Hit2")); // unchanged
+    EXPECT_FALSE(panel.RenameSelectedEvent(""));      // empty
+    ASSERT_TRUE(panel.SetSelectedEventPayload("payload1"));
+    EXPECT_FALSE(panel.SetSelectedEventPayload("payload1"));
+    {
+        const auto& events = panel.State().Timeline().events;
+        EXPECT_EQ(events[1].name, "Hit2");
+        EXPECT_EQ(events[1].payload, "payload1");
+    }
+    // Undo reverts the payload edit; a second undo reverts the rename.
+    ASSERT_TRUE(panel.State().Undo());
+    EXPECT_EQ(panel.State().Timeline().events[1].payload, "payload0");
+    ASSERT_TRUE(panel.State().Undo());
+    EXPECT_EQ(panel.State().Timeline().events[1].name, "Hit");
+
+    // Range rename around the selected range.
+    const uint32 rangeId = panel.State().AddRange(0.0f, 1.0f, "Intro");
+    ASSERT_NE(rangeId, 0u);
+    EXPECT_FALSE(panel.RenameSelectedRange("Walk")); // no range selected
+    ASSERT_TRUE(panel.State().SelectRange(rangeId));
+    ASSERT_TRUE(panel.RenameSelectedRange("Walk"));
+    EXPECT_EQ(panel.State().Timeline().ranges.front().name, "Walk");
+    EXPECT_FALSE(panel.RenameSelectedRange("Walk"));
+    EXPECT_FALSE(panel.RenameSelectedRange(""));
+    ASSERT_TRUE(panel.State().Undo());
+    EXPECT_EQ(panel.State().Timeline().ranges.front().name, "Intro");
+}
+
 TEST(EditorRigPose, ComputesWorldSkinningAndDeformsWeightedVertices) {
     using Engine::Vec3;
     using Engine::Mat4;
