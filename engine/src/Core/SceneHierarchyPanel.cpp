@@ -605,21 +605,47 @@ namespace Engine {
         EventBus::Publish(EntitySelectedEvent{ holder.get() });
     }
 
-    void SceneHierarchyPanel::DuplicateObject(GameObject* obj) {
-        if (!obj || !m_Scene) return;
-
-        auto copy = std::make_shared<GameObject>(obj->GetName() + " Copy");
-        GameObject* parent = obj->GetParent();
-        if (parent) parent->AddChild(copy);
-        else m_Scene->AddObject(copy);
-
+    bool SceneHierarchyPanel::DuplicateObject(GameObject* obj) {
+        if (!obj || !m_Scene) return false;
+        const uint64 sourceId = obj->GetSceneEntityId();
+        if (sourceId == 0) return false;
+        uint64 newRootId = 0;
+        std::unordered_map<uint64, uint64> idMap;
+        if (!m_Scene->DuplicateEntity(sourceId, true, &newRootId, &idMap))
+            return false;
+        GameObject* newRoot = m_Scene->FindByEntityId(newRootId);
+        if (!newRoot) return false;
         if (m_UndoStack) {
-            m_UndoStack->PushCommand(
-                std::make_unique<CreateGameObjectCommand>(m_Scene, copy, parent));
+            std::vector<std::pair<int, GameObject*>> clones;
+            clones.reserve(idMap.size());
+            for (const auto& entry : idMap) {
+                GameObject* clone = m_Scene->FindByEntityId(entry.second);
+                if (!clone) continue;
+                int depth = 0;
+                for (GameObject* parent = clone->GetParent(); parent;
+                     parent = parent->GetParent())
+                    ++depth;
+                clones.emplace_back(depth, clone);
+            }
+            std::sort(clones.begin(), clones.end(),
+                      [](const auto& a, const auto& b) {
+                          if (a.first != b.first) return a.first < b.first;
+                          return a.second->GetID() < b.second->GetID();
+                      });
+            for (const auto& entry : clones) {
+                auto keep = KeepAlive(entry.second);
+                if (keep) {
+                    m_UndoStack->PushCommand(
+                        std::make_unique<CreateGameObjectCommand>(m_Scene,
+                                                                  keep));
+                }
+            }
         }
-
-        SetSelected(copy.get());
-        EventBus::Publish(EntitySelectedEvent{ copy.get() });
+        if (GameObject* parent = newRoot->GetParent())
+            m_Expanded.insert(parent->GetID());
+        SetSelected(newRoot);
+        EventBus::Publish(EntitySelectedEvent{ newRoot });
+        return true;
     }
 
     void SceneHierarchyPanel::DeleteObject(GameObject* obj) {

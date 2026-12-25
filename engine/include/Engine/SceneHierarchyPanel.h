@@ -61,6 +61,16 @@ namespace Engine {
         /// </summary>
         void SetUndoStack(UndoStack* stack) { m_UndoStack = stack; }
 
+        /// <summary>
+        /// Duplicates @p obj and its full subtree through
+        /// Scene::DuplicateEntity (preserving transform, supported contract
+        /// components and children with fresh entity ids). Records one undo
+        /// command per created clone when an undo stack is set. Rejects
+        /// null/scene-less/unsupported-component duplicates without mutating
+        /// the scene, returning true on success and selecting the new root.
+        /// </summary>
+        bool DuplicateObject(GameObject* obj);
+
         void SetVisible(bool visible) { m_Visible = visible; }
         bool IsVisible() const { return m_Visible; }
         void ToggleVisibility() { m_Visible = !m_Visible; }
@@ -89,7 +99,6 @@ namespace Engine {
 
         // ── 上下文菜单动作（UndoStack 联动） ──
         void CreateEmptyParent(GameObject* obj);
-        void DuplicateObject(GameObject* obj);
         void DeleteObject(GameObject* obj);
         bool CanReparent(GameObject* child, GameObject* parent) const;
         bool Reparent(GameObject* child, GameObject* parent, int index);

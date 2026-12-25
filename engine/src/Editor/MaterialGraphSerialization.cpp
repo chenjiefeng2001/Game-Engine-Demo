@@ -44,6 +44,9 @@ namespace MaterialGraph {
             case MaterialNodeKind::Step: return "Step";
             case MaterialNodeKind::ComponentMask: return "ComponentMask";
             case MaterialNodeKind::Swizzle: return "Swizzle";
+            case MaterialNodeKind::Min: return "Min";
+            case MaterialNodeKind::Max: return "Max";
+            case MaterialNodeKind::Append: return "Append";
             case MaterialNodeKind::Count: break;
         }
         return "";

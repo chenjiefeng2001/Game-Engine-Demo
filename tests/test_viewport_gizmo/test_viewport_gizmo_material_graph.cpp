@@ -782,6 +782,102 @@ TEST(MaterialGraphCompiler, EvaluatesComponentMaskAndSwizzleNodes) {
     EXPECT_STREQ(MaterialNodeKindName(MaterialNodeKind::Swizzle), "Swizzle");
 }
 
+TEST(MaterialGraphCompiler, EvaluatesMinMaxAndAppendNodes) {
+    using namespace Engine::MaterialGraph;
+    using Engine::Vec2;
+    using Engine::Vec4;
+    MaterialGraph graph;
+    const uint32 out = AddMaterialNode(graph, MaterialNodeKind::Output,
+                                       Vec2(600, 0));
+    const uint32 aNode = AddMaterialNode(
+        graph, MaterialNodeKind::VectorParameter, Vec2(0, 0));
+    const uint32 bNode = AddMaterialNode(
+        graph, MaterialNodeKind::VectorParameter, Vec2(0, 120));
+    const uint32 minNode = AddMaterialNode(graph, MaterialNodeKind::Min,
+                                           Vec2(180, 0));
+    const uint32 maxNode = AddMaterialNode(graph, MaterialNodeKind::Max,
+                                           Vec2(180, 120));
+    ASSERT_NE(out, 0u);
+    ASSERT_NE(aNode, 0u);
+    ASSERT_NE(bNode, 0u);
+    ASSERT_NE(minNode, 0u);
+    ASSERT_NE(maxNode, 0u);
+    const float aValues[4] = {1.0f, 5.0f, -2.0f, 4.0f};
+    const float bValues[4] = {3.0f, 2.0f, -1.0f, 8.0f};
+    ASSERT_TRUE(SetMaterialNodeValues(graph, aNode, aValues));
+    ASSERT_TRUE(SetMaterialNodeValues(graph, bNode, bValues));
+    ASSERT_NE(AddMaterialLink(graph, aNode, 0, minNode, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, bNode, 0, minNode, 1), 0u);
+    ASSERT_NE(AddMaterialLink(graph, minNode, 0, out, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, aNode, 0, maxNode, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, bNode, 0, maxNode, 1), 0u);
+    ASSERT_NE(AddMaterialLink(graph, maxNode, 0, out, 4), 0u);
+
+    MaterialEvaluationContext ctx;
+    MaterialSurface surface;
+    ASSERT_TRUE(EvaluateMaterialGraph(graph, ctx, surface));
+    EXPECT_FLOAT_EQ(surface.baseColor.x, 1.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.y, 2.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.z, -2.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.w, 4.0f);
+    EXPECT_FLOAT_EQ(surface.emissive.x, 3.0f);
+    EXPECT_FLOAT_EQ(surface.emissive.y, 5.0f);
+    EXPECT_FLOAT_EQ(surface.emissive.z, -1.0f);
+    EXPECT_FLOAT_EQ(surface.emissive.w, 8.0f);
+
+    MaterialCompiledShader shader;
+    ASSERT_TRUE(CompileMaterialGraphToGlsl(graph, shader));
+    EXPECT_NE(shader.glsl.find("min(("), std::string::npos);
+    EXPECT_NE(shader.glsl.find("max(("), std::string::npos);
+    MaterialCompiledShader shader2;
+    ASSERT_TRUE(CompileMaterialGraphToGlsl(graph, shader2));
+    EXPECT_EQ(shader.glsl, shader2.glsl);
+
+    nlohmann::json json;
+    ASSERT_TRUE(SerializeMaterialGraphToJson(graph, json));
+    MaterialGraph loaded;
+    ASSERT_TRUE(DeserializeMaterialGraphFromJson(json, loaded));
+    ASSERT_NE(FindMaterialNode(loaded, minNode), nullptr);
+    ASSERT_NE(FindMaterialNode(loaded, maxNode), nullptr);
+    EXPECT_EQ(FindMaterialNode(loaded, minNode)->kind, MaterialNodeKind::Min);
+    EXPECT_EQ(FindMaterialNode(loaded, maxNode)->kind, MaterialNodeKind::Max);
+    EXPECT_STREQ(MaterialNodeKindName(MaterialNodeKind::Min), "Min");
+    EXPECT_STREQ(MaterialNodeKindName(MaterialNodeKind::Max), "Max");
+
+    // Append: Vec3 A + Float B -> Vec4(A.xyz, B.x).
+    MaterialGraph appendGraph;
+    const uint32 appendOut = AddMaterialNode(
+        appendGraph, MaterialNodeKind::Output, Vec2(500, 0));
+    const uint32 appendA = AddMaterialNode(
+        appendGraph, MaterialNodeKind::VectorParameter, Vec2(0, 0));
+    const uint32 appendB = AddMaterialNode(
+        appendGraph, MaterialNodeKind::ConstantFloat, Vec2(0, 150));
+    const uint32 appendNode = AddMaterialNode(
+        appendGraph, MaterialNodeKind::Append, Vec2(180, 0));
+    ASSERT_TRUE(SetMaterialNodeValues(appendGraph, appendA, aValues));
+    ASSERT_TRUE(SetMaterialNodeValue(appendGraph, appendB, 0, 0.75f));
+    ASSERT_NE(AddMaterialLink(appendGraph, appendA, 0, appendNode, 0), 0u);
+    ASSERT_NE(AddMaterialLink(appendGraph, appendB, 0, appendNode, 1), 0u);
+    ASSERT_NE(AddMaterialLink(appendGraph, appendNode, 0, appendOut, 0), 0u);
+    ASSERT_TRUE(EvaluateMaterialGraph(appendGraph, ctx, surface));
+    EXPECT_FLOAT_EQ(surface.baseColor.x, 1.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.y, 5.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.z, -2.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.w, 0.75f);
+    MaterialCompiledShader appendShader;
+    ASSERT_TRUE(CompileMaterialGraphToGlsl(appendGraph, appendShader));
+    EXPECT_NE(appendShader.glsl.find("vec4(("), std::string::npos);
+    EXPECT_NE(appendShader.glsl.find(").xyz"), std::string::npos);
+    nlohmann::json appendJson;
+    ASSERT_TRUE(SerializeMaterialGraphToJson(appendGraph, appendJson));
+    MaterialGraph appendLoaded;
+    ASSERT_TRUE(DeserializeMaterialGraphFromJson(appendJson, appendLoaded));
+    const MaterialNode* loadedAppend = FindMaterialNode(appendLoaded, appendNode);
+    ASSERT_NE(loadedAppend, nullptr);
+    EXPECT_EQ(loadedAppend->kind, MaterialNodeKind::Append);
+    EXPECT_STREQ(MaterialNodeKindName(MaterialNodeKind::Append), "Append");
+}
+
 TEST(MaterialGraphSerialization, RoundTripsJsonTextAndFileDeterministically) {
     using namespace Engine::MaterialGraph;
     MaterialGraph graph;
@@ -1465,9 +1561,10 @@ TEST(MaterialGraphLayout, CatalogSearchIsCaseInsensitiveAndDeterministic) {
     EXPECT_EQ(sample[0].kind, MaterialNodeKind::TextureSample);
 
     const auto math = SearchMaterialNodeCatalog("MATH");
-    EXPECT_EQ(math.size(), 17u)
+    EXPECT_EQ(math.size(), 20u)
         << "Add/Subtract/Multiply/Divide/Lerp/Clamp/OneMinus/Power/Sine/Dot/"
-           "Normalize/Fract/Abs/Saturate/Step/ComponentMask/Swizzle";
+           "Normalize/Fract/Abs/Saturate/Step/ComponentMask/Swizzle/Min/Max/"
+           "Append";
     const auto procedural = SearchMaterialNodeCatalog("noise");
     ASSERT_EQ(procedural.size(), 1u);
     EXPECT_EQ(procedural[0].kind, MaterialNodeKind::Noise);
