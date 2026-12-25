@@ -215,6 +215,38 @@ namespace Animation {
                m_PlaybackDirection != oldDirection || reachedEnd;
     }
 
+    bool AnimationTimelinePanel::JumpToPreviousKeyframe() {
+        float32 target = 0.0f;
+        if (!FindPreviousEditorAnimationKeyframeTime(
+                m_State.Timeline(), m_Playhead, target))
+            return false;
+        return SetPlayhead(target);
+    }
+
+    bool AnimationTimelinePanel::JumpToNextKeyframe() {
+        float32 target = 0.0f;
+        if (!FindNextEditorAnimationKeyframeTime(
+                m_State.Timeline(), m_Playhead, target))
+            return false;
+        return SetPlayhead(target);
+    }
+
+    bool AnimationTimelinePanel::JumpToPreviousMarker() {
+        float32 target = 0.0f;
+        if (!FindPreviousEditorAnimationMarkerTime(
+                m_State.Timeline(), m_Playhead, target))
+            return false;
+        return SetPlayhead(target);
+    }
+
+    bool AnimationTimelinePanel::JumpToNextMarker() {
+        float32 target = 0.0f;
+        if (!FindNextEditorAnimationMarkerTime(
+                m_State.Timeline(), m_Playhead, target))
+            return false;
+        return SetPlayhead(target);
+    }
+
     void AnimationTimelinePanel::DrawToolbar() {
         if (ImGui::Button("New")) {
             EditorAnimationTimeline timeline;
@@ -286,6 +318,34 @@ namespace Animation {
                 SetStatus(true, "Stepped forward one frame.", "");
             else
                 SetStatus(false, "", "Frame step failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Prev Key")) {
+            if (JumpToPreviousKeyframe())
+                SetStatus(true, "Jumped to previous keyframe.", "");
+            else
+                SetStatus(false, "", "No previous keyframe.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Next Key")) {
+            if (JumpToNextKeyframe())
+                SetStatus(true, "Jumped to next keyframe.", "");
+            else
+                SetStatus(false, "", "No next keyframe.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Prev Marker")) {
+            if (JumpToPreviousMarker())
+                SetStatus(true, "Jumped to previous marker.", "");
+            else
+                SetStatus(false, "", "No previous marker.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Next Marker")) {
+            if (JumpToNextMarker())
+                SetStatus(true, "Jumped to next marker.", "");
+            else
+                SetStatus(false, "", "No next marker.");
         }
         ImGui::SameLine();
         if (ImGui::Button("Snap Playhead")) {

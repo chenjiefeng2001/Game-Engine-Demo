@@ -94,13 +94,20 @@ namespace Engine {
 
     struct CameraBookmark {
         std::string name;
-        Vec3 position;
-        Vec3 focusPoint;
-        float distance;
-        float yaw;
-        float pitch;
-        float orbitYaw;
-        float orbitPitch;
+        Vec3 position{0.0f, 0.0f, 10.0f};
+        Vec3 focusPoint{0.0f, 0.0f, 0.0f};
+        float distance = 10.0f;
+        float yaw = 0.0f;
+        float pitch = 0.0f;
+        float orbitYaw = 0.0f;
+        float orbitPitch = 0.0f;
+        float roll = 0.0f;
+        float fieldOfView = 60.0f;
+        float orthographicSize = 5.0f;
+        float nearPlane = 0.1f;
+        float farPlane = 1000.0f;
+        bool orthographic = false;
+        bool valid = false;
     };
 
     // ═══════════════════════════════════════════════════════════════

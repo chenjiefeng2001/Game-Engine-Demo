@@ -50,6 +50,14 @@ namespace Animation {
         bool TogglePlayback();
         bool AdvancePlayback(float32 deltaSeconds);
 
+        /// Timeline navigation: jumps the playhead to the nearest active
+        /// keyframe/marker strictly before or after the current playhead.
+        /// Returns false and leaves the playhead untouched when none exists.
+        bool JumpToPreviousKeyframe();
+        bool JumpToNextKeyframe();
+        bool JumpToPreviousMarker();
+        bool JumpToNextMarker();
+
         /// Renames the selected track to @p name. Rejects when no track is
         /// selected, the track is missing, the name is empty or unchanged.
         bool RenameSelectedTrack(const std::string& name);

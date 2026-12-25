@@ -1770,4 +1770,143 @@ TEST(AnimationTimelinePanel, TimelineBarScrubbing) {
     EXPECT_FALSE(panel.IsPlaying());
 }
 
+TEST(EditorAnimationTimeline, NavigatesPreviousNextKeyframesAndMarkers) {
+    namespace A = Engine::Animation;
+    A::EditorAnimationTimelineState state;
+    A::EditorAnimationTimeline timeline;
+    timeline.name = "Nav";
+    timeline.duration = 5.0f;
+    ASSERT_TRUE(state.SetTimeline(timeline));
+    const uint32 trackA =
+        state.AddTrack("A", Engine::AnimationPropertyType::Float);
+    const uint32 trackB =
+        state.AddTrack("B", Engine::AnimationPropertyType::Float);
+    ASSERT_NE(trackA, 0u);
+    ASSERT_NE(trackB, 0u);
+    ASSERT_NE(state.AddKeyframe(trackA, 0.5f, std::array<float32, 4>{1, 0, 0, 1}),
+              0u);
+    ASSERT_NE(state.AddKeyframe(trackA, 2.0f, std::array<float32, 4>{2, 0, 0, 1}),
+              0u);
+    ASSERT_NE(state.AddKeyframe(trackB, 1.0f, std::array<float32, 4>{3, 0, 0, 1}),
+              0u);
+    ASSERT_NE(state.AddKeyframe(trackB, 3.0f, std::array<float32, 4>{4, 0, 0, 1}),
+              0u);
+    const auto& tl = state.Timeline();
+    float32 t = -1.0f;
+    EXPECT_FALSE(A::FindPreviousEditorAnimationKeyframeTime(tl, 0.5f, t));
+    EXPECT_FLOAT_EQ(t, -1.0f);
+    ASSERT_TRUE(A::FindNextEditorAnimationKeyframeTime(tl, 0.5f, t));
+    EXPECT_FLOAT_EQ(t, 1.0f);
+    ASSERT_TRUE(A::FindNextEditorAnimationKeyframeTime(tl, 1.0f, t));
+    EXPECT_FLOAT_EQ(t, 2.0f);
+    ASSERT_TRUE(A::FindPreviousEditorAnimationKeyframeTime(tl, 3.0f, t));
+    EXPECT_FLOAT_EQ(t, 2.0f);
+    t = 2.0f;
+    EXPECT_FALSE(A::FindNextEditorAnimationKeyframeTime(tl, 3.0f, t));
+    EXPECT_FLOAT_EQ(t, 2.0f);
+    // Track restriction.
+    ASSERT_TRUE(A::FindNextEditorAnimationKeyframeTime(tl, 0.5f, t, trackB));
+    EXPECT_FLOAT_EQ(t, 1.0f);
+    t = 9.0f;
+    EXPECT_FALSE(A::FindPreviousEditorAnimationKeyframeTime(tl, 1.0f, t, trackB));
+    EXPECT_FLOAT_EQ(t, 9.0f);
+
+    // Muted track is skipped even when explicitly targeted.
+    ASSERT_TRUE(state.SetTrackMuted(trackB, true));
+    ASSERT_TRUE(A::FindNextEditorAnimationKeyframeTime(
+        state.Timeline(), 0.5f, t));
+    EXPECT_FLOAT_EQ(t, 2.0f);
+    ASSERT_TRUE(A::FindPreviousEditorAnimationKeyframeTime(
+        state.Timeline(), 3.0f, t));
+    EXPECT_FLOAT_EQ(t, 2.0f);
+    EXPECT_FALSE(A::FindNextEditorAnimationKeyframeTime(
+        state.Timeline(), 0.5f, t, trackB));
+
+    // Solo B excludes track A while muted is cleared.
+    ASSERT_TRUE(state.SetTrackMuted(trackB, false));
+    ASSERT_TRUE(state.SetTrackSolo(trackB, true));
+    ASSERT_TRUE(A::FindNextEditorAnimationKeyframeTime(
+        state.Timeline(), 0.0f, t));
+    EXPECT_FLOAT_EQ(t, 1.0f);
+    ASSERT_TRUE(A::FindPreviousEditorAnimationKeyframeTime(
+        state.Timeline(), 3.0f, t));
+    EXPECT_FLOAT_EQ(t, 1.0f);
+    ASSERT_TRUE(state.SetTrackSolo(trackB, false));
+
+    ASSERT_NE(state.AddMarker(1.5f, "M1"), 0u);
+    ASSERT_NE(state.AddMarker(4.0f, "M2"), 0u);
+    const auto& tl2 = state.Timeline();
+    ASSERT_TRUE(A::FindNextEditorAnimationMarkerTime(tl2, 0.0f, t));
+    EXPECT_FLOAT_EQ(t, 1.5f);
+    ASSERT_TRUE(A::FindNextEditorAnimationMarkerTime(tl2, 1.5f, t));
+    EXPECT_FLOAT_EQ(t, 4.0f);
+    t = 4.0f;
+    EXPECT_FALSE(A::FindNextEditorAnimationMarkerTime(tl2, 4.0f, t));
+    EXPECT_FLOAT_EQ(t, 4.0f);
+    ASSERT_TRUE(A::FindPreviousEditorAnimationMarkerTime(tl2, 4.0f, t));
+    EXPECT_FLOAT_EQ(t, 1.5f);
+    t = 1.5f;
+    EXPECT_FALSE(A::FindPreviousEditorAnimationMarkerTime(tl2, 1.5f, t));
+    EXPECT_FLOAT_EQ(t, 1.5f);
+
+    // Invalid time/timeline fail closed without touching the output.
+    t = 0.25f;
+    EXPECT_FALSE(A::FindNextEditorAnimationKeyframeTime(
+        tl2, std::numeric_limits<float>::quiet_NaN(), t));
+    EXPECT_FALSE(A::FindNextEditorAnimationMarkerTime(
+        tl2, std::numeric_limits<float>::infinity(), t));
+    A::EditorAnimationTimeline broken = tl2;
+    broken.duration = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(A::FindNextEditorAnimationKeyframeTime(broken, 0.0f, t));
+    EXPECT_FALSE(A::FindNextEditorAnimationMarkerTime(broken, 0.0f, t));
+    EXPECT_FLOAT_EQ(t, 0.25f);
+}
+
+TEST(AnimationTimelinePanel, JumpsToPreviousNextKeyframesAndMarkers) {
+    namespace A = Engine::Animation;
+    A::AnimationTimelinePanel panel;
+    ASSERT_EQ(panel.State().Timeline().tracks.size(), 1u);
+    const uint32 trackId = panel.State().Timeline().tracks.front().id;
+    ASSERT_NE(trackId, 0u);
+    ASSERT_NE(panel.State().AddKeyframe(
+                  trackId, 0.5f, std::array<float32, 4>{1, 0, 0, 1}),
+              0u);
+    ASSERT_NE(panel.State().AddKeyframe(
+                  trackId, 2.0f, std::array<float32, 4>{2, 0, 0, 1}),
+              0u);
+
+    EXPECT_FALSE(panel.JumpToPreviousKeyframe());
+    EXPECT_FLOAT_EQ(panel.Playhead(), 0.0f);
+    ASSERT_TRUE(panel.JumpToNextKeyframe());
+    EXPECT_FLOAT_EQ(panel.Playhead(), 0.5f);
+    ASSERT_TRUE(panel.JumpToNextKeyframe());
+    EXPECT_FLOAT_EQ(panel.Playhead(), 2.0f);
+    EXPECT_FALSE(panel.JumpToNextKeyframe());
+    EXPECT_FLOAT_EQ(panel.Playhead(), 2.0f);
+    ASSERT_TRUE(panel.JumpToPreviousKeyframe());
+    EXPECT_FLOAT_EQ(panel.Playhead(), 0.5f);
+
+    ASSERT_NE(panel.State().AddMarker(1.0f, "M1"), 0u);
+    ASSERT_NE(panel.State().AddMarker(3.0f, "M2"), 0u);
+    ASSERT_TRUE(panel.SetPlayhead(0.75f));
+    ASSERT_TRUE(panel.JumpToNextMarker());
+    EXPECT_FLOAT_EQ(panel.Playhead(), 1.0f);
+    ASSERT_TRUE(panel.JumpToNextMarker());
+    EXPECT_FLOAT_EQ(panel.Playhead(), 3.0f);
+    EXPECT_FALSE(panel.JumpToNextMarker());
+    EXPECT_FLOAT_EQ(panel.Playhead(), 3.0f);
+    ASSERT_TRUE(panel.JumpToPreviousMarker());
+    EXPECT_FLOAT_EQ(panel.Playhead(), 1.0f);
+
+    // Jumping to the end keyframe during Once playback stops playback.
+    panel.State().Timeline().duration = 2.0f;
+    panel.State().Timeline().loopMode = Engine::AnimationLoopMode::Once;
+    ASSERT_TRUE(panel.SetPlayhead(0.6f));
+    ASSERT_TRUE(panel.TogglePlayback());
+    ASSERT_TRUE(panel.IsPlaying());
+    ASSERT_TRUE(panel.JumpToNextKeyframe());
+    EXPECT_FLOAT_EQ(panel.Playhead(), 2.0f);
+    EXPECT_FALSE(panel.IsPlaying());
+}
+
 } // namespace
