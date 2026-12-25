@@ -8602,6 +8602,62 @@ TEST(AnimationTimelinePanel, AddKeyToSelectedTrack) {
     EXPECT_FALSE(panel.AddKeyToSelectedTrack(1.0f, 1.0f));
 }
 
+TEST(AnimationTimelinePanel, SampleSelectedTrackAtPlayhead) {
+    namespace A = Engine::Animation;
+    A::AnimationTimelinePanel panel;
+    const uint32 trackId = panel.State().Timeline().tracks.front().id;
+    ASSERT_NE(trackId, 0u);
+    std::array<float32, 4> sampled{9, 9, 9, 9};
+
+    // No selected track / empty track -> reject, output untouched.
+    EXPECT_FALSE(panel.SampleSelectedTrackAt(0.0f, sampled));
+    ASSERT_TRUE(panel.State().SelectTrack(trackId));
+    EXPECT_FALSE(panel.SampleSelectedTrackAt(0.0f, sampled));
+    EXPECT_FLOAT_EQ(sampled[0], 9.0f);
+
+    // Two linear keys at 0 and 2: midpoint samples the average.
+    ASSERT_NE(panel.State().AddKeyframe(trackId, 0.0f, {0, 0, 0, 1}), 0u);
+    ASSERT_NE(panel.State().AddKeyframe(trackId, 2.0f, {10, 20, 0, 1}), 0u);
+    panel.State().Timeline().duration = 2.0f;
+    ASSERT_TRUE(panel.SampleSelectedTrackAt(1.0f, sampled));
+    EXPECT_FLOAT_EQ(sampled[0], 5.0f);
+    EXPECT_FLOAT_EQ(sampled[1], 10.0f);
+    EXPECT_FLOAT_EQ(sampled[2], 0.0f);
+    EXPECT_FLOAT_EQ(sampled[3], 1.0f);
+    // Playhead defaults to 0 -> first key value.
+    ASSERT_TRUE(panel.SampleSelectedTrackAtPlayhead(sampled));
+    EXPECT_FLOAT_EQ(sampled[0], 0.0f);
+
+    // Time wrapping follows the timeline loop mode.
+    ASSERT_TRUE(panel.SetLoopMode(Engine::AnimationLoopMode::Loop));
+    ASSERT_TRUE(panel.SampleSelectedTrackAt(2.5f, sampled));
+    EXPECT_FLOAT_EQ(sampled[0], 2.5f); // wrapped to 0.5 -> 2.5
+    ASSERT_TRUE(panel.SetLoopMode(Engine::AnimationLoopMode::PingPong));
+    ASSERT_TRUE(panel.SampleSelectedTrackAt(2.5f, sampled));
+    EXPECT_FLOAT_EQ(sampled[0], 7.5f); // ping-ponged to 1.5 -> 7.5
+
+    // Step interpolation holds the previous key.
+    ASSERT_TRUE(panel.State().SelectTrack(trackId));
+    ASSERT_TRUE(panel.SetSelectedTrackInterpolation(
+        Engine::AnimationInterpolation::Step));
+    ASSERT_TRUE(panel.SampleSelectedTrackAt(1.0f, sampled));
+    EXPECT_FLOAT_EQ(sampled[0], 0.0f);
+
+    // Non-finite time rejects with untouched output.
+    sampled = {9, 9, 9, 9};
+    EXPECT_FALSE(panel.SampleSelectedTrackAt(
+        std::numeric_limits<float>::quiet_NaN(), sampled));
+    EXPECT_FLOAT_EQ(sampled[0], 9.0f);
+
+    // Selecting a track without keys rejects.
+    const uint32 emptyTrack =
+        panel.State().AddTrack("Empty", Engine::AnimationPropertyType::Float);
+    ASSERT_NE(emptyTrack, 0u);
+    ASSERT_TRUE(panel.State().SelectTrack(emptyTrack));
+    EXPECT_FALSE(panel.SampleSelectedTrackAt(1.0f, sampled));
+    EXPECT_FLOAT_EQ(sampled[0], 9.0f);
+}
+
 TEST(EditorRigPose, ComputesWorldSkinningAndDeformsWeightedVertices) {
     using Engine::Vec3;
     using Engine::Mat4;

@@ -70,6 +70,16 @@ namespace Animation {
         /// or on the first track when no track is selected. Rejects empty
         /// timelines, non-finite times and locked/invalid results.
         bool AddKeyToSelectedTrack(float32 time, float32 value);
+        /// Samples the selected track at @p time (time is wrapped by the
+        /// timeline duration and loop mode when duration > 0) and writes the
+        /// evaluated value into @p outValues. Rejects when no track is
+        /// selected, it has no keyframes, the time is non-finite or sampling
+        /// fails; @p outValues is untouched on failure.
+        bool SampleSelectedTrackAt(float32 time,
+                                   std::array<float32, 4>& outValues) const;
+        /// Samples the selected track at the panel's current playhead.
+        bool SampleSelectedTrackAtPlayhead(
+            std::array<float32, 4>& outValues) const;
 
     private:
         void DrawToolbar();

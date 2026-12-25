@@ -420,7 +420,7 @@ cmake --build build --target AudioPhysicsSandbox
 
 全部创作能力以“纯逻辑头文件优先 + 可停靠 ImGui 面板”的方式实现：核心算法、数据模型、校验、序列化与撤销均位于引擎层，面板只负责交互与绘制。所有失败路径保持 Fail-Closed（不修改已有状态/输出、错误提示可见），UI 标签使用纯 ASCII、显式表格布局，且面板接入 `PanelVisibility`、`MainMenuBar`、`EditorLayoutSpec` 与 `EngineEditor::SyncPanelVisibility` 双向可见性同步；支持与视口选中对象联动（UV / Material Graph / Animation Timeline / Rig and Skin / Sculpt），并暴露只读 `SelectedName()` 供测试与外部查询。
 
-#### 网格编辑增强（9.445–9.541 对象级延伸）
+#### 网格编辑增强（9.445–9.542 对象级延伸）
 
 | 组件 | 说明 |
 |------|------|
@@ -523,7 +523,7 @@ cmake --build build --target AudioPhysicsSandbox
 | `Animation/EditorAnimationPoseSampler.h` | 按目标路径采样姿势（尊重轨道 `muted`；任一轨道 `solo` 时仅采样 solo 轨道）、多时间线分层混合 |
 | `Animation/EditorAnimationTangents.h` | 自动切线：按归一化段参数 Hermite 约定计算 Catmull-Rom 中心差分 in/outTangent（按相邻段时长缩放，Auto 模式更新、Free/Linear/Stepped/Constant 保留）；`ApplyAnimationTangentPreset` 批量设置切线模式（Linear/Stepped/Constant 清零，Auto 重算，失败恢复原轨道）；`SetAnimationKeyTangentMode` 设置单关键帧模式（自动重算/清零/Free 保留），`SetAnimationKeyTangentHandles` 写入自由 in/out 手柄并置 Free 模式，均校验维度非有限并 Fail-Closed；非法/单关键帧轨道拒绝 |
 | `Animation/EditorAnimationTimelineSerialization.h` | Schema v1 JSON/文件读写，枚举/类型/维度严格校验 |
-| `Animation/AnimationTimelinePanel.h/.cpp` | 可停靠时间线面板：文件/撤销重做、轨道与关键帧/标记编辑、Auto Tangents/Linear Tangents（可撤销）、Prev/Next Frame/Snap Playhead/Recalc Duration（`RecalculateTimelineDuration`）、Frame Rate 输入与 Set FPS 按钮（`SetFrameRate`）、Loop Mode 下拉（`SetLoopMode`）、Key Auto/Linear/Stepped/Free 按钮、In/Out Tangent 输入与 Apply Free Tangents、Snap Track to Frames/Snap All Tracks、Copy/Paste/Duplicate/Delete Key 与 Copy/Paste/Duplicate/Delete Track、Add Key To First Track/Add Key To Selected Track（`AddKeyToSelectedTrack(time, value)`：优先选中轨道，否则第一条轨道）、Track Up/Track Down 按钮、轨道列表可选中、选中轨道的关键帧列表（可点选行经 `SelectKeyframe`）、选中关键帧编辑（Key Move Time + `Move Keyframe` 经 `MoveSelectedKeyframe`、Edit Key Value + `Set Key Value` 经 `SetSelectedKeyframeValue`）、轨道行 Mute/Solo/Lock 复选框（`SetTrackMuted`/`SetTrackSolo`/`SetTrackLocked`）、Rename Track 按钮、Interpolation 下拉（Step/Linear/Smooth，`SetSelectedTrackInterpolation`）、Trim Track/Split @ Playhead、Retime Track/Retime Timeline/Reverse @ Duration/Quantize Track/Reduce Track、Add Event @ Playhead、Range Name/Start/End 与 Add Range 按钮（`AddRangeFromInputs`）、标记/范围/事件列表（可点选，事件行经 `SelectEvent` 选中）、Move Marker to Playhead/Rename Marker、Range to Playhead Span/Rename Range（`RenameSelectedRange`）、Move Event to Playhead/Rename Event/Set Event Payload（`MoveSelectedEvent`/`RenameSelectedEvent`/`SetSelectedEventPayload`）、刻度/关键帧/标记/播放头绘制、诊断状态栏 |
+| `Animation/AnimationTimelinePanel.h/.cpp` | 可停靠时间线面板：文件/撤销重做、轨道与关键帧/标记编辑、Auto Tangents/Linear Tangents（可撤销）、Prev/Next Frame/Snap Playhead/Recalc Duration（`RecalculateTimelineDuration`）、Frame Rate 输入与 Set FPS 按钮（`SetFrameRate`）、Loop Mode 下拉（`SetLoopMode`）、Key Auto/Linear/Stepped/Free 按钮、In/Out Tangent 输入与 Apply Free Tangents、Snap Track to Frames/Snap All Tracks、Copy/Paste/Duplicate/Delete Key 与 Copy/Paste/Duplicate/Delete Track、Add Key To First Track/Add Key To Selected Track（`AddKeyToSelectedTrack(time, value)`：优先选中轨道，否则第一条轨道）、`SampleSelectedTrackAt(time, outValues)`/`SampleSelectedTrackAtPlayhead(outValues)`（按时间线 duration/loopMode 包裹后采样选中轨道，无选中/无关键帧/非有限时间拒绝且不改输出）与 `Sampled @ Playhead` 数值显示、Track Up/Track Down 按钮、轨道列表可选中、选中轨道的关键帧列表（可点选行经 `SelectKeyframe`）、选中关键帧编辑（Key Move Time + `Move Keyframe` 经 `MoveSelectedKeyframe`、Edit Key Value + `Set Key Value` 经 `SetSelectedKeyframeValue`）、轨道行 Mute/Solo/Lock 复选框（`SetTrackMuted`/`SetTrackSolo`/`SetTrackLocked`）、Rename Track 按钮、Interpolation 下拉（Step/Linear/Smooth，`SetSelectedTrackInterpolation`）、Trim Track/Split @ Playhead、Retime Track/Retime Timeline/Reverse @ Duration/Quantize Track/Reduce Track、Add Event @ Playhead、Range Name/Start/End 与 Add Range 按钮（`AddRangeFromInputs`）、标记/范围/事件列表（可点选，事件行经 `SelectEvent` 选中）、Move Marker to Playhead/Rename Marker、Range to Playhead Span/Rename Range（`RenameSelectedRange`）、Move Event to Playhead/Rename Event/Set Event Payload（`MoveSelectedEvent`/`RenameSelectedEvent`/`SetSelectedEventPayload`）、刻度/关键帧/标记/播放头绘制、诊断状态栏 |
 
 #### 绑定与蒙皮（M4，9.427–9.433）
 
@@ -735,13 +735,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.541）
+### Native / DCC 编辑器验证（本地 Debug，9.542）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **280/280** 通过（覆盖共享基础层、UV 岛平均缩放/球面投影与 More/Less 选择、材质图、时间线含自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **281/281** 通过（覆盖共享基础层、UV 岛平均缩放/球面投影与 More/Less 选择、材质图、时间线含自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过 |
