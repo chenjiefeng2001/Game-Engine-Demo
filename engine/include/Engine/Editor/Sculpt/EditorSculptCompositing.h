@@ -10,6 +10,7 @@
 #include "Engine/Core/Renderer/Mesh.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <map>
@@ -237,6 +238,125 @@ namespace Sculpt {
             if (!next.IsValid()) return false;
             result = std::move(next);
         }
+        mesh = std::move(result);
+        return true;
+    }
+
+    /// Vertex-clustering decimation for sculpt meshes: vertices sharing a
+    /// cell of size @p cellSize collapse onto the lowest-index representative
+    /// in that cell; the representative keeps its position, averages the
+    /// merged masks (clamped 0..1) and ORs locked flags. Degenerate triangles
+    /// are dropped, unreferenced vertices are compacted, remaining triangles
+    /// are rewound to the compacted ids in deterministic order and normals are
+    /// recomputed. Rejects invalid meshes, non-positive/non-finite cell size,
+    /// no actual merge or a result with no faces; mesh is untouched on failure.
+    inline bool DecimateSculptMesh(EditorSculptMesh& mesh, float32 cellSize) {
+        if (!mesh.IsValid() || mesh.triangles.empty() ||
+            !std::isfinite(cellSize) || cellSize <= 0.0f)
+            return false;
+        const size_t vertexCount = mesh.vertices.size();
+        std::map<std::array<int64, 3>, uint32> cells;
+        std::vector<uint32> rep(vertexCount, 0u);
+        std::vector<float32> maskSum(vertexCount, 0.0f);
+        std::vector<uint32> maskCount(vertexCount, 0u);
+        std::vector<bool> lockedOr(vertexCount, false);
+        bool merged = false;
+        for (size_t i = 0; i < vertexCount; ++i) {
+            const Vec3& p = mesh.vertices[i].position;
+            const float32 qx = p.x / cellSize;
+            const float32 qy = p.y / cellSize;
+            const float32 qz = p.z / cellSize;
+            if (!std::isfinite(qx) || !std::isfinite(qy) ||
+                !std::isfinite(qz) || std::fabs(qx) > 1e12f ||
+                std::fabs(qy) > 1e12f || std::fabs(qz) > 1e12f)
+                return false;
+            const std::array<int64, 3> key = {
+                static_cast<int64>(std::floor(qx)),
+                static_cast<int64>(std::floor(qy)),
+                static_cast<int64>(std::floor(qz))};
+            auto it = cells.find(key);
+            uint32 representative = 0u;
+            if (it == cells.end()) {
+                representative = static_cast<uint32>(i);
+                cells.emplace(key, representative);
+                maskSum[representative] = mesh.vertices[i].mask;
+                maskCount[representative] = 1u;
+                lockedOr[representative] = mesh.vertices[i].locked;
+            } else {
+                representative = it->second;
+                merged = true;
+                maskSum[representative] += mesh.vertices[i].mask;
+                maskCount[representative] += 1u;
+                lockedOr[representative] =
+                    lockedOr[representative] || mesh.vertices[i].locked;
+            }
+            rep[i] = representative;
+        }
+        if (!merged) return false;
+
+        std::vector<uint32> compactRep(vertexCount, 0xFFFFFFFFu);
+        std::vector<SculptVertex> vertices;
+        vertices.reserve(vertexCount);
+        std::vector<uint32> remappedTriangles;
+        remappedTriangles.reserve(mesh.triangles.size());
+        for (size_t i = 0; i < vertexCount; ++i) {
+            if (rep[i] != static_cast<uint32>(i)) continue;
+            if (maskSum[i] <= 0.0f || maskCount[i] == 0u) {
+                // Representative with count zero cannot happen, but keep the
+                // averaging explicit and finite.
+                maskSum[i] = mesh.vertices[i].mask;
+                maskCount[i] = 1u;
+            }
+            SculptVertex v = mesh.vertices[i];
+            v.mask = std::clamp(maskSum[i] / static_cast<float32>(maskCount[i]),
+                                0.0f, 1.0f);
+            if (!std::isfinite(v.mask)) return false;
+            v.locked = lockedOr[i];
+            compactRep[i] = static_cast<uint32>(vertices.size());
+            vertices.push_back(v);
+        }
+        // Drop degenerate triangles and compact away vertices only used by
+        // dropped triangles.
+        std::vector<uint32> mapped;
+        mapped.reserve(mesh.triangles.size());
+        for (size_t t = 0; t + 2 < mesh.triangles.size(); t += 3) {
+            const uint32 a = rep[mesh.triangles[t]];
+            const uint32 b = rep[mesh.triangles[t + 1]];
+            const uint32 c = rep[mesh.triangles[t + 2]];
+            if (a == b || b == c || a == c) continue;
+            mapped.push_back(a);
+            mapped.push_back(b);
+            mapped.push_back(c);
+        }
+        if (mapped.empty()) return false;
+        std::vector<bool> used(vertices.size(), false);
+        for (uint32 oldRep : mapped)
+            used[compactRep[oldRep]] = true;
+        std::vector<uint32> finalIndex(vertices.size(), 0xFFFFFFFFu);
+        std::vector<SculptVertex> compactVertices;
+        for (size_t i = 0; i < vertices.size(); ++i) {
+            if (!used[i]) continue;
+            finalIndex[i] = static_cast<uint32>(compactVertices.size());
+            compactVertices.push_back(vertices[i]);
+        }
+        std::vector<uint32> finalTriangles;
+        finalTriangles.reserve(mapped.size());
+        for (size_t t = 0; t + 2 < mapped.size(); t += 3) {
+            const uint32 a = finalIndex[compactRep[mapped[t]]];
+            const uint32 b = finalIndex[compactRep[mapped[t + 1]]];
+            const uint32 c = finalIndex[compactRep[mapped[t + 2]]];
+            if (a == b || b == c || a == c) continue;
+            finalTriangles.push_back(a);
+            finalTriangles.push_back(b);
+            finalTriangles.push_back(c);
+        }
+        if (finalTriangles.empty()) return false;
+        EditorSculptMesh result;
+        result.name = mesh.name;
+        result.vertices = std::move(compactVertices);
+        result.triangles = std::move(finalTriangles);
+        ComputeSculptNormals(result);
+        if (!result.IsValid()) return false;
         mesh = std::move(result);
         return true;
     }

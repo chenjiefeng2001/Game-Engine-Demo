@@ -309,6 +309,74 @@ TEST(EditorMeshSelectionTools, SelectsBoundaryNonManifoldLooseAndFilters) {
     EXPECT_FALSE(FindMeshFacesByArea(box, -1.0f, 2.0f, faces));
 }
 
+TEST(EditorMeshSelectionTools, SelectsRandomElementsDeterministically) {
+    using namespace Engine;
+    Mesh box = MakeWeldedBox();
+    MeshSelectionElements elements;
+    // Invalid inputs reject and leave the output untouched.
+    MeshSelectionElements sentinel;
+    sentinel.vertices = {99u};
+    EXPECT_FALSE(FindMeshRandomSelection(box, SelectionMode::Object, 0.5f, 1u,
+                                         sentinel));
+    EXPECT_FALSE(FindMeshRandomSelection(box, SelectionMode::Vertex, 0.0f, 1u,
+                                         sentinel));
+    EXPECT_FALSE(FindMeshRandomSelection(box, SelectionMode::Vertex, -0.1f, 1u,
+                                         sentinel));
+    EXPECT_FALSE(FindMeshRandomSelection(box, SelectionMode::Vertex, 1.1f, 1u,
+                                         sentinel));
+    EXPECT_FALSE(FindMeshRandomSelection(
+        box, SelectionMode::Vertex, std::numeric_limits<float>::quiet_NaN(),
+        1u, sentinel));
+    EXPECT_FALSE(FindMeshRandomSelection(
+        box, SelectionMode::Vertex, std::numeric_limits<float>::infinity(),
+        1u, sentinel));
+    EXPECT_EQ(sentinel.vertices, std::vector<uint32>({99u}));
+    Mesh emptyMesh;
+    EXPECT_FALSE(FindMeshRandomSelection(emptyMesh, SelectionMode::Vertex, 0.5f,
+                                         1u, sentinel));
+
+    // Fraction 1 selects every candidate in sorted order.
+    ASSERT_TRUE(FindMeshRandomSelection(box, SelectionMode::Vertex, 1.0f, 7u,
+                                        elements));
+    ASSERT_EQ(elements.vertices.size(), 8u);
+    EXPECT_TRUE(std::is_sorted(elements.vertices.begin(),
+                               elements.vertices.end()));
+    EXPECT_EQ(elements.vertices.front(), 0u);
+    EXPECT_EQ(elements.vertices.back(), 7u);
+    ASSERT_TRUE(FindMeshRandomSelection(box, SelectionMode::Face, 1.0f, 7u,
+                                        elements));
+    EXPECT_EQ(elements.faces.size(), 12u);
+    ASSERT_TRUE(FindMeshRandomSelection(box, SelectionMode::Edge, 1.0f, 7u,
+                                        elements));
+    EXPECT_EQ(elements.edges.size(), 18u);
+    EXPECT_TRUE(std::is_sorted(elements.edges.begin(), elements.edges.end()));
+    EXPECT_EQ(std::adjacent_find(elements.edges.begin(), elements.edges.end()),
+              elements.edges.end());
+
+    // Fixed seed is reproducible and lower fractions are strict subsets.
+    MeshSelectionElements quarter;
+    MeshSelectionElements half;
+    MeshSelectionElements halfAgain;
+    ASSERT_TRUE(FindMeshRandomSelection(box, SelectionMode::Vertex, 0.25f,
+                                        123u, quarter));
+    ASSERT_TRUE(FindMeshRandomSelection(box, SelectionMode::Vertex, 0.50f,
+                                        123u, half));
+    ASSERT_TRUE(FindMeshRandomSelection(box, SelectionMode::Vertex, 0.50f,
+                                        123u, halfAgain));
+    EXPECT_EQ(half.vertices, halfAgain.vertices);
+    EXPECT_FALSE(quarter.vertices.empty());
+    EXPECT_LT(quarter.vertices.size(), 8u);
+    EXPECT_TRUE(std::includes(half.vertices.begin(), half.vertices.end(),
+                              quarter.vertices.begin(),
+                              quarter.vertices.end()));
+    MeshSelectionElements faces;
+    ASSERT_TRUE(FindMeshRandomSelection(box, SelectionMode::Face, 0.5f, 7u,
+                                        faces));
+    EXPECT_FALSE(faces.faces.empty());
+    EXPECT_LT(faces.faces.size(), 12u);
+    EXPECT_TRUE(std::is_sorted(faces.faces.begin(), faces.faces.end()));
+}
+
 TEST(ViewportPanelMeshEdit, SelectionFiltersIntegrateWithViewport) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("SelectionObject");
@@ -334,6 +402,40 @@ TEST(ViewportPanelMeshEdit, SelectionFiltersIntegrateWithViewport) {
     ASSERT_TRUE(vp.SelectMeshFacesByArea(0.4f, 0.6f));
     EXPECT_EQ(vp.GetSelectedSubElements().size(), 2u);
     EXPECT_FALSE(vp.SelectMeshFacesByArea(10.0f, 20.0f));
+}
+
+TEST(ViewportPanelMeshEdit, SelectMeshRandomIntegratesWithSubElements) {
+    using namespace Engine;
+    auto obj = std::make_shared<GameObject>("RandomObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(MakeWeldedBox()));
+    ViewportPanel vp("random-selection");
+    vp.SetSelectedObject(obj);
+
+    // Object mode / invalid fraction reject without changing sub-elements.
+    vp.SetSelectionMode(SelectionMode::Object);
+    EXPECT_FALSE(vp.SelectMeshRandomElements(0.5f, 1u));
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    vp.ClearSelectedSubElement();
+    ASSERT_TRUE(vp.SelectMeshRandomElements(1.0f, 3u));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 8u);
+    const auto before = vp.GetSelectedSubElements();
+    EXPECT_FALSE(vp.SelectMeshRandomElements(0.0f, 3u));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), before.size());
+
+    ASSERT_TRUE(vp.SelectMeshRandomElements(0.5f, 9u));
+    const size_t vertexCount = vp.GetSelectedSubElements().size();
+    EXPECT_GT(vertexCount, 0u);
+    EXPECT_LT(vertexCount, 8u);
+    vp.ClearSelectedSubElement();
+    vp.SetSelectionMode(SelectionMode::Edge);
+    ASSERT_TRUE(vp.SelectMeshRandomElements(1.0f, 3u));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 18u);
+    vp.ClearSelectedSubElement();
+    vp.SetSelectionMode(SelectionMode::Face);
+    ASSERT_TRUE(vp.SelectMeshRandomElements(1.0f, 3u));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 12u);
 }
 
 TEST(EditorMeshTopologyOps, ClipsMeshByPlaneAndCapsCut) {

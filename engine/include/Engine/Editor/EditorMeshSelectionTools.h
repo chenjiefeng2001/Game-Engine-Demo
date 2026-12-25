@@ -564,4 +564,85 @@ namespace Engine {
         return true;
     }
 
+    /// Deterministically selects a seeded fraction of elements in @p mode
+    /// (Vertex/Edge/Face; Object rejected): each candidate id is hashed with
+    /// @p seed using a stable integer mixer and kept when its 32-bit hash is
+    /// below `fraction * 2^32`, so for a fixed seed a lower fraction is always
+    /// a subset of a higher fraction. @p fraction must be finite in (0, 1].
+    /// Edge ids follow the first-incident corner id convention of the other
+    /// selection tools. Invalid inputs or an empty selection return false
+    /// without touching @p out; output ids are sorted and unique.
+    inline bool FindMeshRandomSelection(const Mesh& mesh, SelectionMode mode,
+                                        float32 fraction, uint32 seed,
+                                        MeshSelectionElements& out) {
+        if (!ValidateMeshIndices(mesh) || !std::isfinite(fraction) ||
+            fraction <= 0.0f || fraction > 1.0f)
+            return false;
+        const std::vector<uint32>& indices = mesh.GetIndices();
+        const size_t vertexCount = mesh.GetVertices().size();
+        if (indices.empty() || vertexCount == 0u) return false;
+        std::vector<uint32> candidates;
+        if (mode == SelectionMode::Vertex) {
+            candidates.reserve(vertexCount);
+            for (uint32 i = 0; i < static_cast<uint32>(vertexCount); ++i)
+                candidates.push_back(i);
+        } else if (mode == SelectionMode::Face) {
+            const size_t faceCount = indices.size() / 3u;
+            candidates.reserve(faceCount);
+            for (uint32 i = 0; i < static_cast<uint32>(faceCount); ++i)
+                candidates.push_back(i);
+        } else if (mode == SelectionMode::Edge) {
+            std::map<uint64, uint32> edges;
+            const size_t faceCount = indices.size() / 3u;
+            for (size_t face = 0; face < faceCount; ++face) {
+                for (uint32 e = 0; e < 3u; ++e) {
+                    const uint32 a = indices[face * 3 + e];
+                    const uint32 b = indices[face * 3 + (e + 1) % 3];
+                    if (a == b) continue;
+                    const uint64 key = MeshSelectionDetail::EdgeKey(a, b);
+                    if (edges.find(key) == edges.end())
+                        edges.emplace(key, static_cast<uint32>(face * 3 + e));
+                }
+            }
+            for (const auto& entry : edges) candidates.push_back(entry.second);
+            std::sort(candidates.begin(), candidates.end());
+        } else {
+            return false;
+        }
+        if (candidates.empty()) return false;
+        const uint64 threshold =
+            fraction >= 1.0f
+                ? 0x100000000ull
+                : static_cast<uint64>(static_cast<double>(fraction) *
+                                      4294967296.0);
+        const auto hashId = [seed](uint32 id) {
+            uint32 h = seed ^ (id * 0x9e3779b9u);
+            h ^= h >> 16;
+            h *= 0x7feb352du;
+            h ^= h >> 15;
+            h *= 0x846ca68bu;
+            h ^= h >> 16;
+            return h;
+        };
+        MeshSelectionElements result;
+        if (mode == SelectionMode::Vertex) {
+            for (uint32 id : candidates)
+                if (static_cast<uint64>(hashId(id)) < threshold)
+                    result.vertices.push_back(id);
+            if (result.vertices.empty()) return false;
+        } else if (mode == SelectionMode::Edge) {
+            for (uint32 id : candidates)
+                if (static_cast<uint64>(hashId(id)) < threshold)
+                    result.edges.push_back(id);
+            if (result.edges.empty()) return false;
+        } else {
+            for (uint32 id : candidates)
+                if (static_cast<uint64>(hashId(id)) < threshold)
+                    result.faces.push_back(id);
+            if (result.faces.empty()) return false;
+        }
+        out = std::move(result);
+        return true;
+    }
+
 } // namespace Engine

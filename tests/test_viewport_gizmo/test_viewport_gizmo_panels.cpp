@@ -979,6 +979,84 @@ TEST(SculptPanel, SubdivideMeshAddsResolutionAndUndo) {
     EXPECT_EQ(brokenPanel.UndoDepth(), brokenUndo);
 }
 
+TEST(SculptPanel, DecimateMeshByClusteringAndUndo) {
+    namespace S = Engine::Sculpt;
+    auto makeMesh = []() {
+        S::EditorSculptMesh mesh;
+        mesh.name = "SculptDecimate";
+        mesh.vertices = {
+            S::SculptVertex{Engine::Vec3(0.0f, 0.0f, 0.0f),
+                            Engine::Vec3(0, 1, 0), 0.2f, false},
+            S::SculptVertex{Engine::Vec3(0.1f, 0.0f, 0.0f),
+                            Engine::Vec3(0, 1, 0), 0.8f, true},
+            S::SculptVertex{Engine::Vec3(1.0f, 0.0f, 0.0f),
+                            Engine::Vec3(0, 1, 0), 0.4f, false},
+            S::SculptVertex{Engine::Vec3(0.0f, 1.0f, 0.0f),
+                            Engine::Vec3(0, 1, 0), 0.5f, false}};
+        mesh.triangles = {0, 1, 2, 0, 2, 3};
+        return mesh;
+    };
+
+    // Cell size 0.5 merges vertices 0 and 1 (same cell): the representative
+    // averages mask (0.2+0.8)/2 = 0.5 and ORs locked; the degenerate triangle
+    // {0,1,2} is dropped, leaving one triangle {0,2,3} and 3 compacted verts.
+    S::EditorSculptMesh mesh = makeMesh();
+    ASSERT_TRUE(S::DecimateSculptMesh(mesh, 0.5f));
+    ASSERT_EQ(mesh.vertices.size(), 3u);
+    ASSERT_EQ(mesh.triangles.size(), 3u);
+    EXPECT_EQ(mesh.name, "SculptDecimate");
+    EXPECT_TRUE(mesh.IsValid());
+    EXPECT_EQ(mesh.vertices[0].position, Engine::Vec3(0.0f, 0.0f, 0.0f));
+    EXPECT_NEAR(mesh.vertices[0].mask, 0.5f, 1e-5f);
+    EXPECT_TRUE(mesh.vertices[0].locked);
+    EXPECT_EQ(mesh.vertices[1].position, Engine::Vec3(1.0f, 0.0f, 0.0f));
+    EXPECT_NEAR(mesh.vertices[1].mask, 0.4f, 1e-5f);
+    EXPECT_FALSE(mesh.vertices[1].locked);
+    EXPECT_EQ(mesh.vertices[2].position, Engine::Vec3(0.0f, 1.0f, 0.0f));
+    for (const S::SculptVertex& v : mesh.vertices)
+        EXPECT_NEAR(Engine::Vec3::Length(v.normal), 1.0f, 1e-4f);
+
+    // Fail-closed: no merge, all faces collapsed, invalid cell sizes/meshes.
+    S::EditorSculptMesh noMerge = makeMesh();
+    EXPECT_FALSE(S::DecimateSculptMesh(noMerge, 0.05f));
+    EXPECT_EQ(noMerge.vertices.size(), 4u);
+    EXPECT_EQ(noMerge.triangles.size(), 6u);
+    S::EditorSculptMesh collapsed = makeMesh();
+    EXPECT_FALSE(S::DecimateSculptMesh(collapsed, 10.0f));
+    EXPECT_EQ(collapsed.vertices.size(), 4u);
+    EXPECT_EQ(collapsed.triangles.size(), 6u);
+    S::EditorSculptMesh bad = makeMesh();
+    EXPECT_FALSE(S::DecimateSculptMesh(bad, 0.0f));
+    EXPECT_FALSE(S::DecimateSculptMesh(bad, -1.0f));
+    EXPECT_FALSE(S::DecimateSculptMesh(
+        bad, std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(S::DecimateSculptMesh(
+        bad, std::numeric_limits<float>::infinity()));
+    EXPECT_EQ(bad.vertices.size(), 4u);
+    S::EditorSculptMesh broken = makeMesh();
+    broken.triangles = {0, 1, 9};
+    EXPECT_FALSE(S::DecimateSculptMesh(broken, 0.5f));
+    EXPECT_EQ(broken.vertices.size(), 4u);
+
+    // Panel wrapper records undo only on success and restores via undo/redo.
+    S::SculptPanel panel;
+    panel.Mesh() = makeMesh();
+    const size_t undoStart = panel.UndoDepth();
+    EXPECT_FALSE(panel.DecimateMesh(0.05f));
+    EXPECT_EQ(panel.Mesh().vertices.size(), 4u);
+    EXPECT_EQ(panel.UndoDepth(), undoStart);
+    ASSERT_TRUE(panel.DecimateMesh(0.5f));
+    EXPECT_EQ(panel.Mesh().vertices.size(), 3u);
+    EXPECT_EQ(panel.Mesh().TriangleCount(), 1u);
+    EXPECT_EQ(panel.UndoDepth(), undoStart + 1u);
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_EQ(panel.Mesh().vertices.size(), 4u);
+    EXPECT_EQ(panel.Mesh().TriangleCount(), 2u);
+    ASSERT_TRUE(panel.Redo());
+    EXPECT_EQ(panel.Mesh().vertices.size(), 3u);
+    EXPECT_EQ(panel.Mesh().TriangleCount(), 1u);
+}
+
 TEST(EditorPanelSelectionBinding, SyncTargetTracksSelection) {
     using Engine::Mesh;
     Engine::MaterialGraphPanel materialPanel;
