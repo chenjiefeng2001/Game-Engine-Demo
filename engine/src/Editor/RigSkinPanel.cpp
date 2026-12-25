@@ -4,6 +4,7 @@
 #include "Engine/Editor/Rig/EditorRigSkinSerialization.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <string>
 
@@ -144,6 +145,42 @@ namespace Rig {
                                iterations, factor))
             return false;
         m_Skin = std::move(smoothed);
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
+    bool RigSkinPanel::PaintSelectedBoneWeightsAt(const Vec3& center) {
+        if (m_SelectedBoneId == 0u) return false;
+        if (!std::isfinite(center.x) || !std::isfinite(center.y) ||
+            !std::isfinite(center.z))
+            return false;
+        if (m_Skin.vertexPositions.empty() || !m_Skin.IsValid())
+            return false;
+        if (!std::isfinite(m_WeightBrush.radius) ||
+            m_WeightBrush.radius <= 0.0f)
+            return false;
+        if (!std::isfinite(m_WeightBrush.strength)) return false;
+        if (!std::isfinite(m_WeightBrush.falloff) ||
+            m_WeightBrush.falloff <= 0.0f)
+            return false;
+        if (m_WeightBrush.mirrorAxis < -1 || m_WeightBrush.mirrorAxis > 2)
+            return false;
+        // Skin weights index bones by their position in the rig's bone list
+        // (0..boneCount-1), not by EditorRigBone::id.
+        const int32 boneIndex = FindRigBoneIndex(m_Rig, m_SelectedBoneId);
+        if (boneIndex < 0 ||
+            static_cast<uint32>(boneIndex) >= m_Skin.boneCount)
+            return false;
+        SkinWeightBrushParams params = m_WeightBrush;
+        params.boneId = static_cast<uint32>(boneIndex);
+        EditorSkinWeightDocument painted = m_Skin;
+        PaintSkinWeightBrush(painted, center, params);
+        if (!painted.IsValid()) return false;
+        if (painted.weights == m_Skin.weights &&
+            painted.boneIndices == m_Skin.boneIndices)
+            return false; // stroke changed nothing
+        m_Skin = std::move(painted);
         m_HasPoseEvaluation = false;
         m_DeformedPositions.clear();
         return true;
@@ -396,6 +433,27 @@ namespace Rig {
         else
             ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.40f, 1.0f),
                                "Issues: %zu", issues.size());
+        ImGui::Separator();
+        ImGui::Text("Weight Paint");
+        ImGui::SliderFloat("Radius##WeightBrush", &m_WeightBrush.radius,
+                           0.1f, 5.0f);
+        ImGui::SliderFloat("Strength##WeightBrush", &m_WeightBrush.strength,
+                           0.0f, 1.0f);
+        ImGui::SliderFloat("Falloff##WeightBrush", &m_WeightBrush.falloff,
+                           1.0f, 4.0f);
+        int mirrorIndex = m_WeightBrush.mirrorAxis + 1;
+        const char* mirrorLabels[] = {"None", "X", "Y", "Z"};
+        if (ImGui::Combo("Mirror##WeightBrush", &mirrorIndex, mirrorLabels,
+                         IM_ARRAYSIZE(mirrorLabels)))
+            m_WeightBrush.mirrorAxis = mirrorIndex - 1;
+        ImGui::InputFloat3("Brush Center", m_BrushCenter);
+        if (ImGui::Button("Paint Weights (Selected Bone)")) {
+            if (PaintSelectedBoneWeightsAt(
+                    Vec3(m_BrushCenter[0], m_BrushCenter[1], m_BrushCenter[2])))
+                SetStatus(true, "Bone weights painted.", "");
+            else
+                SetStatus(false, "", "Paint weights failed.");
+        }
         ImGui::EndChild();
     }
 
