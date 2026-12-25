@@ -420,7 +420,7 @@ cmake --build build --target AudioPhysicsSandbox
 
 全部创作能力以“纯逻辑头文件优先 + 可停靠 ImGui 面板”的方式实现：核心算法、数据模型、校验、序列化与撤销均位于引擎层，面板只负责交互与绘制。所有失败路径保持 Fail-Closed（不修改已有状态/输出、错误提示可见），UI 标签使用纯 ASCII、显式表格布局，且面板接入 `PanelVisibility`、`MainMenuBar`、`EditorLayoutSpec` 与 `EngineEditor::SyncPanelVisibility` 双向可见性同步；支持与视口选中对象联动（UV / Material Graph / Animation Timeline / Rig and Skin / Sculpt），并暴露只读 `SelectedName()` 供测试与外部查询。
 
-#### 网格编辑增强（9.445–9.516 对象级延伸）
+#### 网格编辑增强（9.445–9.517 对象级延伸）
 
 | 组件 | 说明 |
 |------|------|
@@ -523,7 +523,7 @@ cmake --build build --target AudioPhysicsSandbox
 | `Animation/EditorAnimationPoseSampler.h` | 按目标路径采样姿势、多时间线分层混合 |
 | `Animation/EditorAnimationTangents.h` | 自动切线：按归一化段参数 Hermite 约定计算 Catmull-Rom 中心差分 in/outTangent（按相邻段时长缩放，Auto 模式更新、Free/Linear/Stepped/Constant 保留）；`ApplyAnimationTangentPreset` 批量设置切线模式（Linear/Stepped/Constant 清零，Auto 重算，失败恢复原轨道）；`SetAnimationKeyTangentMode` 设置单关键帧模式（自动重算/清零/Free 保留），`SetAnimationKeyTangentHandles` 写入自由 in/out 手柄并置 Free 模式，均校验维度非有限并 Fail-Closed；非法/单关键帧轨道拒绝 |
 | `Animation/EditorAnimationTimelineSerialization.h` | Schema v1 JSON/文件读写，枚举/类型/维度严格校验 |
-| `Animation/AnimationTimelinePanel.h/.cpp` | 可停靠时间线面板：文件/撤销重做、轨道与关键帧/标记编辑、Auto Tangents/Linear Tangents（可撤销）、Prev/Next Frame/Snap Playhead、Key Auto/Linear/Stepped/Free 按钮、In/Out Tangent 输入与 Apply Free Tangents、Snap Track to Frames/Snap All Tracks、Copy/Paste/Duplicate/Delete Key 与 Copy/Paste/Duplicate/Delete Track、Track Up/Track Down 按钮、轨道列表可选中、Trim Track/Split @ Playhead、Retime Track/Reverse @ Duration/Quantize Track/Reduce Track、Add Event @ Playhead、标记/范围/事件删除列表（可点选）、Move Marker to Playhead/Rename Marker、Range to Playhead Span、刻度/关键帧/标记/播放头绘制、诊断状态栏 |
+| `Animation/AnimationTimelinePanel.h/.cpp` | 可停靠时间线面板：文件/撤销重做、轨道与关键帧/标记编辑、Auto Tangents/Linear Tangents（可撤销）、Prev/Next Frame/Snap Playhead、Key Auto/Linear/Stepped/Free 按钮、In/Out Tangent 输入与 Apply Free Tangents、Snap Track to Frames/Snap All Tracks、Copy/Paste/Duplicate/Delete Key 与 Copy/Paste/Duplicate/Delete Track、Track Up/Track Down 按钮、轨道列表可选中、Rename Track 按钮、Interpolation 下拉（Step/Linear/Smooth，`SetSelectedTrackInterpolation`）、Trim Track/Split @ Playhead、Retime Track/Reverse @ Duration/Quantize Track/Reduce Track、Add Event @ Playhead、Range Name/Start/End 与 Add Range 按钮（`AddRangeFromInputs`）、标记/范围/事件删除列表（可点选）、Move Marker to Playhead/Rename Marker、Range to Playhead Span、刻度/关键帧/标记/播放头绘制、诊断状态栏 |
 
 #### 绑定与蒙皮（M4，9.427–9.433）
 
@@ -532,12 +532,12 @@ cmake --build build --target AudioPhysicsSandbox
 | `Rig/EditorRigHierarchy.h` | 骨骼层级：名称唯一、父索引/无环校验、增删/重父（含环拒绝与级联删除）、`RenameRigBone`（空名/重复名/未知 ID/同名无操作拒绝，校验失败恢复原名）、子节点查询、世界姿势计算 |
 | `Rig/EditorSkinWeightDocument.h` | 每顶点最多 4 影响、权重和校验/归一化、按槽设置、最近骨骼自动绑定与反距离权重 |
 | `Rig/EditorSkinWeightBrush.h` | 权重笔刷：半径/强度/衰减指数、镜像轴、影响槽复用/最小权重替换、绘制后归一化 |
-| `Rig/EditorSkinWeightOperations.h` | 顶点映射镜像、权重文档传递、按最小权重/最大影响数清理并归一化、`SmoothSkinWeights(doc, triangles, iterations, factor)` 按三角网格唯一邻接迭代平滑权重（当前值×(1-factor)+邻居均值×factor，保留最强 4 骨并按权重降序/骨 ID 升序打破平局，孤立顶点保持，失败不改文档） |
+| `Rig/EditorSkinWeightOperations.h` | 顶点映射镜像、权重文档传递、按最小权重/最大影响数清理并归一化、`SmoothSkinWeights(doc, triangles, iterations, factor)` 按三角网格唯一邻接迭代平滑权重（当前值×(1-factor)+邻居均值×factor，保留最强 4 骨并按权重降序/骨 ID 升序打破平局，孤立顶点保持，失败不改文档）、`RemoveRigBoneFromSkin(rig, doc, boneId)`（移除骨骼及后代、被删权重合并到存活根骨、存活骨骼索引下移、每顶点保留最强 4 影响并归一化；至少保留一根骨骼，非法文档/未知骨骼 Fail-Closed 且不改 rig/doc） |
 | `Rig/EditorSkinWeightDiagnostics.h` | 未加权、权重和偏差、超限影响、非法骨骼索引诊断；按骨骼/总权重生成 0..1 热力图 |
 | `Rig/EditorRigSkinSerialization.h` | 骨骼层级与蒙皮权重 schema v1 JSON/文件读写（新增 `SaveSkinWeightsToFile`/`LoadSkinWeightsFromFile`）；基于骨骼世界平移与顶点权重的线性混合姿势变形 |
-| `Rig/EditorRigPose.h` | 骨骼 TRS（弧度欧拉）合成列主序本地矩阵；沿层级递归计算 bind/current-pose 世界矩阵、4x4 高斯消元求逆绑定矩阵、`worldPose * inverseBind` 蒙皮矩阵；`DeformSkinnedPositionsWithMatrices` 以最多 4 权重线性混合变换顶点；`EditorRigPoseSnapshot` + `CaptureRigPose`/`ApplyRigPoseSnapshot`（按骨 ID 校验完整匹配、无效骨架/缺失骨/非有限值/重复 ID Fail-Closed 且不改输出）、`MirrorRigPoseX`（X 反射共轭：translation.x 与 Euler y/z 取反，x/scale 保持）；非法骨架/奇异绑定/矩阵数量不匹配 Fail-Closed |
+| `Rig/EditorRigPose.h` | 骨骼 TRS（弧度欧拉）合成列主序本地矩阵；沿层级递归计算 bind/current-pose 世界矩阵、4x4 高斯消元求逆绑定矩阵、`worldPose * inverseBind` 蒙皮矩阵；`DeformSkinnedPositionsWithMatrices` 以最多 4 权重线性混合变换顶点；`EditorRigPoseSnapshot` + `CaptureRigPose`/`ApplyRigPoseSnapshot`（按骨 ID 校验完整匹配、无效骨架/缺失骨/非有限值/重复 ID Fail-Closed 且不改输出）、`MirrorRigPoseX`（X 反射共轭：translation.x 与 Euler y/z 取反，x/scale 保持）、`MirrorRigPoseY`（Y 反射共轭：translation.y 与 Euler x/z 取反）、`MirrorRigPoseZ`（Z 反射共轭：translation.z 与 Euler x/y 取反）；非法骨架/奇异绑定/矩阵数量不匹配 Fail-Closed |
 | `Rig/EditorRigSkeletonBridge.h` | `BuildEngineSkeletonFromRig`：按父先于子遍历使用 bind 世界矩阵与姿势本地矩阵构建运行时 `Skeleton`，校验绑定矩阵可逆、无重复名称，调用 `UpdateWorldPoses` 生成与编辑器一致的蒙皮矩阵；失败不改输出 Skeleton |
-| `Rig/RigSkinPanel.h/.cpp` | 可停靠绑定与蒙皮面板：增骨、骨骼点选（`SelectBone`/`SelectedBoneId`）与 `RenameSelectedBone`（重命名后清理旧变形求值）、自动绑定、权重清理、Smooth Weights（需选中网格顶点数与 Skin 顶点数一致）、Rig/Skin 文件保存加载、Reset Pose、Root +X 姿势偏移、Copy/Paste Pose 与 Mirror Pose X（清理旧变形求值状态）、`EvaluatePoseSkinning` 计算变形顶点并显示数量、层级列表（可点选 + Rename Bone）、诊断与选中网格导入 |
+| `Rig/RigSkinPanel.h/.cpp` | 可停靠绑定与蒙皮面板：增骨、骨骼点选（`SelectBone`/`SelectedBoneId`）与 `RenameSelectedBone`（重命名后清理旧变形求值）、自动绑定、权重清理、Smooth Weights（需选中网格顶点数与 Skin 顶点数一致）、Rig/Skin 文件保存加载、Reset Pose、Root +X 姿势偏移、Copy/Paste Pose 与 Mirror Pose X/Y/Z 按钮（清理旧变形求值状态）、`RemoveSelectedBone`/Remove Bone（经 `RemoveRigBoneFromSkin` 重映射蒙皮权重并清除选中骨）、`EvaluatePoseSkinning` 计算变形顶点并显示数量、层级列表（可点选 + Rename Bone/Remove Bone/Mirror Pose）、诊断与选中网格导入 |
 
 #### 雕刻（M5，9.434–9.439）
 
@@ -735,13 +735,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.516）
+### Native / DCC 编辑器验证（本地 Debug，9.517）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **250/250** 通过（覆盖共享基础层、UV 岛平均缩放/球面投影与 More/Less 选择、材质图、时间线含自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **251/251** 通过（覆盖共享基础层、UV 岛平均缩放/球面投影与 More/Less 选择、材质图、时间线含自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过 |
