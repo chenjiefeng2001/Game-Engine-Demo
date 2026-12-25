@@ -80,6 +80,17 @@ namespace Engine {
             return true;
         }
 
+        inline Vec3 ClosestPointOnSegment(const Vec3& p, const Vec3& a,
+                                          const Vec3& b) {
+            const Vec3 ab(b.x - a.x, b.y - a.y, b.z - a.z);
+            const Vec3 ap(p.x - a.x, p.y - a.y, p.z - a.z);
+            const float lengthSq = Vec3::Dot(ab, ab);
+            if (!std::isfinite(lengthSq) || lengthSq <= 1e-16f) return a;
+            float t = Vec3::Dot(ap, ab) / lengthSq;
+            t = (std::max)(0.0f, (std::min)(1.0f, t));
+            return Vec3(a.x + ab.x * t, a.y + ab.y * t, a.z + ab.z * t);
+        }
+
         inline Vec3 ClosestPointOnTriangle(const Vec3& p, const Vec3& a,
                                            const Vec3& b, const Vec3& c) {
             const Vec3 ab(b.x - a.x, b.y - a.y, b.z - a.z);
@@ -266,6 +277,86 @@ namespace Engine {
         if (!found) return false;
         outPoint = bestPoint;
         outVertexIndex = bestIndex;
+        return true;
+    }
+
+    /// Finds the closest point on any transformed mesh triangle edge to
+    /// @p queryPoint within @p maxDistance. Deterministic face/edge order
+    /// (ties keep the first); optionally reports the face index and corner
+    /// edge id (`face * 3 + edge`, matching MeshEdgeEndpointsForElement).
+    /// Rejects invalid mesh/matrix/query/distance without touching outputs.
+    inline bool ClosestPointOnMeshEdge(const Mesh& mesh,
+                                       const Mat4& worldMatrix,
+                                       const Vec3& queryPoint, float maxDistance,
+                                       Vec3& outPoint,
+                                       uint32* outFaceIndex = nullptr,
+                                       uint32* outEdgeIndex = nullptr) {
+        if (!ValidateMeshIndices(mesh) ||
+            !MeshSnapDetail::MatrixFinite(worldMatrix) ||
+            !IsFiniteVec3(queryPoint) || !std::isfinite(maxDistance) ||
+            maxDistance < 0.0f)
+            return false;
+        const std::vector<Vertex3D>& vertices = mesh.GetVertices();
+        const std::vector<uint32>& indices = mesh.GetIndices();
+        const size_t triCount =
+            indices.empty() ? vertices.size() / 3u : indices.size() / 3u;
+        bool found = false;
+        float bestDistance = maxDistance;
+        Vec3 bestPoint(0.0f, 0.0f, 0.0f);
+        uint32 bestFace = 0;
+        uint32 bestEdge = 0;
+        for (size_t face = 0; face < triCount; ++face) {
+            const uint32 corner[3] = {
+                indices.empty() ? static_cast<uint32>(face * 3u)
+                                : indices[face * 3u + 0],
+                indices.empty() ? static_cast<uint32>(face * 3u + 1u)
+                                : indices[face * 3u + 1],
+                indices.empty() ? static_cast<uint32>(face * 3u + 2u)
+                                : indices[face * 3u + 2]};
+            if (corner[0] >= vertices.size() || corner[1] >= vertices.size() ||
+                corner[2] >= vertices.size())
+                continue;
+            Vec3 world[3];
+            bool finite = true;
+            for (int i = 0; i < 3; ++i) {
+                if (!IsFiniteVec3(vertices[corner[i]].position)) {
+                    finite = false;
+                    break;
+                }
+                world[i] = MeshSnapDetail::TransformPoint(
+                    worldMatrix, vertices[corner[i]].position);
+                if (!IsFiniteVec3(world[i])) {
+                    finite = false;
+                    break;
+                }
+            }
+            if (!finite) continue;
+            for (uint32 edge = 0; edge < 3u; ++edge) {
+                const Vec3& a = world[edge];
+                const Vec3& b = world[(edge + 1u) % 3u];
+                const float edgeLength = Vec3::Length(
+                    Vec3(b.x - a.x, b.y - a.y, b.z - a.z));
+                if (!std::isfinite(edgeLength) || edgeLength <= 1e-10f)
+                    continue;
+                const Vec3 closest =
+                    MeshSnapDetail::ClosestPointOnSegment(queryPoint, a, b);
+                if (!IsFiniteVec3(closest)) continue;
+                const float dist = Vec3::Length(
+                    Vec3(closest.x - queryPoint.x, closest.y - queryPoint.y,
+                         closest.z - queryPoint.z));
+                if (!std::isfinite(dist) || dist > bestDistance) continue;
+                if (found && dist >= bestDistance) continue;
+                bestDistance = dist;
+                bestPoint = closest;
+                bestFace = static_cast<uint32>(face);
+                bestEdge = static_cast<uint32>(face * 3u + edge);
+                found = true;
+            }
+        }
+        if (!found) return false;
+        outPoint = bestPoint;
+        if (outFaceIndex) *outFaceIndex = bestFace;
+        if (outEdgeIndex) *outEdgeIndex = bestEdge;
         return true;
     }
 

@@ -1455,6 +1455,21 @@ bool ViewportPanel::SnapCursorToSelectedMeshVertex(const Vec3& queryPoint,
   return true;
 }
 
+bool ViewportPanel::SnapCursorToSelectedMeshEdge(const Vec3& queryPoint,
+                                                 float maxDistance) {
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  Vec3 point(0.0f, 0.0f, 0.0f);
+  if (!ClosestPointOnMeshEdge(*mesh, selected->GetTransform().GetWorldMatrix(),
+                              queryPoint, maxDistance, point))
+    return false;
+  SetCursorPosition(point);
+  return true;
+}
+
 bool ViewportPanel::SelectionToCursor() {
   const std::vector<GameObject*> roots = SelectedRootObjects();
   if (roots.empty()) return false;
