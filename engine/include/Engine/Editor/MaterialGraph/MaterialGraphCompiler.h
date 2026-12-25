@@ -120,6 +120,38 @@ namespace MaterialGraph {
                std::isfinite(v.z) && std::isfinite(v.w);
     }
 
+    /// Deterministic 2D value noise shared by the CPU evaluator and the GLSL
+    /// emitter (integer hash + smoothstep interpolation, range [0, 1]).
+    inline float32 MaterialNoiseHash2D(int32 x, int32 y) {
+        uint32 h = static_cast<uint32>(x) * 374761393u +
+                   static_cast<uint32>(y) * 668265263u;
+        h = (h ^ (h >> 13u)) * 1274126177u;
+        h ^= h >> 16u;
+        return static_cast<float32>(h & 0x00FFFFFFu) / 16777215.0f;
+    }
+
+    inline float32 MaterialValueNoise2D(float32 u, float32 v) {
+        if (!std::isfinite(u) || !std::isfinite(v) ||
+            u < -2147483000.0f || u > 2147483000.0f ||
+            v < -2147483000.0f || v > 2147483000.0f)
+            return 0.0f;
+        const float32 fi = std::floor(u);
+        const float32 fj = std::floor(v);
+        const int32 ix = static_cast<int32>(fi);
+        const int32 iy = static_cast<int32>(fj);
+        const float32 tx = u - fi;
+        const float32 ty = v - fj;
+        const float32 sx = tx * tx * (3.0f - 2.0f * tx);
+        const float32 sy = ty * ty * (3.0f - 2.0f * ty);
+        const float32 a = MaterialNoiseHash2D(ix, iy);
+        const float32 b = MaterialNoiseHash2D(ix + 1, iy);
+        const float32 c = MaterialNoiseHash2D(ix, iy + 1);
+        const float32 d = MaterialNoiseHash2D(ix + 1, iy + 1);
+        const float32 top = a + (b - a) * sx;
+        const float32 bottom = c + (d - c) * sx;
+        return top + (bottom - top) * sy;
+    }
+
     // ── Surface result ───────────────────────────────────────────────────
 
     struct MaterialSurface {
@@ -164,7 +196,8 @@ namespace MaterialGraph {
             }
         }
         if ((kind == MaterialNodeKind::TextureSample ||
-             kind == MaterialNodeKind::Panner) &&
+             kind == MaterialNodeKind::Panner ||
+             kind == MaterialNodeKind::Noise) &&
             input == 0) {
             return Vec4(ctx.uv.x, ctx.uv.y, 0.0f, 0.0f);
         }
@@ -448,6 +481,23 @@ namespace MaterialGraph {
                     }
                     break;
                 }
+                case MaterialNodeKind::Fract:
+                    store(0, MaterialValueType::Vec4,
+                          Vec4(inputs[0].x - std::floor(inputs[0].x),
+                               inputs[0].y - std::floor(inputs[0].y),
+                               inputs[0].z - std::floor(inputs[0].z),
+                               inputs[0].w - std::floor(inputs[0].w)));
+                    break;
+                case MaterialNodeKind::Noise: {
+                    const float32 scale =
+                        std::isfinite(node.values[0]) ? node.values[0] : 1.0f;
+                    const float32 value = MaterialValueNoise2D(
+                        inputs[0].x * scale, inputs[0].y * scale);
+                    if (!std::isfinite(value)) return false;
+                    store(0, MaterialValueType::Float,
+                          Vec4(value, 0.0f, 0.0f, 0.0f));
+                    break;
+                }
                 case MaterialNodeKind::Count:
                     return false;
             }
@@ -551,7 +601,8 @@ namespace MaterialGraph {
                 }
             }
             if ((kind == MaterialNodeKind::TextureSample ||
-                 kind == MaterialNodeKind::Panner) &&
+                 kind == MaterialNodeKind::Panner ||
+                 kind == MaterialNodeKind::Noise) &&
                 input == 0) {
                 return "vec4(vUV, 0.0, 0.0)";
             }
@@ -723,6 +774,30 @@ namespace MaterialGraph {
             << "    float ao;\n"
             << "    float alpha;\n"
             << "};\n";
+        const bool hasNoise = std::any_of(
+            graph.nodes.begin(), graph.nodes.end(),
+            [](const MaterialNode& node) {
+                return node.kind == MaterialNodeKind::Noise;
+            });
+        if (hasNoise) {
+            out << "float MgMaterialNoiseHash(ivec2 p) {\n"
+                << "    uint h = uint(p.x) * 374761393u + uint(p.y) * 668265263u;\n"
+                << "    h = (h ^ (h >> 13u)) * 1274126177u;\n"
+                << "    h ^= (h >> 16u);\n"
+                << "    return float(h & 0x00FFFFFFu) / 16777215.0;\n"
+                << "}\n"
+                << "float MgMaterialValueNoise(vec2 uv) {\n"
+                << "    vec2 i = floor(uv);\n"
+                << "    ivec2 ii = ivec2(i);\n"
+                << "    vec2 f = uv - i;\n"
+                << "    vec2 s = f * f * (3.0 - 2.0 * f);\n"
+                << "    float a = MgMaterialNoiseHash(ii);\n"
+                << "    float b = MgMaterialNoiseHash(ii + ivec2(1, 0));\n"
+                << "    float c = MgMaterialNoiseHash(ii + ivec2(0, 1));\n"
+                << "    float d = MgMaterialNoiseHash(ii + ivec2(1, 1));\n"
+                << "    return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);\n"
+                << "}\n";
+        }
         for (size_t slot = 0; slot < result.textureSlots.size(); ++slot) {
             out << "// texture slot " << slot << ": "
                 << result.textureSlots[slot] << "\n";
@@ -844,6 +919,16 @@ namespace MaterialGraph {
                 case MaterialNodeKind::Normalize:
                     out << "    vec4 " << prefix << "_o0 = vec4(normalize(("
                         << inputs[0] << ")), 0.0);\n";
+                    break;
+                case MaterialNodeKind::Fract:
+                    out << "    vec4 " << prefix << "_o0 = fract(" << inputs[0]
+                        << ");\n";
+                    break;
+                case MaterialNodeKind::Noise:
+                    out << "    vec4 " << prefix
+                        << "_o0 = vec4(MgMaterialValueNoise((" << inputs[0]
+                        << ") * " << FloatLiteral(node.values[0])
+                        << "), 0.0, 0.0, 0.0);\n";
                     break;
                 case MaterialNodeKind::Output:
                 case MaterialNodeKind::Count:

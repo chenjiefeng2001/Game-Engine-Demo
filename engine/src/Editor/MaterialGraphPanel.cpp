@@ -1137,6 +1137,18 @@ void MaterialGraphPanel::DrawInspector() {
             }
             break;
         }
+        case MaterialNodeKind::Noise: {
+            float scale = node->values[0];
+            if (ImGui::DragFloat("Scale", &scale, 0.01f)) {
+                if (m_State.SetNodeValue(nodeId, 0, scale)) {
+                    MarkGraphEdited();
+                    SetStatus(true, "Noise scale updated.", "");
+                } else {
+                    SetStatus(false, "", "Noise scale rejected.");
+                }
+            }
+            break;
+        }
         default:
             break;
     }

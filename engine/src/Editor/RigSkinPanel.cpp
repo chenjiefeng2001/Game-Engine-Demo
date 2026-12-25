@@ -106,6 +106,43 @@ namespace Rig {
         return OffsetBoneRotation(targetId, Vec3(0.0f, radians, 0.0f));
     }
 
+    bool RigSkinPanel::ScaleBonePose(uint32 boneId, const Vec3& scaleFactor) {
+        if (!std::isfinite(scaleFactor.x) || !std::isfinite(scaleFactor.y) ||
+            !std::isfinite(scaleFactor.z) || scaleFactor.x == 0.0f ||
+            scaleFactor.y == 0.0f || scaleFactor.z == 0.0f)
+            return false;
+        EditorRigBone* bone = FindRigBone(m_Rig, boneId);
+        if (!bone) return false;
+        EditorRigHierarchy before = m_Rig;
+        bone->localPose.scale.x *= scaleFactor.x;
+        bone->localPose.scale.y *= scaleFactor.y;
+        bone->localPose.scale.z *= scaleFactor.z;
+        if (!bone->localPose.IsValid() || !m_Rig.IsValid()) {
+            m_Rig = std::move(before);
+            return false;
+        }
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
+    bool RigSkinPanel::ResetSelectedBonePose() {
+        if (m_Rig.bones.empty() || !m_Rig.IsValid()) return false;
+        const uint32 targetId =
+            m_SelectedBoneId != 0u ? m_SelectedBoneId : m_Rig.bones.front().id;
+        EditorRigBone* bone = FindRigBone(m_Rig, targetId);
+        if (!bone) return false;
+        EditorRigHierarchy before = m_Rig;
+        bone->localPose = bone->bindLocal;
+        if (!m_Rig.IsValid()) {
+            m_Rig = std::move(before);
+            return false;
+        }
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
     bool RigSkinPanel::CopyPose() {
         EditorRigPoseSnapshot snapshot;
         if (!CaptureRigPose(m_Rig, snapshot)) return false;
@@ -524,6 +561,30 @@ namespace Rig {
                 SetStatus(true, "Bone rotated -15 Y.", "");
             else
                 SetStatus(false, "", "Bone rotation failed.");
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(120.0f);
+        ImGui::InputFloat3("Pose Scale", m_ScaleFactor);
+        ImGui::SameLine();
+        if (ImGui::Button("Scale Bone")) {
+            const uint32 targetId =
+                m_SelectedBoneId != 0u
+                    ? m_SelectedBoneId
+                    : (m_Rig.bones.empty() ? 0u : m_Rig.bones.front().id);
+            if (targetId != 0 &&
+                ScaleBonePose(targetId,
+                              Vec3(m_ScaleFactor[0], m_ScaleFactor[1],
+                                   m_ScaleFactor[2])))
+                SetStatus(true, "Bone scaled.", "");
+            else
+                SetStatus(false, "", "Bone scale failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Reset Selected Pose")) {
+            if (ResetSelectedBonePose())
+                SetStatus(true, "Selected bone pose reset.", "");
+            else
+                SetStatus(false, "", "Reset selected pose failed.");
         }
         ImGui::SameLine();
         if (ImGui::Button("Evaluate Skin")) {

@@ -48,6 +48,14 @@ namespace Rig {
         /// by @p degrees about the Y axis (quick pose preset). Rejects
         /// non-finite angles and empty rigs.
         bool RotateSelectedBoneYDegrees(float32 degrees);
+        /// Multiplies a bone's local pose scale component-wise by
+        /// @p scaleFactor. Rejects non-finite/zero factors, unknown bones and
+        /// invalid results (rig restored); clears stale pose evaluation.
+        bool ScaleBonePose(uint32 boneId, const Vec3& scaleFactor);
+        /// Resets the selected bone's local pose to its bind pose (root when
+        /// nothing is selected). Rejects empty/invalid rigs, unknown selected
+        /// bones and invalid results; clears stale pose evaluation on success.
+        bool ResetSelectedBonePose();
         bool CopyPose();
         bool PastePose();
         bool MirrorPoseX();
@@ -154,6 +162,7 @@ namespace Rig {
         float m_CleanMinWeight = 0.01f;
         int m_CleanMaxInfluences = 4;
         float m_RotateDegrees[3] = {0.0f, 15.0f, 0.0f};
+        float m_ScaleFactor[3] = {1.0f, 1.0f, 1.0f};
         char m_BoneName[64] = "Bone";
         char m_FilePath[260] = "rig_skin.json";
         char m_SkinFilePath[260] = "rig_skin_weights.json";

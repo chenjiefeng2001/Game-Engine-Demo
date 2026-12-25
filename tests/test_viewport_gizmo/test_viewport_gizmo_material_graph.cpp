@@ -380,6 +380,92 @@ TEST(MaterialGraphCompiler, EmitsDeterministicGlslAndTextureSlots) {
                             }));
 }
 
+TEST(MaterialGraphCompiler, EvaluatesNoiseAndFractNodes) {
+    using namespace Engine::MaterialGraph;
+    // Deterministic value noise: hash is in [0,1], lattice and midpoint values
+    // are reproducible and distinct across UV/scale.
+    const float32 n00 = MaterialValueNoise2D(0.0f, 0.0f);
+    const float32 n11 = MaterialValueNoise2D(1.0f, 1.0f);
+    const float32 nmid = MaterialValueNoise2D(0.5f, 0.5f);
+    EXPECT_TRUE(std::isfinite(n00) && n00 >= 0.0f && n00 <= 1.0f);
+    EXPECT_TRUE(std::isfinite(n11) && n11 >= 0.0f && n11 <= 1.0f);
+    EXPECT_TRUE(std::isfinite(nmid) && nmid >= 0.0f && nmid <= 1.0f);
+    EXPECT_FLOAT_EQ(MaterialValueNoise2D(0.25f, 0.75f),
+                    MaterialValueNoise2D(0.25f, 0.75f));
+    EXPECT_NE(MaterialValueNoise2D(0.25f, 0.75f),
+              MaterialValueNoise2D(0.30f, 0.75f));
+    // Out-of-range/non-finite inputs fail safely to zero.
+    EXPECT_FLOAT_EQ(MaterialValueNoise2D(
+                        std::numeric_limits<float>::quiet_NaN(), 0.0f),
+                    0.0f);
+    EXPECT_FLOAT_EQ(MaterialValueNoise2D(1.0e30f, 0.0f), 0.0f);
+
+    MaterialGraph graph;
+    const uint32 out = AddMaterialNode(graph, MaterialNodeKind::Output,
+                                       Engine::Vec2(500, 0));
+    const uint32 uv = AddMaterialNode(graph, MaterialNodeKind::UV,
+                                      Engine::Vec2(0, 0));
+    const uint32 noise = AddMaterialNode(graph, MaterialNodeKind::Noise,
+                                         Engine::Vec2(150, 0));
+    ASSERT_NE(out, 0u);
+    ASSERT_NE(uv, 0u);
+    ASSERT_NE(noise, 0u);
+    ASSERT_TRUE(SetMaterialNodeValue(graph, noise, 0, 4.0f));
+    ASSERT_NE(AddMaterialLink(graph, uv, 0, noise, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, noise, 0, out, 0), 0u);
+    const uint32 vec = AddMaterialNode(graph, MaterialNodeKind::VectorParameter,
+                                       Engine::Vec2(0, 200));
+    const float vecValues[4] = {-0.25f, 1.25f, 2.75f, -1.5f};
+    ASSERT_TRUE(SetMaterialNodeValues(graph, vec, vecValues));
+    const uint32 fract = AddMaterialNode(graph, MaterialNodeKind::Fract,
+                                         Engine::Vec2(150, 200));
+    ASSERT_NE(fract, 0u);
+    ASSERT_NE(AddMaterialLink(graph, vec, 0, fract, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, fract, 0, out, 4), 0u);
+
+    MaterialEvaluationContext ctx;
+    ctx.uv = Engine::Vec2(0.25f, 0.75f);
+    MaterialSurface surface;
+    ASSERT_TRUE(EvaluateMaterialGraph(graph, ctx, surface));
+    EXPECT_NEAR(surface.baseColor.x,
+                MaterialValueNoise2D(1.0f, 3.0f), 1e-5f);
+    EXPECT_NEAR(surface.baseColor.y, surface.baseColor.x, 1e-5f);
+    EXPECT_NEAR(surface.emissive.x, 0.75f, 1e-5f);
+    EXPECT_NEAR(surface.emissive.y, 0.25f, 1e-5f);
+    EXPECT_NEAR(surface.emissive.z, 0.75f, 1e-5f);
+    EXPECT_NEAR(surface.emissive.w, 0.5f, 1e-5f);
+    MaterialSurface again;
+    ASSERT_TRUE(EvaluateMaterialGraph(graph, ctx, again));
+    EXPECT_FLOAT_EQ(again.baseColor.x, surface.baseColor.x);
+    EXPECT_FLOAT_EQ(again.emissive.z, surface.emissive.z);
+
+    MaterialCompiledShader shader;
+    ASSERT_TRUE(CompileMaterialGraphToGlsl(graph, shader));
+    EXPECT_NE(shader.glsl.find("MgMaterialValueNoise"), std::string::npos);
+    EXPECT_NE(shader.glsl.find("MgMaterialNoiseHash"), std::string::npos);
+    EXPECT_NE(shader.glsl.find("fract("), std::string::npos);
+    MaterialCompiledShader shader2;
+    ASSERT_TRUE(CompileMaterialGraphToGlsl(graph, shader2));
+    EXPECT_EQ(shader2.glsl, shader.glsl);
+
+    // Serialization preserves the new node kinds through string kind names.
+    nlohmann::json json;
+    ASSERT_TRUE(SerializeMaterialGraphToJson(graph, json));
+    MaterialGraph loaded;
+    ASSERT_TRUE(DeserializeMaterialGraphFromJson(json, loaded));
+    const MaterialNode* loadedNoise =
+        FindMaterialNode(loaded, noise);
+    const MaterialNode* loadedFract =
+        FindMaterialNode(loaded, fract);
+    ASSERT_NE(loadedNoise, nullptr);
+    ASSERT_NE(loadedFract, nullptr);
+    EXPECT_EQ(loadedNoise->kind, MaterialNodeKind::Noise);
+    EXPECT_FLOAT_EQ(loadedNoise->values[0], 4.0f);
+    EXPECT_EQ(loadedFract->kind, MaterialNodeKind::Fract);
+    EXPECT_STREQ(MaterialNodeKindName(MaterialNodeKind::Noise), "Noise");
+    EXPECT_STREQ(MaterialNodeKindName(MaterialNodeKind::Fract), "Fract");
+}
+
 TEST(MaterialGraphSerialization, RoundTripsJsonTextAndFileDeterministically) {
     using namespace Engine::MaterialGraph;
     MaterialGraph graph;
@@ -1063,9 +1149,13 @@ TEST(MaterialGraphLayout, CatalogSearchIsCaseInsensitiveAndDeterministic) {
     EXPECT_EQ(sample[0].kind, MaterialNodeKind::TextureSample);
 
     const auto math = SearchMaterialNodeCatalog("MATH");
-    EXPECT_EQ(math.size(), 11u)
+    EXPECT_EQ(math.size(), 12u)
         << "Add/Subtract/Multiply/Divide/Lerp/Clamp/OneMinus/Power/Sine/Dot/"
-           "Normalize";
+           "Normalize/Fract";
+    const auto procedural = SearchMaterialNodeCatalog("noise");
+    ASSERT_EQ(procedural.size(), 1u);
+    EXPECT_EQ(procedural[0].kind, MaterialNodeKind::Noise);
+    EXPECT_EQ(procedural[0].category, std::string("Procedural"));
 
     const auto inputCategory = SearchMaterialNodeCatalog("", "input");
     EXPECT_EQ(inputCategory.size(), 5u);

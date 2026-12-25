@@ -1346,6 +1346,79 @@ TEST(EditorSculptSerialization, RoundTripsMesh) {
     EXPECT_EQ(fileLoaded.triangles.size(), 3u);
 }
 
+TEST(RigSkinPanel, ScaleBonePoseAndResetSelectedBone) {
+    namespace R = Engine::Rig;
+    R::RigSkinPanel panel;
+    const uint32 rootId = panel.Rig().bones.front().id;
+    ASSERT_NE(rootId, 0u);
+
+    // Component-wise multiplicative local pose scale; translation/rotation
+    // remain untouched.
+    ASSERT_TRUE(panel.ScaleBonePose(rootId, Engine::Vec3(2.0f, 3.0f, 4.0f)));
+    EXPECT_FLOAT_EQ(panel.Rig().bones[0].localPose.scale.x, 2.0f);
+    EXPECT_FLOAT_EQ(panel.Rig().bones[0].localPose.scale.y, 3.0f);
+    EXPECT_FLOAT_EQ(panel.Rig().bones[0].localPose.scale.z, 4.0f);
+    ASSERT_TRUE(panel.ScaleBonePose(rootId, Engine::Vec3(0.5f, 2.0f, 0.25f)));
+    EXPECT_FLOAT_EQ(panel.Rig().bones[0].localPose.scale.x, 1.0f);
+    EXPECT_FLOAT_EQ(panel.Rig().bones[0].localPose.scale.y, 6.0f);
+    EXPECT_FLOAT_EQ(panel.Rig().bones[0].localPose.scale.z, 1.0f);
+    EXPECT_FLOAT_EQ(panel.Rig().bones[0].localPose.translation.x, 0.0f);
+    EXPECT_FLOAT_EQ(panel.Rig().bones[0].localPose.rotation.y, 0.0f);
+
+    // Scaling clears stale pose evaluation.
+    ASSERT_TRUE(panel.EvaluatePoseSkinning());
+    ASSERT_TRUE(panel.HasPoseEvaluation());
+    ASSERT_TRUE(panel.ScaleBonePose(rootId, Engine::Vec3(1.0f, 2.0f, 1.0f)));
+    EXPECT_FALSE(panel.HasPoseEvaluation());
+    EXPECT_TRUE(panel.DeformedPositions().empty());
+
+    // Invalid scale factors / unknown bones reject without touching the rig.
+    const Engine::Vec3 before = panel.Rig().bones[0].localPose.scale;
+    EXPECT_FALSE(panel.ScaleBonePose(9999u, Engine::Vec3(2, 2, 2)));
+    EXPECT_FALSE(panel.ScaleBonePose(rootId, Engine::Vec3(0.0f, 1.0f, 1.0f)));
+    EXPECT_FALSE(panel.ScaleBonePose(rootId,
+                                     Engine::Vec3(1.0f, 1.0f, 0.0f)));
+    EXPECT_FALSE(panel.ScaleBonePose(
+        rootId, Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 1, 1)));
+    EXPECT_FALSE(panel.ScaleBonePose(
+        rootId,
+        Engine::Vec3(1, std::numeric_limits<float>::infinity(), 1)));
+    EXPECT_EQ(panel.Rig().bones[0].localPose.scale, before);
+    EXPECT_TRUE(panel.Rig().IsValid());
+
+    // Add and select a child; reset only resets the selected child to bind.
+    R::EditorRigTransform childTransform;
+    childTransform.translation = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    childTransform.scale = Engine::Vec3(1.0f, 1.0f, 1.0f);
+    const uint32 childId =
+        R::AddRigBone(panel.Rig(), "Child", 0, childTransform);
+    ASSERT_NE(childId, 0u);
+    ASSERT_TRUE(panel.SelectBone(childId));
+    ASSERT_TRUE(panel.ScaleBonePose(childId, Engine::Vec3(2.0f, 2.0f, 2.0f)));
+    ASSERT_TRUE(panel.OffsetBonePose(childId, Engine::Vec3(3.0f, 0.0f, 0.0f)));
+    ASSERT_TRUE(panel.ResetSelectedBonePose());
+    const R::EditorRigBone* child = R::FindRigBone(panel.Rig(), childId);
+    ASSERT_NE(child, nullptr);
+    EXPECT_EQ(child->localPose.scale, child->bindLocal.scale);
+    EXPECT_EQ(child->localPose.translation, child->bindLocal.translation);
+    // Root keeps its scaled pose.
+    EXPECT_FLOAT_EQ(panel.Rig().bones[0].localPose.scale.y, 12.0f);
+    EXPECT_FALSE(panel.HasPoseEvaluation());
+    EXPECT_TRUE(panel.Rig().IsValid());
+
+    // No selection falls back to root; empty rig rejects.
+    R::RigSkinPanel rootOnly;
+    const uint32 rootOnlyId = rootOnly.Rig().bones.front().id;
+    ASSERT_TRUE(rootOnly.ScaleBonePose(rootOnlyId, Engine::Vec3(2, 2, 2)));
+    ASSERT_TRUE(rootOnly.ResetSelectedBonePose());
+    EXPECT_EQ(rootOnly.Rig().bones.front().localPose.scale,
+              rootOnly.Rig().bones.front().bindLocal.scale);
+    R::RigSkinPanel emptyRig;
+    emptyRig.Rig().bones.clear();
+    EXPECT_FALSE(emptyRig.ResetSelectedBonePose());
+    EXPECT_FALSE(emptyRig.ScaleBonePose(1u, Engine::Vec3(2, 2, 2)));
+}
+
 TEST(RigSkinPanel, CleanupWeightsThresholdAndLimit) {
     namespace R = Engine::Rig;
     R::RigSkinPanel panel;
