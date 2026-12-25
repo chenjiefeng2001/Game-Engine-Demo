@@ -42,11 +42,20 @@ namespace Rig {
         bool CopyPose();
         bool PastePose();
         bool MirrorPoseX();
+        /// Mirrors every bone's local pose across Y=0 (XZ plane): flips Y
+        /// translation and X/Z rotation.
+        bool MirrorPoseY();
+        /// Mirrors every bone's local pose across Z=0 (XY plane): flips Z
+        /// translation and X/Y rotation.
+        bool MirrorPoseZ();
         bool SmoothWeights(uint32 iterations = 1u, float32 factor = 0.5f);
         bool SelectBone(uint32 boneId);
         uint32 SelectedBoneId() const { return m_SelectedBoneId; }
         /// Renames the selected bone using the Bone Name input's text.
         bool RenameSelectedBone();
+        /// Removes the selected bone (and descendants) from the rig while
+        /// remapping skin weights into the surviving root.
+        bool RemoveSelectedBone();
         bool HasPoseClipboard() const { return m_PoseClipboard.IsValid(); }
         bool EvaluatePoseSkinning();
         bool HasPoseEvaluation() const { return m_HasPoseEvaluation; }

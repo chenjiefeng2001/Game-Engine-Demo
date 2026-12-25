@@ -6,11 +6,13 @@
  */
 
 #include "Engine/Editor/Rig/EditorSkinWeightDocument.h"
+#include "Engine/Editor/Rig/EditorRigHierarchy.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -167,6 +169,92 @@ namespace Rig {
             if (!working.IsValid()) return false;
         }
         doc = std::move(working);
+        return true;
+    }
+
+    /// Removes a bone (and its descendants) from the rig while remapping
+    /// the skin document: weights of removed bones merge into the surviving
+    /// root bone, surviving bone indices shift down, each vertex keeps its
+    /// four strongest influences (weight desc, bone asc) and renormalizes.
+    /// Requires a valid document, an existing bone and at least one bone
+    /// surviving the removal; rig and doc are left untouched on failure.
+    inline bool RemoveRigBoneFromSkin(EditorRigHierarchy& rig,
+                                      EditorSkinWeightDocument& doc,
+                                      uint32 boneId) {
+        const int32 index = FindRigBoneIndex(rig, boneId);
+        if (index < 0) return false;
+        if (!doc.IsValid()) return false;
+        // Collect the removed set: the bone and all its descendants.
+        std::vector<int32> stack{index};
+        std::set<int32> removedSet;
+        while (!stack.empty()) {
+            const int32 current = stack.back();
+            stack.pop_back();
+            if (!removedSet.insert(current).second) continue;
+            for (int32 child : GetRigChildren(rig, current))
+                stack.push_back(child);
+        }
+        const int32 boneCount =
+            static_cast<int32>(rig.bones.size());
+        if (static_cast<int32>(removedSet.size()) >= boneCount)
+            return false; // at least one bone must survive
+        // Remap surviving indices down; removed bones collapse to the
+        // surviving root (the first surviving bone).
+        std::vector<int32> remap(boneCount, -1);
+        int32 next = 0;
+        int32 rootNew = -1;
+        for (int32 i = 0; i < boneCount; ++i) {
+            if (removedSet.count(i) != 0) continue;
+            remap[i] = next++;
+            if (rootNew < 0) rootNew = remap[i];
+        }
+        EditorRigHierarchy rigWorking = rig;
+        EditorSkinWeightDocument docWorking = doc;
+        for (size_t v = 0; v < docWorking.vertexPositions.size(); ++v) {
+            std::map<uint32, float32> merged;
+            for (int s = 0; s < 4; ++s) {
+                const uint32 oldBone = docWorking.boneIndices[v][s];
+                const float32 weight = docWorking.weights[v][s];
+                if (weight <= 0.0f) continue;
+                if (oldBone >= static_cast<uint32>(boneCount)) return false;
+                const int32 newBone = remap[oldBone];
+                const uint32 target =
+                    newBone < 0
+                        ? static_cast<uint32>(rootNew)
+                        : static_cast<uint32>(newBone);
+                merged[target] += weight;
+            }
+            std::vector<std::pair<float32, uint32>> influences;
+            for (const auto& entry : merged) {
+                if (!std::isfinite(entry.second)) return false;
+                if (entry.second > 0.0f)
+                    influences.push_back({entry.second, entry.first});
+            }
+            std::sort(influences.begin(), influences.end(),
+                      [](const auto& l, const auto& r) {
+                          if (l.first != r.first)
+                              return l.first > r.first;
+                          return l.second < r.second;
+                      });
+            if (influences.size() > 4u) influences.resize(4u);
+            docWorking.boneIndices[v] = {0, 0, 0, 0};
+            docWorking.weights[v] = {0, 0, 0, 0};
+            float32 sum = 0.0f;
+            for (size_t i = 0; i < influences.size(); ++i) {
+                docWorking.boneIndices[v][i] = influences[i].second;
+                docWorking.weights[v][i] = influences[i].first;
+                sum += influences[i].first;
+            }
+            if (sum > 0.0f)
+                for (size_t i = 0; i < influences.size(); ++i)
+                    docWorking.weights[v][i] /= sum;
+        }
+        if (!RemoveRigBone(rigWorking, boneId)) return false;
+        docWorking.boneCount =
+            static_cast<uint32>(rigWorking.bones.size());
+        if (!rigWorking.IsValid() || !docWorking.IsValid()) return false;
+        rig = std::move(rigWorking);
+        doc = std::move(docWorking);
         return true;
     }
 

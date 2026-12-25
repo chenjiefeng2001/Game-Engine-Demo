@@ -8151,6 +8151,156 @@ TEST(EditorRigPose, PoseClipboardMirrorAndPanelIntegration) {
     EXPECT_FALSE(fresh.PastePose());
 }
 
+
+TEST(EditorRigPose, MirrorRigPoseX) {
+    namespace R = Engine::Rig;
+    R::EditorRigHierarchy rig;
+    R::EditorRigTransform rootTransform;
+    rootTransform.translation = Engine::Vec3(2, 3, 5);
+    rootTransform.rotation = Engine::Vec3(0.1f, 0.2f, 0.3f);
+    rootTransform.scale = Engine::Vec3(1, 1, 1);
+    const uint32 rootId = R::AddRigBone(rig, "Root", -1, rootTransform);
+    ASSERT_NE(rootId, 0u);
+    ASSERT_TRUE(rig.IsValid());
+
+    R::EditorRigTransform childTransform;
+    childTransform.translation = Engine::Vec3(-1, 1, -1);
+    childTransform.rotation = Engine::Vec3(0.5f, -0.25f, 0.75f);
+    const uint32 childId = R::AddRigBone(rig, "Child", 0, childTransform);
+    ASSERT_NE(childId, 0u);
+    EXPECT_EQ(rig.bones.size(), 2u);
+    EXPECT_EQ(rig.bones[0].localPose.translation, Engine::Vec3(2, 3, 5));
+    EXPECT_EQ(rig.bones[1].localPose.translation, Engine::Vec3(-1, 1, -1));
+
+    // Mirror pose X: flips X translation and Y/Z rotation.
+    // bone[0]: (2,3,5)->(-2,3,5), rot (0.1,0.2,0.3)->(0.1,-0.2,-0.3)
+    // bone[1]: (-1,1,-1)->(1,1,-1), rot (0.5,-0.25,0.75)->(0.5,0.25,-0.75)
+    ASSERT_TRUE(R::MirrorRigPoseX(rig));
+
+    EXPECT_NEAR(rig.bones[0].localPose.translation.x, -2.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.translation.y, 3.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.translation.z, 5.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.rotation.x, 0.1f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.rotation.y, -0.2f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.rotation.z, -0.3f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.scale.y, 1.0f, 1e-5f);
+
+    EXPECT_NEAR(rig.bones[1].localPose.translation.x, 1.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.translation.y, 1.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.translation.z, -1.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.rotation.x, 0.5f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.rotation.y, 0.25f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.rotation.z, -0.75f, 1e-5f);
+
+    EXPECT_TRUE(rig.IsValid());
+
+    // Mirror again restores the original pose.
+    ASSERT_TRUE(R::MirrorRigPoseX(rig));
+    EXPECT_NEAR(rig.bones[0].localPose.translation.x, 2.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.translation.x, -1.0f, 1e-5f);
+
+    // Empty rig rejects.
+    R::EditorRigHierarchy empty;
+    EXPECT_FALSE(R::MirrorRigPoseX(empty));
+}
+
+TEST(EditorRigPose, MirrorRigPoseY) {
+    namespace R = Engine::Rig;
+    R::EditorRigHierarchy rig;
+    R::EditorRigTransform rootTransform;
+    rootTransform.translation = Engine::Vec3(2, 3, 5);
+    rootTransform.rotation = Engine::Vec3(0.1f, 0.2f, 0.3f);
+    rootTransform.scale = Engine::Vec3(1, 1, 1);
+    const uint32 rootId = R::AddRigBone(rig, "Root", -1, rootTransform);
+    ASSERT_NE(rootId, 0u);
+    ASSERT_TRUE(rig.IsValid());
+
+    R::EditorRigTransform childTransform;
+    childTransform.translation = Engine::Vec3(-1, 1, -1);
+    childTransform.rotation = Engine::Vec3(0.5f, -0.25f, 0.75f);
+    const uint32 childId = R::AddRigBone(rig, "Child", 0, childTransform);
+    ASSERT_NE(childId, 0u);
+    EXPECT_EQ(rig.bones.size(), 2u);
+
+    // Mirror pose Y: flips Y translation and X/Z rotation.
+    // bone[0]: (2,3,5)->(2,-3,5), rot (0.1,0.2,0.3)->(-0.1,0.2,-0.3)
+    // bone[1]: (-1,1,-1)->(-1,-1,-1), rot (0.5,-0.25,0.75)->(-0.5,-0.25,-0.75)
+    ASSERT_TRUE(R::MirrorRigPoseY(rig));
+
+    EXPECT_NEAR(rig.bones[0].localPose.translation.x, 2.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.translation.y, -3.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.translation.z, 5.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.rotation.x, -0.1f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.rotation.y, 0.2f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.rotation.z, -0.3f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.scale.y, 1.0f, 1e-5f);
+
+    EXPECT_NEAR(rig.bones[1].localPose.translation.x, -1.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.translation.y, -1.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.translation.z, -1.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.rotation.x, -0.5f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.rotation.y, -0.25f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.rotation.z, -0.75f, 1e-5f);
+
+    EXPECT_TRUE(rig.IsValid());
+
+    // Mirror again restores the original pose.
+    ASSERT_TRUE(R::MirrorRigPoseY(rig));
+    EXPECT_NEAR(rig.bones[0].localPose.translation.y, 3.0f, 1e-5f);
+
+    // Empty rig rejects.
+    R::EditorRigHierarchy empty;
+    EXPECT_FALSE(R::MirrorRigPoseY(empty));
+}
+
+TEST(EditorRigPose, MirrorRigPoseZ) {
+    namespace R = Engine::Rig;
+    R::EditorRigHierarchy rig;
+    R::EditorRigTransform rootTransform;
+    rootTransform.translation = Engine::Vec3(2, 3, 5);
+    rootTransform.rotation = Engine::Vec3(0.1f, 0.2f, 0.3f);
+    rootTransform.scale = Engine::Vec3(1, 1, 1);
+    const uint32 rootId = R::AddRigBone(rig, "Root", -1, rootTransform);
+    ASSERT_NE(rootId, 0u);
+    ASSERT_TRUE(rig.IsValid());
+
+    R::EditorRigTransform childTransform;
+    childTransform.translation = Engine::Vec3(-1, 1, -1);
+    childTransform.rotation = Engine::Vec3(0.5f, -0.25f, 0.75f);
+    const uint32 childId = R::AddRigBone(rig, "Child", 0, childTransform);
+    ASSERT_NE(childId, 0u);
+    EXPECT_EQ(rig.bones.size(), 2u);
+
+    // Mirror pose Z: flips Z translation and X/Y rotation.
+    // bone[0]: (2,3,5)->(2,3,-5), rot (0.1,0.2,0.3)->(-0.1,-0.2,0.3)
+    // bone[1]: (-1,1,-1)->(-1,1,1), rot (0.5,-0.25,0.75)->(-0.5,0.25,0.75)
+    ASSERT_TRUE(R::MirrorRigPoseZ(rig));
+
+    EXPECT_NEAR(rig.bones[0].localPose.translation.x, 2.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.translation.y, 3.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.translation.z, -5.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.rotation.x, -0.1f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.rotation.y, -0.2f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.rotation.z, 0.3f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.scale.y, 1.0f, 1e-5f);
+
+    EXPECT_NEAR(rig.bones[1].localPose.translation.x, -1.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.translation.y, 1.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.translation.z, 1.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.rotation.x, -0.5f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.rotation.y, 0.25f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.rotation.z, 0.75f, 1e-5f);
+
+    EXPECT_TRUE(rig.IsValid());
+
+    // Mirror again restores the original pose.
+    ASSERT_TRUE(R::MirrorRigPoseZ(rig));
+    EXPECT_NEAR(rig.bones[0].localPose.translation.z, 5.0f, 1e-5f);
+
+    // Empty rig rejects.
+    R::EditorRigHierarchy empty;
+    EXPECT_FALSE(R::MirrorRigPoseZ(empty));
+}
 TEST(EditorSkinWeightOperations, SmoothWeightsAndPanelIntegration) {
     namespace R = Engine::Rig;
     R::EditorSkinWeightDocument doc;
