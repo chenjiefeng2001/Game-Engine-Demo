@@ -4931,6 +4931,71 @@ TEST(ViewportPanelMeshEdit, SaveMeshAssetCallbackRequiresSelectedMesh) {
     EXPECT_FALSE(vp.CanSaveSelectedMeshAsset());
 }
 
+TEST(EditorUvUnwrap, SphericalProjectionMapsPolesAndEquator) {
+    using namespace Engine;
+    // Points on the unit sphere: +X pole, -X pole and four equator points.
+    std::vector<Vertex3D> sphereVerts(6);
+    sphereVerts[0].position = Vec3(1, 0, 0);    // +X pole
+    sphereVerts[1].position = Vec3(-1, 0, 0);   // -X pole
+    sphereVerts[2].position = Vec3(0, 1, 0);    // equator
+    sphereVerts[3].position = Vec3(0, 0, 1);    // equator
+    sphereVerts[4].position = Vec3(0, -1, 0);   // equator
+    sphereVerts[5].position = Vec3(0, 0, 0);    // origin (degenerate)
+    for (Vertex3D& v : sphereVerts) v.normal = Vec3(0, 1, 0);
+    Mesh mesh(sphereVerts, {0, 1, 2, 3, 4, 5});
+    UvDocument doc;
+    ASSERT_TRUE(ExtractUvDocument(mesh, 0, doc));
+    ASSERT_TRUE(ProjectSphericalUvDocument(mesh, doc,
+                                           UvProjectionAxis::X));
+    ASSERT_EQ(doc.uvs.size(), 6u);
+    // +X pole: latitude 1.0, longitude clamped to 0.5.
+    EXPECT_NEAR(doc.uvs[0].x, 0.5f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[0].y, 1.0f, 1e-5f);
+    // -X pole: latitude 0.0.
+    EXPECT_NEAR(doc.uvs[1].x, 0.5f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[1].y, 0.0f, 1e-5f);
+    // Equator points: latitude 0.5; longitudes 0.5 / 0.75 / 1.0
+    // (atan2 over the (z,y) pair: 0, +PI/2, +PI).
+    EXPECT_NEAR(doc.uvs[2].y, 0.5f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[2].x, 0.5f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[3].x, 0.75f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[4].x, 1.0f, 1e-5f);
+    // Origin maps to the equator seam with latitude 0.5 (degenerate-safe).
+    EXPECT_NEAR(doc.uvs[5].x, 0.5f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[5].y, 0.5f, 1e-5f);
+
+    // Rejections leave the document untouched.
+    UvDocument rejected = doc;
+    EXPECT_FALSE(ProjectSphericalUvDocument(mesh, rejected,
+                                            UvProjectionAxis::X, 0.0f));
+    EXPECT_FALSE(ProjectSphericalUvDocument(
+        mesh, rejected, UvProjectionAxis::X,
+        std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(ProjectSphericalUvDocument(
+        mesh, rejected, UvProjectionAxis::X, 1.0f,
+        std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_EQ(rejected.uvs.size(), doc.uvs.size());
+    EXPECT_NEAR(rejected.uvs[0].x, doc.uvs[0].x, 1e-6f);
+    std::vector<Vertex3D> badVerts = sphereVerts;
+    badVerts[2].position.x = std::numeric_limits<float>::quiet_NaN();
+    Mesh badMesh(badVerts, mesh.GetIndices());
+    EXPECT_FALSE(ProjectSphericalUvDocument(badMesh, rejected,
+                                            UvProjectionAxis::X));
+    Mesh invalid(sphereVerts, {0, 1, 9});
+    EXPECT_FALSE(ProjectSphericalUvDocument(invalid, rejected,
+                                            UvProjectionAxis::X));
+
+    // State controller round trip writes through to the mesh.
+    UvEditorState state;
+    auto bound = std::make_shared<Mesh>(mesh);
+    ASSERT_TRUE(state.BindTarget(bound, "SphereMesh", 0));
+    ASSERT_TRUE(state.ProjectSpherical(UvProjectionAxis::X));
+    EXPECT_NEAR(bound->GetVertices()[0].texCoord.x, 0.5f, 1e-5f);
+    EXPECT_NEAR(bound->GetVertices()[0].texCoord.y, 1.0f, 1e-5f);
+    UvEditorState unbound;
+    EXPECT_FALSE(unbound.ProjectSpherical(UvProjectionAxis::X));
+}
+
 TEST(EditorUvUnwrap, AverageIslandScaleEqualizesDensity) {
     using namespace Engine;
     std::vector<Vertex3D> vertices(6);

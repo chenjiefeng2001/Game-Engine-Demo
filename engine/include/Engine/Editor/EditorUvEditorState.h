@@ -200,6 +200,14 @@ namespace Engine {
             });
         }
 
+        bool ProjectSpherical(UvProjectionAxis axis, float32 tileSize = 1.0f,
+                              float32 vOffset = 0.0f) {
+            return ApplyWholeDocument([&](UvDocument& document) {
+                return ProjectSphericalUvDocument(*m_TargetMesh, document,
+                                                   axis, tileSize, vOffset);
+            });
+        }
+
         bool Unfold() {
             return ApplyWholeDocument([&](UvDocument& document) {
                 return UnfoldUvIslands(*m_TargetMesh, document);

@@ -365,6 +365,12 @@ void UvEditorPanel::DrawToolbar() {
                     "Cylindrical projection failed.");
     }
     ImGui::SameLine();
+    if (ImGui::Button("Sphere")) {
+        reportWhole(m_State.ProjectSpherical(axis(), m_TileSize),
+                    "Spherical projection applied.",
+                    "Spherical projection failed.");
+    }
+    ImGui::SameLine();
     if (ImGui::Button("Unfold")) {
         reportWhole(m_State.Unfold(), "Islands unfolded.",
                     "Unfold failed.");

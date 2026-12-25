@@ -176,6 +176,66 @@ namespace Engine {
         return true;
     }
 
+    /// Spherical projection: @p axis defines the pole direction. U is the
+    /// longitude (atan2 of the two perpendicular axes, clamped 0..1 after
+    /// wrapping) and V the latitude (asin of the axial component over the
+    /// full radius, 0 at the -pole and 1 at the +pole). Both are divided
+    /// by @p tileSize and V is shifted by @p vOffset. Rejects invalid
+    /// documents, non-finite positions/parameters and degenerate origins.
+    inline bool ProjectSphericalUvDocument(
+        const Mesh& mesh, UvDocument& doc, UvProjectionAxis axis,
+        float32 tileSize = 1.0f, float32 vOffset = 0.0f) {
+        if (!ValidateUvDocumentForMesh(mesh, doc) ||
+            !std::isfinite(tileSize) || tileSize <= 0.0f ||
+            !std::isfinite(vOffset))
+            return false;
+        const auto& vertices = mesh.GetVertices();
+        for (const Vertex3D& vertex : vertices) {
+            if (!IsFinite(vertex.position)) return false;
+        }
+        const float32 kTwoPi = 6.28318530717958647692f;
+        const float32 kPi = 3.14159265358979323846f;
+        std::vector<Vec2> projected(vertices.size());
+        for (size_t i = 0; i < vertices.size(); ++i) {
+            const Vec3& p = vertices[i].position;
+            float32 angle = 0.0f;
+            float32 axial = 0.0f;
+            float32 otherA = 0.0f;
+            float32 otherB = 0.0f;
+            switch (axis) {
+                case UvProjectionAxis::X:
+                    axial = p.x;
+                    otherA = p.z;
+                    otherB = p.y;
+                    break;
+                case UvProjectionAxis::Y:
+                    axial = p.y;
+                    otherA = p.x;
+                    otherB = p.z;
+                    break;
+                case UvProjectionAxis::Z:
+                    axial = p.z;
+                    otherA = p.y;
+                    otherB = p.x;
+                    break;
+            }
+            angle = std::atan2(otherA, otherB);
+            const float32 radius = Vec3::Length(p);
+            float32 ratio = 0.0f;
+            if (radius > 1e-12f) ratio = axial / radius;
+            ratio = (std::max)(-1.0f, (std::min)(1.0f, ratio));
+            if (!std::isfinite(ratio)) ratio = 0.0f;
+            float32 u = angle / kTwoPi + 0.5f;
+            u = (std::max)(0.0f, (std::min)(1.0f, u));
+            const float32 v = 0.5f + std::asin(ratio) / kPi;
+            if (!std::isfinite(u) || !std::isfinite(v)) return false;
+            projected[i] = Vec2(u / tileSize,
+                                v / tileSize + vOffset);
+        }
+        doc.uvs = std::move(projected);
+        return true;
+    }
+
     // ── Angle-preserving island unfolding ─────────────────────────────
 
     namespace UvUnwrapDetail {
