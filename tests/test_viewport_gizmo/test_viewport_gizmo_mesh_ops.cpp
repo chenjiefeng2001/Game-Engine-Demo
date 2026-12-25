@@ -1456,6 +1456,84 @@ TEST(ViewportPanelMeshEdit, CursorSurfaceAndVertexSnapping) {
         std::numeric_limits<float>::quiet_NaN(), 0.0f));
 }
 
+TEST(EditorMeshSnap, ClosestPointOnMeshEdgeAndViewportCursor) {
+    using namespace Engine;
+    Mesh quad = MakeUnitOpenQuad();
+    const Mat4 identity;
+    Vec3 point(9.0f, 9.0f, 9.0f);
+    uint32 face = 99u;
+    uint32 edge = 99u;
+    ASSERT_TRUE(ClosestPointOnMeshEdge(
+        quad, identity, Vec3(0.25f, -0.2f, 0.0f), 1.0f, point, &face, &edge));
+    EXPECT_NEAR(point.x, 0.25f, 1e-5f);
+    EXPECT_NEAR(point.y, 0.0f, 1e-5f);
+    EXPECT_NEAR(point.z, 0.0f, 1e-5f);
+    EXPECT_EQ(face, 0u);
+    EXPECT_EQ(edge, 0u);
+    ASSERT_TRUE(ClosestPointOnMeshEdge(
+        quad, identity, Vec3(1.2f, 0.5f, 0.0f), 1.0f, point, &face, &edge));
+    EXPECT_NEAR(point.x, 1.0f, 1e-5f);
+    EXPECT_NEAR(point.y, 0.5f, 1e-5f);
+    EXPECT_EQ(face, 0u);
+    EXPECT_EQ(edge, 1u);
+
+    // World transform is applied before measuring (scale X2 + translate X5).
+    Mat4 world;
+    world.data[0] = 2.0f;
+    world.data[12] = 5.0f;
+    ASSERT_TRUE(ClosestPointOnMeshEdge(
+        quad, world, Vec3(5.5f, -0.2f, 0.0f), 1.0f, point));
+    EXPECT_NEAR(point.x, 5.5f, 1e-5f);
+    EXPECT_NEAR(point.y, 0.0f, 1e-5f);
+    EXPECT_NEAR(point.z, 0.0f, 1e-5f);
+
+    // Miss/out-of-range and invalid inputs fail closed without outputs.
+    point = Vec3(9.0f, 9.0f, 9.0f);
+    face = 77u;
+    edge = 88u;
+    EXPECT_FALSE(ClosestPointOnMeshEdge(
+        quad, identity, Vec3(0.5f, 0.5f, 5.0f), 0.5f, point, &face, &edge));
+    EXPECT_EQ(point, Vec3(9.0f, 9.0f, 9.0f));
+    EXPECT_EQ(face, 77u);
+    EXPECT_EQ(edge, 88u);
+    Mat4 nanMatrix = identity;
+    nanMatrix.data[0] = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(ClosestPointOnMeshEdge(
+        quad, nanMatrix, Vec3(0.0f, 0.0f, 0.0f), 1.0f, point));
+    EXPECT_FALSE(ClosestPointOnMeshEdge(
+        quad, identity, Vec3(std::numeric_limits<float>::infinity(), 0, 0),
+        1.0f, point));
+    EXPECT_FALSE(ClosestPointOnMeshEdge(
+        quad, identity, Vec3(0.0f, 0.0f, 0.0f), -1.0f, point));
+    Mesh invalid(quad.GetVertices(), std::vector<uint32>{0, 1, 9});
+    EXPECT_FALSE(ClosestPointOnMeshEdge(
+        invalid, identity, Vec3(0.0f, 0.0f, 0.0f), 1.0f, point));
+    EXPECT_EQ(point, Vec3(9.0f, 9.0f, 9.0f));
+
+    auto obj = std::make_shared<GameObject>("EdgeSnapObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(MakeUnitOpenQuad()));
+    ViewportPanel vp("edge-snap");
+    vp.SetSelectedObject(obj);
+    vp.SetCursorPosition(Vec3(0.0f, 0.0f, 5.0f));
+    ASSERT_TRUE(vp.SnapCursorToSelectedMeshEdge(
+        Vec3(0.25f, -0.2f, 0.0f), 1.0f));
+    EXPECT_NEAR(vp.GetCursorPosition().x, 0.25f, 1e-5f);
+    EXPECT_NEAR(vp.GetCursorPosition().y, 0.0f, 1e-5f);
+    EXPECT_NEAR(vp.GetCursorPosition().z, 0.0f, 1e-5f);
+    ASSERT_TRUE(vp.SnapCursorToSelectedMeshEdge(
+        Vec3(1.2f, 0.5f, 0.0f), 1.0f));
+    EXPECT_NEAR(vp.GetCursorPosition().x, 1.0f, 1e-5f);
+    EXPECT_NEAR(vp.GetCursorPosition().y, 0.5f, 1e-5f);
+    const Vec3 beforeMiss = vp.GetCursorPosition();
+    EXPECT_FALSE(vp.SnapCursorToSelectedMeshEdge(
+        Vec3(0.5f, 0.5f, 5.0f), 0.5f));
+    EXPECT_EQ(vp.GetCursorPosition(), beforeMiss);
+    EXPECT_FALSE(vp.SnapCursorToSelectedMeshEdge(
+        Vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f), 1.0f));
+}
+
 TEST(EditorMeshCleanup, RemovesDegenerateDuplicateLooseAndWelds) {
     using namespace Engine;
     std::vector<Vertex3D> vertices(5);

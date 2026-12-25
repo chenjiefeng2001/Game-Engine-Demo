@@ -131,6 +131,10 @@ namespace Engine {
                                                    float maxDistance);
         bool SnapCursorToSelectedMeshVertex(const Vec3& queryPoint,
                                             float maxDistance);
+        /// Snaps the 3D cursor to the closest point on the selected mesh's
+        /// edges within maxDistance (rejects invalid input/selection/miss).
+        bool SnapCursorToSelectedMeshEdge(const Vec3& queryPoint,
+                                          float maxDistance);
 
         // ── Object-mode proportional editing (9.334) ──
         static constexpr float kMinProportionalRadius = 0.01f;

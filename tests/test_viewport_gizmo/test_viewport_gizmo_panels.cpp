@@ -1406,6 +1406,151 @@ TEST(EditorShaderGraph, AddsVector4GradientAndTexelSizeNodes) {
     EXPECT_EQ(loaded.GetNode(texelId)->GetName(), "Texel Size");
 }
 
+TEST(EditorVFXGraph, RemainingCategoriesRegisteredAndBlocksGenerate) {
+    namespace VFX = Engine::VFX;
+    VFX::RegisterAllVFXBlocks();
+    auto& list = VFX::GetVFXBlockFactoryList();
+    const auto findEntry = [&list](VFX::BlockCategory category)
+        -> const VFX::VFXBlockFactoryEntry* {
+        for (const auto& entry : list)
+            if (entry.category == category) return &entry;
+        return nullptr;
+    };
+    VFX::VFXGraph probeGraph;
+    for (int c = static_cast<int>(VFX::BlockCategory::Spawn_Burst);
+         c < static_cast<int>(VFX::BlockCategory::Utility_Count); ++c) {
+        const VFX::BlockCategory category =
+            static_cast<VFX::BlockCategory>(c);
+        ASSERT_NE(findEntry(category), nullptr)
+            << "category " << c << " has no registered factory block";
+        auto block = probeGraph.CreateBlockByCategory(
+            category, static_cast<uint32>(c + 1));
+        ASSERT_NE(block, nullptr) << "category " << c;
+        EXPECT_EQ(block->GetId(), static_cast<uint32>(c + 1));
+        EXPECT_FALSE(block->GetName().empty());
+    }
+
+    const VFX::VFXBlockFactoryEntry* spawnDistanceEntry =
+        findEntry(VFX::BlockCategory::Spawn_Distance);
+    const VFX::VFXBlockFactoryEntry* vectorFieldEntry =
+        findEntry(VFX::BlockCategory::Update_VectorField);
+    const VFX::VFXBlockFactoryEntry* noiseEntry =
+        findEntry(VFX::BlockCategory::Update_Noise);
+    const VFX::VFXBlockFactoryEntry* sampleTexEntry =
+        findEntry(VFX::BlockCategory::Utility_SampleTex);
+    const VFX::VFXBlockFactoryEntry* mathEntry =
+        findEntry(VFX::BlockCategory::Utility_Math);
+    ASSERT_NE(spawnDistanceEntry, nullptr);
+    ASSERT_NE(vectorFieldEntry, nullptr);
+    ASSERT_NE(noiseEntry, nullptr);
+    ASSERT_NE(sampleTexEntry, nullptr);
+    ASSERT_NE(mathEntry, nullptr);
+
+    std::unique_ptr<VFX::VFXBlock> spawnDistance =
+        spawnDistanceEntry->factory(31u);
+    ASSERT_NE(spawnDistance, nullptr);
+    EXPECT_EQ(spawnDistance->GetName(), "Spawn Distance");
+    EXPECT_FALSE(spawnDistance->GetInputPins().empty());
+    EXPECT_FALSE(spawnDistance->GetOutputPins().empty());
+    EXPECT_NE(spawnDistance->GenerateHLSL({}).find("SpawnDistance"),
+              std::string::npos);
+    EXPECT_NE(spawnDistance->GeneratePropertyDecl().find("_SpawnDistanceRate"),
+              std::string::npos);
+
+    std::unique_ptr<VFX::VFXBlock> vectorField =
+        vectorFieldEntry->factory(32u);
+    ASSERT_NE(vectorField, nullptr);
+    EXPECT_EQ(vectorField->GetName(), "Vector Field");
+    EXPECT_NE(vectorField->GenerateHLSL({}).find("VectorField"),
+              std::string::npos);
+    EXPECT_NE(vectorField->GenerateHLSL({}).find("p.velocity"),
+              std::string::npos);
+    EXPECT_NE(vectorField->GeneratePropertyDecl().find("_VectorFieldDir"),
+              std::string::npos);
+    auto vectorFieldClone = vectorField->Clone(42u);
+    ASSERT_NE(vectorFieldClone, nullptr);
+    EXPECT_EQ(vectorFieldClone->GetCategory(),
+              VFX::BlockCategory::Update_VectorField);
+
+    std::unique_ptr<VFX::VFXBlock> noise = noiseEntry->factory(33u);
+    ASSERT_NE(noise, nullptr);
+    EXPECT_EQ(noise->GetName(), "Noise");
+    EXPECT_NE(noise->GenerateHLSL({}).find("Noise:"), std::string::npos);
+    EXPECT_NE(noise->GenerateHLSL({}).find("p.velocity"), std::string::npos);
+    EXPECT_NE(noise->GeneratePropertyDecl().find("_NoiseAmplitude"),
+              std::string::npos);
+
+    std::unique_ptr<VFX::VFXBlock> sampleTex = sampleTexEntry->factory(34u);
+    ASSERT_NE(sampleTex, nullptr);
+    EXPECT_EQ(sampleTex->GetName(), "Sample Texture");
+    ASSERT_EQ(sampleTex->GetOutputPins().size(), 2u);
+    EXPECT_NE(sampleTex->GenerateHLSL({}).find("_VFXTexture.SampleLevel"),
+              std::string::npos);
+    EXPECT_NE(sampleTex->GeneratePropertyDecl().find("_VFXTexture"),
+              std::string::npos);
+    std::unordered_map<uint32, std::string> texLinks{
+        {sampleTex->GetInputPins()[0].id, "uv"}};
+    EXPECT_NE(sampleTex->GenerateHLSL(texLinks).find("sampler_VFXTexture, uv"),
+              std::string::npos);
+
+    std::unique_ptr<VFX::VFXBlock> math = mathEntry->factory(35u);
+    ASSERT_NE(math, nullptr);
+    auto* mathBlock = dynamic_cast<VFX::MathBlock*>(math.get());
+    ASSERT_NE(mathBlock, nullptr);
+    EXPECT_EQ(mathBlock->GetName(), "Math");
+    EXPECT_EQ(mathBlock->GetInputPins().size(), 2u);
+    EXPECT_NE(mathBlock->GenerateHLSL({}).find("_MathA + _MathB"),
+              std::string::npos);
+    EXPECT_FALSE(mathBlock->SetOperation(-1));
+    EXPECT_FALSE(mathBlock->SetOperation(4));
+    ASSERT_TRUE(mathBlock->SetOperation(2));
+    EXPECT_EQ(mathBlock->GetOperation(), 2);
+    EXPECT_NE(mathBlock->GenerateHLSL({}).find("_MathA * _MathB"),
+              std::string::npos);
+    mathBlock->SetOperands(2.5f, 4.0f);
+    EXPECT_NE(mathBlock->GeneratePropertyDecl().find("2.5"),
+              std::string::npos);
+    EXPECT_NE(mathBlock->GeneratePropertyDecl().find("4.000000"),
+              std::string::npos);
+    auto mathClone = mathBlock->Clone(45u);
+    ASSERT_NE(mathClone, nullptr);
+    EXPECT_EQ(mathClone->GenerateHLSL({}), mathBlock->GenerateHLSL({}));
+    ASSERT_TRUE(mathBlock->SetOperation(3));
+    EXPECT_NE(mathBlock->GenerateHLSL({}).find("abs(_MathB) > 1e-8"),
+              std::string::npos);
+    ASSERT_TRUE(mathBlock->SetOperation(1));
+    EXPECT_NE(mathBlock->GenerateHLSL({}).find("_MathA - _MathB"),
+              std::string::npos);
+
+    // New Update blocks compile in the graph and survive JSON round-trip.
+    VFX::VFXGraph graph;
+    graph.CreateDefaultTemplate();
+    const uint32 vfId = graph.AddBlock(vectorFieldEntry->factory(0));
+    const uint32 noiseId = graph.AddBlock(noiseEntry->factory(0));
+    auto& updateCtx = graph.GetOrCreateContext(VFX::ContextType::Update);
+    updateCtx.blockIds.push_back(vfId);
+    updateCtx.blockIds.push_back(noiseId);
+    const VFX::VFXCompileResult compiled = VFX::VFXCompiler::Compile(&graph);
+    EXPECT_TRUE(compiled.success);
+    EXPECT_NE(compiled.hlslCode.find("// VectorField:"), std::string::npos);
+    EXPECT_NE(compiled.hlslCode.find("// Noise:"), std::string::npos);
+    const std::string json = graph.ToJSON();
+    VFX::VFXGraph loaded;
+    ASSERT_TRUE(loaded.FromJSON(json));
+    EXPECT_EQ(loaded.GetBlocks().size(), graph.GetBlocks().size());
+    bool foundVectorField = false;
+    bool foundNoise = false;
+    for (const auto& entry : loaded.GetBlocks()) {
+        ASSERT_NE(entry.second, nullptr);
+        if (entry.second->GetCategory() == VFX::BlockCategory::Update_VectorField)
+            foundVectorField = true;
+        if (entry.second->GetCategory() == VFX::BlockCategory::Update_Noise)
+            foundNoise = true;
+    }
+    EXPECT_TRUE(foundVectorField);
+    EXPECT_TRUE(foundNoise);
+}
+
 TEST(EditorVFXGraph, VortexCollisionTrailAndLightBlocksRegister) {
     namespace VFX = Engine::VFX;
     VFX::RegisterAllVFXBlocks();

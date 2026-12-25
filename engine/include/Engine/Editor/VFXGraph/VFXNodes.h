@@ -763,4 +763,208 @@ namespace VFX {
         float m_Color[4] = {1.0f, 1.0f, 1.0f, 1.0f};
     };
 
+    // ═══════════════════════════════════════════════════════════════════
+    // Remaining category blocks (9.558): Spawn Distance / Vector Field /
+    // Noise / Sample Texture / Math complete every declared BlockCategory.
+    // ═══════════════════════════════════════════════════════════════════
+
+    // ── Spawn Distance: emit particles per travel distance ──
+    class SpawnDistanceBlock : public VFXBlock {
+    public:
+        SpawnDistanceBlock(uint32 id)
+            : VFXBlock(id, "Spawn Distance", BlockCategory::Spawn_Distance) {
+            AddInputPin("Distance", VFXPinType::Float).f[0] = 1.0f;
+            AddOutputPin("Spawned Count", VFXPinType::Float);
+        }
+        std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override {
+            (void)pinOutputs;
+            return "// SpawnDistance: emit " + std::to_string(m_Rate) +
+                   " particles per " + std::to_string(m_Distance) +
+                   " units traveled\n";
+        }
+        std::string GeneratePropertyDecl() const override {
+            return "float _SpawnDistance = " + std::to_string(m_Distance) + ";\n"
+                   "float _SpawnDistanceRate = " + std::to_string(m_Rate) + ";\n";
+        }
+        std::unique_ptr<VFXBlock> Clone(uint32 newId) const override {
+            return std::make_unique<SpawnDistanceBlock>(newId);
+        }
+        void DrawInlineContent() override {
+            ImGui::DragFloat("Distance", &m_Distance, 0.05f, 0.01f, 1000.0f);
+            ImGui::DragFloat("Rate", &m_Rate, 0.5f, 0.0f, 100000.0f);
+        }
+
+    private:
+        float m_Distance = 1.0f;
+        float m_Rate = 10.0f;
+    };
+
+    // ── Vector Field: advect velocity along a flow direction ──
+    class VectorFieldBlock : public VFXBlock {
+    public:
+        VectorFieldBlock(uint32 id)
+            : VFXBlock(id, "Vector Field", BlockCategory::Update_VectorField) {
+            AddInputPin("Strength", VFXPinType::Float).f[0] = 1.0f;
+        }
+        std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override {
+            (void)pinOutputs;
+            return "// VectorField: advect velocity along field direction\n"
+                   "float3 _vfDir = float3(" +
+                   std::to_string(m_Direction[0]) + ", " +
+                   std::to_string(m_Direction[1]) + ", " +
+                   std::to_string(m_Direction[2]) + ");\n"
+                   "p.velocity += _vfDir * (" +
+                   std::to_string(m_Strength) + " * dt);\n";
+        }
+        std::string GeneratePropertyDecl() const override {
+            return "float _VectorFieldStrength = " + std::to_string(m_Strength) + ";\n"
+                   "float3 _VectorFieldDir = float3(" +
+                   std::to_string(m_Direction[0]) + ", " +
+                   std::to_string(m_Direction[1]) + ", " +
+                   std::to_string(m_Direction[2]) + ");\n";
+        }
+        std::unique_ptr<VFXBlock> Clone(uint32 newId) const override {
+            auto copy = std::make_unique<VectorFieldBlock>(newId);
+            copy->m_Strength = m_Strength;
+            for (int i = 0; i < 3; ++i) copy->m_Direction[i] = m_Direction[i];
+            return copy;
+        }
+        void DrawInlineContent() override {
+            ImGui::DragFloat("Strength", &m_Strength, 0.05f, 0.0f, 100.0f);
+            ImGui::DragFloat3("Direction", m_Direction, 0.05f);
+        }
+
+    private:
+        float m_Strength = 1.0f;
+        float m_Direction[3] = {0.0f, 1.0f, 0.0f};
+    };
+
+    // ── Noise: deterministic procedural velocity noise ──
+    class NoiseBlock : public VFXBlock {
+    public:
+        NoiseBlock(uint32 id)
+            : VFXBlock(id, "Noise", BlockCategory::Update_Noise) {
+            AddInputPin("Amplitude", VFXPinType::Float).f[0] = 1.0f;
+        }
+        std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override {
+            (void)pinOutputs;
+            return "// Noise: deterministic procedural velocity noise\n"
+                   "float _np = sin(p.position.x * " +
+                   std::to_string(m_Frequency) + " + _VFXTime * " +
+                   std::to_string(m_Speed) + ") * cos(p.position.z * " +
+                   std::to_string(m_Frequency) + ") * " +
+                   std::to_string(m_Amplitude) + ";\n"
+                   "p.velocity += float3(_np, _np * 0.5, -_np) * dt;\n";
+        }
+        std::string GeneratePropertyDecl() const override {
+            return "float _NoiseAmplitude = " + std::to_string(m_Amplitude) + ";\n"
+                   "float _NoiseFrequency = " + std::to_string(m_Frequency) + ";\n"
+                   "float _NoiseSpeed = " + std::to_string(m_Speed) + ";\n";
+        }
+        std::unique_ptr<VFXBlock> Clone(uint32 newId) const override {
+            auto copy = std::make_unique<NoiseBlock>(newId);
+            copy->m_Amplitude = m_Amplitude;
+            copy->m_Frequency = m_Frequency;
+            copy->m_Speed = m_Speed;
+            return copy;
+        }
+        void DrawInlineContent() override {
+            ImGui::DragFloat("Amplitude", &m_Amplitude, 0.05f, 0.0f, 100.0f);
+            ImGui::DragFloat("Frequency", &m_Frequency, 0.05f, 0.01f, 100.0f);
+            ImGui::DragFloat("Speed", &m_Speed, 0.05f, 0.0f, 100.0f);
+        }
+
+    private:
+        float m_Amplitude = 1.0f;
+        float m_Frequency = 1.5f;
+        float m_Speed = 1.0f;
+    };
+
+    // ── Sample Texture: sample a 2D texture at the UV pin/default ──
+    class SampleTextureBlock : public VFXBlock {
+    public:
+        SampleTextureBlock(uint32 id)
+            : VFXBlock(id, "Sample Texture", BlockCategory::Utility_SampleTex) {
+            AddInputPin("UV", VFXPinType::Float2);
+            AddInputPin("Texture", VFXPinType::Texture2D);
+            AddOutputPin("Color", VFXPinType::Color);
+            AddOutputPin("Alpha", VFXPinType::Float);
+        }
+        std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override {
+            auto uvIt = pinOutputs.find(m_InputPins[0].id);
+            const std::string uv =
+                uvIt != pinOutputs.end() ? uvIt->second : "float2(0, 0)";
+            return "_VFXTexture.SampleLevel(sampler_VFXTexture, " + uv + ", 0)";
+        }
+        std::string GeneratePropertyDecl() const override {
+            return "Texture2D _VFXTexture;\nSamplerState sampler_VFXTexture;\n";
+        }
+        std::unique_ptr<VFXBlock> Clone(uint32 newId) const override {
+            auto copy = std::make_unique<SampleTextureBlock>(newId);
+            copy->m_TexturePath = m_TexturePath;
+            return copy;
+        }
+        void DrawInlineContent() override {
+            ImGui::Text("UV -> Texture -> Color/Alpha");
+        }
+
+    private:
+        std::string m_TexturePath;
+    };
+
+    // ── Math: scalar Add/Subtract/Multiply/Divide utility expression ──
+    class MathBlock : public VFXBlock {
+    public:
+        MathBlock(uint32 id)
+            : VFXBlock(id, "Math", BlockCategory::Utility_Math) {
+            AddInputPin("A", VFXPinType::Float);
+            AddInputPin("B", VFXPinType::Float).f[0] = 1.0f;
+            AddOutputPin("Result", VFXPinType::Float);
+        }
+        bool SetOperation(int operation) {
+            if (operation < 0 || operation > 3) return false;
+            m_Operation = operation;
+            return true;
+        }
+        int GetOperation() const { return m_Operation; }
+        void SetOperands(float a, float b) {
+            if (std::isfinite(a)) m_A = a;
+            if (std::isfinite(b)) m_B = b;
+        }
+        std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override {
+            auto aIt = pinOutputs.find(m_InputPins[0].id);
+            auto bIt = pinOutputs.find(m_InputPins[1].id);
+            const std::string a = aIt != pinOutputs.end() ? aIt->second : "_MathA";
+            const std::string b = bIt != pinOutputs.end() ? bIt->second : "_MathB";
+            switch (m_Operation) {
+                case 1: return "(" + a + " - " + b + ")";
+                case 2: return "(" + a + " * " + b + ")";
+                case 3: return "(abs(" + b + ") > 1e-8 ? (" + a + " / " + b + ") : 0.0)";
+                default: return "(" + a + " + " + b + ")";
+            }
+        }
+        std::string GeneratePropertyDecl() const override {
+            return "float _MathA = " + std::to_string(m_A) + ";\n"
+                   "float _MathB = " + std::to_string(m_B) + ";\n";
+        }
+        std::unique_ptr<VFXBlock> Clone(uint32 newId) const override {
+            auto copy = std::make_unique<MathBlock>(newId);
+            copy->m_Operation = m_Operation;
+            copy->m_A = m_A;
+            copy->m_B = m_B;
+            return copy;
+        }
+        void DrawInlineContent() override {
+            const char* ops[] = {"Add", "Subtract", "Multiply", "Divide"};
+            ImGui::Combo("Operation", &m_Operation, ops, IM_ARRAYSIZE(ops));
+            ImGui::DragFloat("A", &m_A, 0.05f);
+            ImGui::DragFloat("B", &m_B, 0.05f);
+        }
+
+    private:
+        int m_Operation = 0;
+        float m_A = 0.0f;
+        float m_B = 1.0f;
+    };
+
 }} // namespace Engine::VFX

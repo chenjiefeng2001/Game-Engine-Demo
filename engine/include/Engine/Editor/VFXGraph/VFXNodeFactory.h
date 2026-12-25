@@ -43,6 +43,7 @@ namespace VFX {
         // Spawn
         list.push_back({"Spawn Burst",     BlockCategory::Spawn_Burst,     "Spawn",  [](uint32 id) { return std::make_unique<SpawnBurstBlock>(id); }});
         list.push_back({"Spawn Rate",      BlockCategory::Spawn_Rate,      "Spawn",  [](uint32 id) { return std::make_unique<SpawnRateBlock>(id); }});
+        list.push_back({"Spawn Distance",  BlockCategory::Spawn_Distance,  "Spawn",  [](uint32 id) { return std::make_unique<SpawnDistanceBlock>(id); }});
 
         // Initialize
         list.push_back({"Init Life",       BlockCategory::Init_Life,       "Initialize", [](uint32 id) { return std::make_unique<InitLifeBlock>(id); }});
@@ -57,6 +58,8 @@ namespace VFX {
         list.push_back({"Drag",            BlockCategory::Update_Drag,        "Update", [](uint32 id) { return std::make_unique<DragBlock>(id); }});
         list.push_back({"Turbulence",      BlockCategory::Update_Turbulence,  "Update", [](uint32 id) { return std::make_unique<TurbulenceBlock>(id); }});
         list.push_back({"Vortex",          BlockCategory::Update_Vortex,      "Update", [](uint32 id) { return std::make_unique<VortexBlock>(id); }});
+        list.push_back({"Vector Field",    BlockCategory::Update_VectorField, "Update", [](uint32 id) { return std::make_unique<VectorFieldBlock>(id); }});
+        list.push_back({"Noise",           BlockCategory::Update_Noise,       "Update", [](uint32 id) { return std::make_unique<NoiseBlock>(id); }});
         list.push_back({"Collision",       BlockCategory::Update_Collision,   "Update", [](uint32 id) { return std::make_unique<CollisionBlock>(id); }});
         list.push_back({"Color Over Life", BlockCategory::Update_Color,       "Update", [](uint32 id) { return std::make_unique<ColorOverLifeBlock>(id); }});
         list.push_back({"Size Over Life",  BlockCategory::Update_Size,        "Update", [](uint32 id) { return std::make_unique<SizeOverLifeBlock>(id); }});
@@ -71,6 +74,8 @@ namespace VFX {
         list.push_back({"Constant",        BlockCategory::Utility_Constant, "Utility", [](uint32 id) { return std::make_unique<VFXConstantBlock>(id); }});
         list.push_back({"Random",          BlockCategory::Utility_Random,   "Utility", [](uint32 id) { return std::make_unique<RandomBlock>(id); }});
         list.push_back({"Sample Curve",    BlockCategory::Utility_Curve,    "Utility", [](uint32 id) { return std::make_unique<SampleCurveBlock>(id); }});
+        list.push_back({"Sample Texture",  BlockCategory::Utility_SampleTex,"Utility", [](uint32 id) { return std::make_unique<SampleTextureBlock>(id); }});
+        list.push_back({"Math",            BlockCategory::Utility_Math,    "Utility", [](uint32 id) { return std::make_unique<MathBlock>(id); }});
     }
 
     /// 创建一个默认 VFX 图（含示例 Block）
