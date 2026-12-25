@@ -1910,4 +1910,151 @@ TEST(ViewportMeasurement, ViewportPanelTogglesRulerState) {
     EXPECT_FALSE(vp.GetMeasurementState().HasPendingStart());
 }
 
+TEST(EditorCameraBookmark, CapturesAndRestoresFullViewState) {
+    using namespace Engine;
+    EditorCamera source;
+    source.SetViewportSize(1280.0f, 720.0f);
+    source.SetProjectionType(CameraProjectionType::Perspective);
+    source.SetFocusPoint(Vec3(1.0f, 2.0f, 3.0f));
+    source.SetDistance(7.5f);
+    source.SetYaw(33.0f);
+    source.SetPitch(-22.0f);
+    source.SetRoll(12.0f);
+    source.SetFieldOfView(52.0f);
+    source.SetOrthographicSize(4.5f);
+    source.SetClipPlanes(0.2f, 500.0f);
+    source.OnUpdate(0.0f);
+    CameraBookmark bookmark;
+    bookmark.name = "Hero";
+    ASSERT_TRUE(CaptureCameraBookmark(source, bookmark));
+    EXPECT_TRUE(bookmark.valid);
+    EXPECT_EQ(bookmark.name, std::string("Hero"));
+    EXPECT_EQ(bookmark.focusPoint, Vec3(1.0f, 2.0f, 3.0f));
+    EXPECT_FLOAT_EQ(bookmark.distance, 7.5f);
+    EXPECT_FLOAT_EQ(bookmark.yaw, 33.0f);
+    EXPECT_FLOAT_EQ(bookmark.pitch, -22.0f);
+    EXPECT_FLOAT_EQ(bookmark.roll, 12.0f);
+    EXPECT_FLOAT_EQ(bookmark.fieldOfView, 52.0f);
+    EXPECT_FLOAT_EQ(bookmark.orthographicSize, 4.5f);
+    EXPECT_FLOAT_EQ(bookmark.nearPlane, 0.2f);
+    EXPECT_FLOAT_EQ(bookmark.farPlane, 500.0f);
+    EXPECT_FALSE(bookmark.orthographic);
+
+    EditorCamera target;
+    target.SetViewportSize(1280.0f, 720.0f);
+    target.SetYaw(180.0f);
+    target.SetPitch(45.0f);
+    target.OnUpdate(0.0f);
+    ASSERT_TRUE(ApplyCameraBookmark(bookmark, target));
+    target.OnUpdate(0.0f);
+    EXPECT_EQ(target.GetFocusPoint(), source.GetFocusPoint());
+    EXPECT_FLOAT_EQ(target.GetDistance(), source.GetDistance());
+    EXPECT_FLOAT_EQ(target.GetYaw(), source.GetYaw());
+    EXPECT_FLOAT_EQ(target.GetPitch(), source.GetPitch());
+    EXPECT_FLOAT_EQ(target.GetRoll(), source.GetRoll());
+    EXPECT_FLOAT_EQ(target.GetFieldOfView(), source.GetFieldOfView());
+    EXPECT_FLOAT_EQ(target.GetOrthographicSize(), source.GetOrthographicSize());
+    EXPECT_FLOAT_EQ(target.GetNearPlane(), source.GetNearPlane());
+    EXPECT_FLOAT_EQ(target.GetFarPlane(), source.GetFarPlane());
+    for (int i = 0; i < 16; ++i) {
+        EXPECT_NEAR(target.GetViewProjectionMatrixPtr()[i],
+                    source.GetViewProjectionMatrixPtr()[i], 1e-4f)
+            << "matrix element " << i;
+    }
+
+    // Orthographic projection + negative roll round-trips through a bookmark.
+    source.SetProjectionType(CameraProjectionType::Orthographic);
+    source.SetYaw(-120.0f);
+    source.SetPitch(15.0f);
+    source.SetRoll(-30.0f);
+    source.SetOrthographicSize(6.0f);
+    source.SetFocusPoint(Vec3(-2.0f, 4.0f, 8.0f));
+    source.SetDistance(11.0f);
+    source.OnUpdate(0.0f);
+    CameraBookmark ortho;
+    ortho.name = "Top";
+    ASSERT_TRUE(CaptureCameraBookmark(source, ortho));
+    EXPECT_TRUE(ortho.orthographic);
+    EditorCamera orthoTarget;
+    orthoTarget.SetViewportSize(1280.0f, 720.0f);
+    ASSERT_TRUE(ApplyCameraBookmark(ortho, orthoTarget));
+    orthoTarget.OnUpdate(0.0f);
+    EXPECT_EQ(orthoTarget.GetProjectionType(),
+              CameraProjectionType::Orthographic);
+    EXPECT_FLOAT_EQ(orthoTarget.GetOrthographicSize(), 6.0f);
+    EXPECT_FLOAT_EQ(orthoTarget.GetRoll(), -30.0f);
+    for (int i = 0; i < 16; ++i) {
+        EXPECT_NEAR(orthoTarget.GetViewProjectionMatrixPtr()[i],
+                    source.GetViewProjectionMatrixPtr()[i], 1e-4f)
+            << "ortho matrix element " << i;
+    }
+
+    // Fail-closed: invalid bookmarks leave the camera untouched.
+    CameraBookmark invalid = ortho;
+    invalid.distance = -1.0f;
+    EXPECT_FALSE(ApplyCameraBookmark(invalid, orthoTarget));
+    invalid = ortho;
+    invalid.fieldOfView = 180.0f;
+    EXPECT_FALSE(ApplyCameraBookmark(invalid, orthoTarget));
+    invalid = ortho;
+    invalid.farPlane = ortho.nearPlane;
+    EXPECT_FALSE(ApplyCameraBookmark(invalid, orthoTarget));
+    invalid = ortho;
+    invalid.pitch = 95.0f;
+    EXPECT_FALSE(ApplyCameraBookmark(invalid, orthoTarget));
+    invalid = ortho;
+    invalid.focusPoint.x = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(ApplyCameraBookmark(invalid, orthoTarget));
+    invalid = ortho;
+    invalid.yaw = std::numeric_limits<float>::infinity();
+    EXPECT_FALSE(ApplyCameraBookmark(invalid, orthoTarget));
+    invalid = ortho;
+    invalid.valid = false;
+    EXPECT_FALSE(ApplyCameraBookmark(invalid, orthoTarget));
+    EXPECT_FLOAT_EQ(orthoTarget.GetYaw(), -120.0f);
+    EXPECT_FLOAT_EQ(orthoTarget.GetPitch(), 15.0f);
+    EXPECT_FLOAT_EQ(orthoTarget.GetRoll(), -30.0f);
+    EXPECT_EQ(orthoTarget.GetFocusPoint(), Vec3(-2.0f, 4.0f, 8.0f));
+
+    EditorCamera badCapture;
+    badCapture.SetFieldOfView(std::numeric_limits<float>::quiet_NaN());
+    CameraBookmark sentinel;
+    sentinel.name = "Keep";
+    sentinel.distance = 3.0f;
+    EXPECT_FALSE(CaptureCameraBookmark(badCapture, sentinel));
+    EXPECT_EQ(sentinel.name, std::string("Keep"));
+    EXPECT_FLOAT_EQ(sentinel.distance, 3.0f);
+    EXPECT_FALSE(sentinel.valid);
+
+    // Managed slots: save/load by index, bounds and invalid-save guards.
+    EditorCamera camera;
+    camera.SetViewportSize(1280.0f, 720.0f);
+    EXPECT_FALSE(HasCameraBookmark(-1));
+    EXPECT_FALSE(HasCameraBookmark(10));
+    EXPECT_FALSE(SaveCameraBookmark(-1, camera));
+    EXPECT_FALSE(SaveCameraBookmark(10, camera));
+    ASSERT_TRUE(SaveCameraBookmark(9, source));
+    EXPECT_TRUE(HasCameraBookmark(9));
+    EditorCamera loaded;
+    loaded.SetViewportSize(1280.0f, 720.0f);
+    loaded.SetYaw(77.0f);
+    loaded.SetPitch(11.0f);
+    ASSERT_TRUE(LoadCameraBookmark(9, loaded));
+    loaded.OnUpdate(0.0f);
+    EXPECT_FLOAT_EQ(loaded.GetYaw(), -120.0f);
+    EXPECT_FLOAT_EQ(loaded.GetPitch(), 15.0f);
+    EXPECT_FLOAT_EQ(loaded.GetRoll(), -30.0f);
+    EXPECT_EQ(loaded.GetProjectionType(), CameraProjectionType::Orthographic);
+    for (int i = 0; i < 16; ++i) {
+        EXPECT_NEAR(loaded.GetViewProjectionMatrixPtr()[i],
+                    source.GetViewProjectionMatrixPtr()[i], 1e-4f);
+    }
+    EXPECT_FALSE(SaveCameraBookmark(9, badCapture));
+    EXPECT_TRUE(HasCameraBookmark(9));
+    const float32 yawBefore = loaded.GetYaw();
+    EXPECT_FALSE(LoadCameraBookmark(-1, loaded));
+    EXPECT_FALSE(LoadCameraBookmark(10, loaded));
+    EXPECT_FLOAT_EQ(loaded.GetYaw(), yawBefore);
+}
+
 } // namespace

@@ -39,6 +39,71 @@ namespace Engine {
     // 2. 相机书签管理
     // ═══════════════════════════════════════════════════════════════
 
+    namespace CameraBookmarkDetail {
+        inline bool IsValidBookmark(const CameraBookmark& b) {
+            auto finite3 = [](const Vec3& v) {
+                return std::isfinite(v.x) && std::isfinite(v.y) &&
+                       std::isfinite(v.z);
+            };
+            if (!b.valid || !finite3(b.position) || !finite3(b.focusPoint))
+                return false;
+            if (!std::isfinite(b.distance) || b.distance <= 0.0f) return false;
+            if (!std::isfinite(b.yaw) || !std::isfinite(b.pitch) ||
+                !std::isfinite(b.roll))
+                return false;
+            if (b.pitch < -90.0f || b.pitch > 90.0f) return false;
+            if (!std::isfinite(b.fieldOfView) || b.fieldOfView <= 0.0f ||
+                b.fieldOfView >= 180.0f)
+                return false;
+            if (!std::isfinite(b.orthographicSize) ||
+                b.orthographicSize <= 0.0f)
+                return false;
+            if (!std::isfinite(b.nearPlane) || !std::isfinite(b.farPlane) ||
+                b.nearPlane <= 0.0f || b.farPlane <= b.nearPlane)
+                return false;
+            return true;
+        }
+    }
+
+    bool CaptureCameraBookmark(const EditorCamera& camera,
+                               CameraBookmark& outBookmark) {
+        CameraBookmark bm;
+        bm.name = outBookmark.name;
+        bm.position = camera.GetPosition();
+        bm.focusPoint = camera.GetFocusPoint();
+        bm.distance = camera.GetDistance();
+        bm.yaw = camera.GetYaw();
+        bm.pitch = camera.GetPitch();
+        bm.roll = camera.GetRoll();
+        bm.fieldOfView = camera.GetFieldOfView();
+        bm.orthographicSize = camera.GetOrthographicSize();
+        bm.nearPlane = camera.GetNearPlane();
+        bm.farPlane = camera.GetFarPlane();
+        bm.orthographic =
+            camera.GetProjectionType() == CameraProjectionType::Orthographic;
+        bm.valid = true;
+        if (!CameraBookmarkDetail::IsValidBookmark(bm)) return false;
+        outBookmark = std::move(bm);
+        return true;
+    }
+
+    bool ApplyCameraBookmark(const CameraBookmark& bookmark,
+                             EditorCamera& camera) {
+        if (!CameraBookmarkDetail::IsValidBookmark(bookmark)) return false;
+        camera.SetProjectionType(bookmark.orthographic
+                                     ? CameraProjectionType::Orthographic
+                                     : CameraProjectionType::Perspective);
+        camera.SetFieldOfView(bookmark.fieldOfView);
+        camera.SetOrthographicSize(bookmark.orthographicSize);
+        camera.SetClipPlanes(bookmark.nearPlane, bookmark.farPlane);
+        camera.SetFocusPoint(bookmark.focusPoint);
+        camera.SetDistance(bookmark.distance);
+        camera.SetYaw(bookmark.yaw);
+        camera.SetPitch(bookmark.pitch);
+        camera.SetRoll(bookmark.roll);
+        return true;
+    }
+
     class CameraBookmarkManager {
     public:
         static constexpr int kMaxBookmarks = 10;
@@ -49,29 +114,31 @@ namespace Engine {
             }
         }
 
-        /** 保存当前相机状态到书签索引 */
-        void SaveBookmark(int index, const EditorCamera& camera) {
-            if (index < 0 || index >= kMaxBookmarks) return;
-            auto& bm = m_Bookmarks[index];
-            bm.position   = camera.GetPosition();
-            bm.focusPoint = camera.GetFocusPoint();
-            bm.distance   = camera.GetDistance();
-            bm.pitch      = 0.0f;   // EditorCamera 不直接暴露 pitch/yaw
-            bm.yaw        = 0.0f;
-            ENGINE_LOG_INFO("CameraBookmark", "Saved bookmark {}: '{}'", index + 1, bm.name);
+        bool SaveBookmark(int index, const EditorCamera& camera) {
+            if (index < 0 || index >= kMaxBookmarks) return false;
+            CameraBookmark captured;
+            captured.name = m_Bookmarks[index].name;
+            if (!CaptureCameraBookmark(camera, captured)) return false;
+            m_Bookmarks[index] = std::move(captured);
+            ENGINE_LOG_INFO("CameraBookmark", "Saved bookmark {}: '{}'",
+                            index + 1, m_Bookmarks[index].name);
+            return true;
         }
 
-        /** 加载书签状态到相机 */
-        void LoadBookmark(int index, EditorCamera& camera) {
-            if (index < 0 || index >= kMaxBookmarks) return;
+        bool LoadBookmark(int index, EditorCamera& camera) {
+            if (index < 0 || index >= kMaxBookmarks) return false;
             const auto& bm = m_Bookmarks[index];
-            camera.SetPosition(bm.position);
-            camera.SetFocusPoint(bm.focusPoint);
-            camera.SetDistance(bm.distance);
-            ENGINE_LOG_INFO("CameraBookmark", "Loaded bookmark {}: '{}'", index + 1, bm.name);
+            if (!ApplyCameraBookmark(bm, camera)) return false;
+            ENGINE_LOG_INFO("CameraBookmark", "Loaded bookmark {}: '{}'",
+                            index + 1, bm.name);
+            return true;
         }
 
-        /** 处理快捷键（外部调用） */
+        bool HasBookmark(int index) const {
+            return index >= 0 && index < kMaxBookmarks &&
+                   m_Bookmarks[index].valid;
+        }
+
         bool HandleShortcuts(EditorCamera& camera) {
             IInput* input = Input::Get();
             if (!input) return false;
@@ -225,6 +292,18 @@ namespace Engine {
 
     bool HandleCameraBookmarkShortcuts(EditorCamera& camera) {
         return s_BookmarkManager.HandleShortcuts(camera);
+    }
+
+    bool SaveCameraBookmark(int index, const EditorCamera& camera) {
+        return s_BookmarkManager.SaveBookmark(index, camera);
+    }
+
+    bool LoadCameraBookmark(int index, EditorCamera& camera) {
+        return s_BookmarkManager.LoadBookmark(index, camera);
+    }
+
+    bool HasCameraBookmark(int index) {
+        return s_BookmarkManager.HasBookmark(index);
     }
 
 

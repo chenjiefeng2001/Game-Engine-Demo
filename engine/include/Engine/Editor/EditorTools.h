@@ -32,6 +32,26 @@ namespace Engine {
     /** 处理书签快捷键 (Ctrl+1-9 保存, 1-9 加载)，返回 true 如果消费了按键 */
     bool HandleCameraBookmarkShortcuts(EditorCamera& camera);
 
+    /// Captures the full camera view state (focus point, distance, Euler
+    /// yaw/pitch, roll, projection mode, FOV, orthographic size and clip
+    /// planes) into @p outBookmark. The existing name is preserved and
+    /// `valid` is set. Returns false and leaves @p outBookmark untouched when
+    /// any field is non-finite or outside its valid range.
+    bool CaptureCameraBookmark(const EditorCamera& camera,
+                               CameraBookmark& outBookmark);
+
+    /// Applies a captured/valid bookmark to @p camera, restoring the full
+    /// orientation, roll, projection and lens/clip settings as well as the
+    /// focus point and distance. Validates every field first; invalid
+    /// bookmarks leave the camera untouched and return false.
+    bool ApplyCameraBookmark(const CameraBookmark& bookmark,
+                             EditorCamera& camera);
+
+    /// Managed bookmark slots (0..9, matching Ctrl+1..0 / 1..0 shortcuts).
+    bool SaveCameraBookmark(int index, const EditorCamera& camera);
+    bool LoadCameraBookmark(int index, EditorCamera& camera);
+    bool HasCameraBookmark(int index);
+
     // ═══════════════════════════════════════════════════════════════
     // 2. 选择过滤（视口拾取门控）
     // ═══════════════════════════════════════════════════════════════

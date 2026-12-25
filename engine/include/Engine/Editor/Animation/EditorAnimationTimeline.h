@@ -211,6 +211,108 @@ namespace Animation {
                   });
     }
 
+    /// Finds the nearest keyframe time strictly after @p time across active
+    /// tracks (muted tracks skipped; when any track is soloed only solo tracks
+    /// count). @p trackId restricts the search to one track when non-zero.
+    /// Invalid timelines/times and missing matches return false and leave
+    /// @p outTime untouched.
+    inline bool FindNextEditorAnimationKeyframeTime(
+        const EditorAnimationTimeline& timeline, float32 time,
+        float32& outTime, uint32 trackId = 0u) {
+        if (!ValidateEditorAnimationTimeline(timeline) || !std::isfinite(time))
+            return false;
+        const bool anySolo = std::any_of(
+            timeline.tracks.begin(), timeline.tracks.end(),
+            [](const EditorAnimationTrack& track) { return track.solo; });
+        bool found = false;
+        float32 best = 0.0f;
+        for (const EditorAnimationTrack& track : timeline.tracks) {
+            if (trackId != 0u && track.id != trackId) continue;
+            if (track.muted) continue;
+            if (anySolo && !track.solo) continue;
+            for (const EditorAnimationKeyframe& key : track.keyframes) {
+                if (!(key.time > time)) continue;
+                if (!found || key.time < best) {
+                    best = key.time;
+                    found = true;
+                }
+            }
+        }
+        if (!found) return false;
+        outTime = best;
+        return true;
+    }
+
+    /// Finds the nearest keyframe time strictly before @p time with the same
+    /// active-track (mute/solo) and optional track restrictions as
+    /// FindNextEditorAnimationKeyframeTime.
+    inline bool FindPreviousEditorAnimationKeyframeTime(
+        const EditorAnimationTimeline& timeline, float32 time,
+        float32& outTime, uint32 trackId = 0u) {
+        if (!ValidateEditorAnimationTimeline(timeline) || !std::isfinite(time))
+            return false;
+        const bool anySolo = std::any_of(
+            timeline.tracks.begin(), timeline.tracks.end(),
+            [](const EditorAnimationTrack& track) { return track.solo; });
+        bool found = false;
+        float32 best = 0.0f;
+        for (const EditorAnimationTrack& track : timeline.tracks) {
+            if (trackId != 0u && track.id != trackId) continue;
+            if (track.muted) continue;
+            if (anySolo && !track.solo) continue;
+            for (const EditorAnimationKeyframe& key : track.keyframes) {
+                if (!(key.time < time)) continue;
+                if (!found || key.time > best) {
+                    best = key.time;
+                    found = true;
+                }
+            }
+        }
+        if (!found) return false;
+        outTime = best;
+        return true;
+    }
+
+    /// Finds the nearest marker time strictly after @p time.
+    inline bool FindNextEditorAnimationMarkerTime(
+        const EditorAnimationTimeline& timeline, float32 time,
+        float32& outTime) {
+        if (!ValidateEditorAnimationTimeline(timeline) || !std::isfinite(time))
+            return false;
+        bool found = false;
+        float32 best = 0.0f;
+        for (const EditorAnimationMarker& marker : timeline.markers) {
+            if (!(marker.time > time)) continue;
+            if (!found || marker.time < best) {
+                best = marker.time;
+                found = true;
+            }
+        }
+        if (!found) return false;
+        outTime = best;
+        return true;
+    }
+
+    /// Finds the nearest marker time strictly before @p time.
+    inline bool FindPreviousEditorAnimationMarkerTime(
+        const EditorAnimationTimeline& timeline, float32 time,
+        float32& outTime) {
+        if (!ValidateEditorAnimationTimeline(timeline) || !std::isfinite(time))
+            return false;
+        bool found = false;
+        float32 best = 0.0f;
+        for (const EditorAnimationMarker& marker : timeline.markers) {
+            if (!(marker.time < time)) continue;
+            if (!found || marker.time > best) {
+                best = marker.time;
+                found = true;
+            }
+        }
+        if (!found) return false;
+        outTime = best;
+        return true;
+    }
+
     inline float32 RecalculateEditorAnimationDuration(
         EditorAnimationTimeline& timeline) {
         float32 maxTime = 0.0f;
