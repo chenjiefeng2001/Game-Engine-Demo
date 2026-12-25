@@ -13053,6 +13053,69 @@ TEST(SculptPanel, BrushDabStrokeAndBounds) {
     EXPECT_FLOAT_EQ(boundsMax.x, 0.0f);
 }
 
+TEST(SculptPanel, ViewportPickingMapsToBrushCenter) {
+    namespace S = Engine::Sculpt;
+    Engine::Vec3 center(99, 99, 99);
+    // Center of a 400x200 viewport maps to sculpt origin.
+    ASSERT_TRUE(S::SculptPanel::ViewportPointToBrushCenter(
+        200.0f, 100.0f, 400.0f, 200.0f, center));
+    EXPECT_FLOAT_EQ(center.x, 0.0f);
+    EXPECT_FLOAT_EQ(center.y, 0.0f);
+    EXPECT_FLOAT_EQ(center.z, 0.0f);
+    // Top-left corner: (-5, 0, -2.5) at 40 px/unit.
+    ASSERT_TRUE(S::SculptPanel::ViewportPointToBrushCenter(
+        0.0f, 0.0f, 400.0f, 200.0f, center));
+    EXPECT_FLOAT_EQ(center.x, -5.0f);
+    EXPECT_FLOAT_EQ(center.y, 0.0f);
+    EXPECT_FLOAT_EQ(center.z, -2.5f);
+    // Bottom-right corner: (+5, 0, +2.5).
+    ASSERT_TRUE(S::SculptPanel::ViewportPointToBrushCenter(
+        400.0f, 200.0f, 400.0f, 200.0f, center));
+    EXPECT_FLOAT_EQ(center.x, 5.0f);
+    EXPECT_FLOAT_EQ(center.z, 2.5f);
+    // Custom pixelsPerUnit: 20 px right / 40 px up at 20 px/unit.
+    ASSERT_TRUE(S::SculptPanel::ViewportPointToBrushCenter(
+        220.0f, 60.0f, 400.0f, 200.0f, center, 20.0f));
+    EXPECT_FLOAT_EQ(center.x, 1.0f);
+    EXPECT_FLOAT_EQ(center.z, -2.0f);
+
+    // Rejections leave the output untouched.
+    center = Engine::Vec3(7, 8, 9);
+    EXPECT_FALSE(S::SculptPanel::ViewportPointToBrushCenter(
+        -1.0f, 10.0f, 400.0f, 200.0f, center));
+    EXPECT_FALSE(S::SculptPanel::ViewportPointToBrushCenter(
+        10.0f, 201.0f, 400.0f, 200.0f, center));
+    EXPECT_FALSE(S::SculptPanel::ViewportPointToBrushCenter(
+        10.0f, 10.0f, 0.0f, 200.0f, center));
+    EXPECT_FALSE(S::SculptPanel::ViewportPointToBrushCenter(
+        10.0f, 10.0f, 400.0f, -1.0f, center));
+    EXPECT_FALSE(S::SculptPanel::ViewportPointToBrushCenter(
+        10.0f, 10.0f, 400.0f, 200.0f, center, 0.0f));
+    EXPECT_FALSE(S::SculptPanel::ViewportPointToBrushCenter(
+        std::numeric_limits<float>::quiet_NaN(), 10.0f, 400.0f, 200.0f,
+        center));
+    EXPECT_FALSE(S::SculptPanel::ViewportPointToBrushCenter(
+        10.0f, 10.0f, std::numeric_limits<float>::infinity(), 200.0f,
+        center));
+    EXPECT_FLOAT_EQ(center.x, 7.0f);
+    EXPECT_FLOAT_EQ(center.y, 8.0f);
+    EXPECT_FLOAT_EQ(center.z, 9.0f);
+
+    // PickBrushCenterAt updates the panel's BrushCenter; invalid picks leave
+    // it unchanged.
+    S::SculptPanel panel;
+    EXPECT_FLOAT_EQ(panel.BrushCenter().x, 0.0f);
+    EXPECT_FLOAT_EQ(panel.BrushCenter().z, 0.0f);
+    ASSERT_TRUE(panel.PickBrushCenterAt(240.0f, 60.0f, 400.0f, 200.0f));
+    EXPECT_FLOAT_EQ(panel.BrushCenter().x, 1.0f);
+    EXPECT_FLOAT_EQ(panel.BrushCenter().y, 0.0f);
+    EXPECT_FLOAT_EQ(panel.BrushCenter().z, -1.0f);
+    EXPECT_FALSE(panel.PickBrushCenterAt(-5.0f, 10.0f, 400.0f, 200.0f));
+    EXPECT_FALSE(panel.PickBrushCenterAt(10.0f, 10.0f, 0.0f, 200.0f));
+    EXPECT_FLOAT_EQ(panel.BrushCenter().x, 1.0f);
+    EXPECT_FLOAT_EQ(panel.BrushCenter().z, -1.0f);
+}
+
 TEST(EditorPanelSelectionBinding, SyncTargetTracksSelection) {
     using Engine::Mesh;
     Engine::MaterialGraphPanel materialPanel;

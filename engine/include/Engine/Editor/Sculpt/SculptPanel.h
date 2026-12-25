@@ -56,6 +56,29 @@ namespace Sculpt {
         bool EndStroke();
         bool CancelStroke();
 
+        /// Current brush center used by the Sculpt Dab button / viewport
+        /// click picking.
+        Vec3 BrushCenter() const {
+            return Vec3(m_BrushCenter[0], m_BrushCenter[1], m_BrushCenter[2]);
+        }
+        /// Maps a viewport-local pixel point (offset from the viewport's
+        /// top-left with the given viewport size) to a sculpt-space brush
+        /// center using the same XZ projection as the viewport preview
+        /// (@p pixelsPerUnit pixels per unit, Y = 0). Rejects non-finite
+        /// arguments, non-positive viewport size or pixelsPerUnit, and points
+        /// outside the viewport rectangle; @p outCenter is untouched on
+        /// failure.
+        static bool ViewportPointToBrushCenter(float localX, float localY,
+                                               float viewportWidth,
+                                               float viewportHeight,
+                                               Vec3& outCenter,
+                                               float pixelsPerUnit = 40.0f);
+        /// Places the brush center at a viewport-local pixel point (same
+        /// validation as ViewportPointToBrushCenter). Invalid picks leave the
+        /// brush center unchanged.
+        bool PickBrushCenterAt(float localX, float localY, float viewportWidth,
+                               float viewportHeight);
+
     private:
         void DrawToolbar();
         void DrawViewport();
