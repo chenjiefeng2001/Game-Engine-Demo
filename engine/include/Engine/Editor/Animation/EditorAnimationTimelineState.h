@@ -628,6 +628,98 @@ namespace Animation {
             return true;
         }
 
+        // ── Event editing / range naming (9.530) ──
+        bool SetRangeName(uint32 rangeId, const std::string& name) {
+            if (name.empty()) return false;
+            EditorAnimationRange* range = nullptr;
+            for (EditorAnimationRange& entry : m_Timeline.ranges) {
+                if (entry.id == rangeId) {
+                    range = &entry;
+                    break;
+                }
+            }
+            if (!range || range->name == name) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            range->name = name;
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            return true;
+        }
+        bool SelectEvent(uint32 eventId) {
+            for (const EditorAnimationEvent& event : m_Timeline.events) {
+                if (event.id == eventId) {
+                    m_Selection.Clear();
+                    m_Selection.eventId = eventId;
+                    return true;
+                }
+            }
+            return false;
+        }
+        bool MoveEvent(uint32 eventId, float32 newTime) {
+            if (!std::isfinite(newTime)) return false;
+            EditorAnimationEvent* event = nullptr;
+            for (EditorAnimationEvent& entry : m_Timeline.events) {
+                if (entry.id == eventId) {
+                    event = &entry;
+                    break;
+                }
+            }
+            if (!event || event->time == newTime) return false; // no-op
+            EditorAnimationTimeline before = m_Timeline;
+            event->time = newTime;
+            SortEditorAnimationEvents(m_Timeline.events);
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            return true;
+        }
+        bool SetEventName(uint32 eventId, const std::string& name) {
+            if (name.empty()) return false;
+            EditorAnimationEvent* event = nullptr;
+            for (EditorAnimationEvent& entry : m_Timeline.events) {
+                if (entry.id == eventId) {
+                    event = &entry;
+                    break;
+                }
+            }
+            if (!event || event->name == name) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            event->name = name;
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            return true;
+        }
+        bool SetEventPayload(uint32 eventId, const std::string& payload) {
+            EditorAnimationEvent* event = nullptr;
+            for (EditorAnimationEvent& entry : m_Timeline.events) {
+                if (entry.id == eventId) {
+                    event = &entry;
+                    break;
+                }
+            }
+            if (!event || event->payload == payload) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            event->payload = payload;
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            return true;
+        }
+
         // ── Marker / range / event commands (legacy) ──
         uint32 AddMarker(float32 time, const std::string& name) {
             if (!std::isfinite(time) || name.empty()) return 0;
