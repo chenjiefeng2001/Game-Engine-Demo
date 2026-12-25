@@ -6898,6 +6898,54 @@ TEST(EditorAnimationTimelineState, RetimeReverseQuantizeReduceAndUndo) {
               3u);
 }
 
+TEST(EditorAnimationTimelineState, MoveSelectedTrackReordersWithUndo) {
+    namespace A = Engine::Animation;
+    A::EditorAnimationTimelineState state;
+    const uint32 a = state.AddTrack("A", Engine::AnimationPropertyType::Float);
+    const uint32 b = state.AddTrack("B", Engine::AnimationPropertyType::Float);
+    const uint32 c = state.AddTrack("C", Engine::AnimationPropertyType::Float);
+    ASSERT_NE(a, 0u);
+    ASSERT_NE(b, 0u);
+    ASSERT_NE(c, 0u);
+    auto names = [&]() {
+        std::vector<std::string> out;
+        for (const A::EditorAnimationTrack& track : state.Timeline().tracks)
+            out.push_back(track.name);
+        return out;
+    };
+    EXPECT_EQ(names(), (std::vector<std::string>{"A", "B", "C"}));
+
+    ASSERT_TRUE(state.SelectTrack(b));
+    EXPECT_FALSE(state.MoveSelectedTrack(0));
+    ASSERT_TRUE(state.MoveSelectedTrack(-1));
+    EXPECT_EQ(names(), (std::vector<std::string>{"B", "A", "C"}));
+    EXPECT_EQ(state.GetSelection().trackId, b);
+    EXPECT_FALSE(state.MoveSelectedTrack(-1)); // already at the top
+    EXPECT_EQ(names(), (std::vector<std::string>{"B", "A", "C"}));
+    ASSERT_TRUE(state.MoveSelectedTrack(1));
+    EXPECT_EQ(names(), (std::vector<std::string>{"A", "B", "C"}));
+    ASSERT_TRUE(state.MoveSelectedTrack(1));
+    EXPECT_EQ(names(), (std::vector<std::string>{"A", "C", "B"}));
+    EXPECT_FALSE(state.MoveSelectedTrack(1)); // already at the bottom
+    EXPECT_EQ(names(), (std::vector<std::string>{"A", "C", "B"}));
+
+    ASSERT_TRUE(state.Undo());
+    EXPECT_EQ(names(), (std::vector<std::string>{"A", "B", "C"}));
+    ASSERT_TRUE(state.Redo());
+    EXPECT_EQ(names(), (std::vector<std::string>{"A", "C", "B"}));
+    ASSERT_TRUE(state.Undo());
+    ASSERT_TRUE(state.Undo());
+    EXPECT_EQ(names(), (std::vector<std::string>{"B", "A", "C"}));
+    EXPECT_TRUE(state.Timeline().IsValid());
+
+    A::EditorAnimationTimelineState empty;
+    EXPECT_FALSE(empty.MoveSelectedTrack(1));
+    EXPECT_FALSE(empty.MoveSelectedTrack(-1));
+    state.ClearSelection();
+    EXPECT_FALSE(state.MoveSelectedTrack(1));
+    EXPECT_FALSE(state.MoveSelectedTrack(-1));
+}
+
 TEST(EditorAnimationSampling, InterpolatesAndWrapsTime) {
     namespace A = Engine::Animation;
     A::EditorAnimationTimeline timeline;
