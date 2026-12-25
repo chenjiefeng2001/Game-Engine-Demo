@@ -57,6 +57,20 @@ namespace Sculpt {
             point.brush.center = center;
             return point;
         }
+        // For the Grab brush, a stroke point's grabDelta is the drag delta
+        // from the previous stroke point (dragging moves the surface).
+        SculptBrushParams StrokePointBrush(const SculptBrushParams& base,
+                                           const Vec3& center,
+                                           const SculptStroke& stroke) {
+            SculptBrushParams brush = base;
+            if (base.type == SculptBrushType::Grab && !stroke.points.empty()) {
+                const Vec3& previous = stroke.points.back().position;
+                brush.grabDelta = Vec3(center.x - previous.x,
+                                       center.y - previous.y,
+                                       center.z - previous.z);
+            }
+            return brush;
+        }
         bool SculptMeshesEqual(const EditorSculptMesh& a,
                                const EditorSculptMesh& b) {
             if (a.triangles != b.triangles) return false;
@@ -219,7 +233,10 @@ namespace Sculpt {
 
     bool SculptPanel::AppendStrokePointAt(const Vec3& center) {
         if (!m_Stroke.active || !IsFiniteVec3(center)) return false;
-        AppendSculptStrokePoint(m_Stroke, MakeStrokePoint(m_Brush, center));
+        AppendSculptStrokePoint(
+            m_Stroke,
+            MakeStrokePoint(StrokePointBrush(m_Brush, center, m_Stroke),
+                            center));
         return true;
     }
 
@@ -309,7 +326,10 @@ namespace Sculpt {
         if (!m_Stroke.points.empty() &&
             Vec3::Length(m_Stroke.points.back().position - center) <= 1e-5f)
             return false;
-        AppendSculptStrokePoint(m_Stroke, MakeStrokePoint(m_Brush, center));
+        AppendSculptStrokePoint(
+            m_Stroke,
+            MakeStrokePoint(StrokePointBrush(m_Brush, center, m_Stroke),
+                            center));
         return true;
     }
 

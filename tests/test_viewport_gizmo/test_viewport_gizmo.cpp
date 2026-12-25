@@ -13847,6 +13847,66 @@ TEST(SculptPanel, ImportSelectedMeshAndLoadFileUndo) {
     EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.y, moved.y);
 }
 
+TEST(SculptPanel, GrabBrushUsesExplicitAndStrokeDelta) {
+    namespace S = Engine::Sculpt;
+    // Explicit grabDelta via the brush parameters drives Grab dabs.
+    S::SculptPanel dabPanel;
+    S::EditorSculptMesh single;
+    single.vertices = {S::SculptVertex{Engine::Vec3(0, 0, 0),
+                                       Engine::Vec3(0, 0, 1), 0.0f, false}};
+    single.triangles = {};
+    dabPanel.Mesh() = single;
+    dabPanel.Brush().type = S::SculptBrushType::Grab;
+    dabPanel.Brush().radius = 1.0f;
+    dabPanel.Brush().strength = 1.0f;
+    dabPanel.Brush().falloff = 2.0f;
+    dabPanel.Brush().grabDelta = Engine::Vec3(0.5f, 0.0f, 0.0f);
+    ASSERT_TRUE(dabPanel.ApplySculptDab(Engine::Vec3(0, 0, 0)));
+    EXPECT_NEAR(dabPanel.Mesh().vertices[0].position.x, 0.5f, 1e-5f);
+
+    // Viewport drag: appended stroke points carry the drag delta from the
+    // previous point as grabDelta.
+    S::SculptPanel panel;
+    panel.Brush().type = S::SculptBrushType::Grab;
+    panel.Brush().radius = 2.0f;
+    panel.Brush().strength = 1.0f;
+    panel.Brush().falloff = 2.0f;
+    panel.Brush().grabDelta = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    // Local px (160,60) -> world (-1,0,-1) = vertex 0.
+    ASSERT_TRUE(panel.BeginViewportStrokeAt(160.0f, 60.0f, 400.0f, 200.0f));
+    ASSERT_EQ(panel.Stroke().points.size(), 1u);
+    EXPECT_FLOAT_EQ(panel.Stroke().points[0].brush.grabDelta.x, 0.0f);
+    // Local px (180,60) -> world (-0.5,0,-1): drag delta (+0.5, 0, 0).
+    ASSERT_TRUE(
+        panel.AppendViewportStrokePointAt(180.0f, 60.0f, 400.0f, 200.0f));
+    ASSERT_EQ(panel.Stroke().points.size(), 2u);
+    EXPECT_FLOAT_EQ(panel.Stroke().points[1].brush.grabDelta.x, 0.5f);
+    EXPECT_FLOAT_EQ(panel.Stroke().points[1].brush.grabDelta.y, 0.0f);
+    ASSERT_TRUE(panel.EndStroke());
+    // v0 dist 0.5 from (-0.5,0,-1): falloff (1-0.25)^2 = 0.5625 ->
+    // x = -1 + 0.5*0.5625 = -0.71875.
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.x, -0.71875f, 1e-5f);
+    // v1 dist 1.5: falloff (1-0.75)^2 = 0.0625 -> x = 1 + 0.03125.
+    EXPECT_NEAR(panel.Mesh().vertices[1].position.x, 1.03125f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[2].position.x, 0.0f, 1e-5f);
+
+    // Non-viewport stroke points behave the same way.
+    S::SculptPanel strokePanel;
+    strokePanel.Mesh() = single;
+    strokePanel.Brush().type = S::SculptBrushType::Grab;
+    strokePanel.Brush().radius = 1.0f;
+    strokePanel.Brush().strength = 1.0f;
+    strokePanel.Brush().falloff = 2.0f;
+    strokePanel.Brush().grabDelta = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    ASSERT_TRUE(strokePanel.BeginStrokeAt(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(strokePanel.AppendStrokePointAt(Engine::Vec3(0.5f, 0, 0)));
+    ASSERT_EQ(strokePanel.Stroke().points.size(), 2u);
+    EXPECT_FLOAT_EQ(strokePanel.Stroke().points[1].brush.grabDelta.x, 0.5f);
+    ASSERT_TRUE(strokePanel.EndStroke());
+    // Vertex (0,0,0), centre (0.5,0,0), radius 1 -> falloff 0.25 -> 0.125.
+    EXPECT_NEAR(strokePanel.Mesh().vertices[0].position.x, 0.125f, 1e-5f);
+}
+
 TEST(EditorPanelSelectionBinding, SyncTargetTracksSelection) {
     using Engine::Mesh;
     Engine::MaterialGraphPanel materialPanel;
