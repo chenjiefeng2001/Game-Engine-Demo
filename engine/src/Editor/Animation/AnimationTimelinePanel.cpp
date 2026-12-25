@@ -61,6 +61,21 @@ namespace Animation {
         return m_State.AddRange(start, end, name) != 0u;
     }
 
+    bool AnimationTimelinePanel::MoveSelectedKeyframe(float32 newTime) {
+        const uint32 trackId = m_State.GetSelection().trackId;
+        const uint32 keyframeId = m_State.GetSelection().keyframeId;
+        if (trackId == 0u || keyframeId == 0u) return false;
+        return m_State.MoveKeyframe(trackId, keyframeId, newTime);
+    }
+
+    bool AnimationTimelinePanel::SetSelectedKeyframeValue(
+        const std::array<float32, 4>& value) {
+        const uint32 trackId = m_State.GetSelection().trackId;
+        const uint32 keyframeId = m_State.GetSelection().keyframeId;
+        if (trackId == 0u || keyframeId == 0u) return false;
+        return m_State.SetKeyframeValue(trackId, keyframeId, value);
+    }
+
     void AnimationTimelinePanel::DrawToolbar() {
         if (ImGui::Button("New")) {
             EditorAnimationTimeline timeline;
@@ -297,6 +312,27 @@ namespace Animation {
             }
             ImGui::PopID();
         }
+        // Keyframes of the selected track (selectable rows).
+        const uint32 keyTrackId = m_State.GetSelection().trackId;
+        if (keyTrackId != 0u) {
+            const EditorAnimationTrack* keyTrack =
+                FindEditorAnimationTrack(m_State.Timeline(), keyTrackId);
+            if (keyTrack && !keyTrack->keyframes.empty()) {
+                ImGui::Text("Keyframes: %zu", keyTrack->keyframes.size());
+                for (const EditorAnimationKeyframe& key : keyTrack->keyframes) {
+                    ImGui::PushID(static_cast<int>(key.id));
+                    char keyLabel[96];
+                    std::snprintf(keyLabel, sizeof(keyLabel),
+                                  "Key #%u @ %.2f  v:%.2f", key.id, key.time,
+                                  key.value[0]);
+                    if (ImGui::Selectable(
+                            keyLabel,
+                            m_State.GetSelection().keyframeId == key.id))
+                        m_State.SelectKeyframe(keyTrackId, key.id);
+                    ImGui::PopID();
+                }
+            }
+        }
         ImGui::Separator();
         ImGui::InputText("Track Name", m_TrackName, sizeof(m_TrackName));
         if (ImGui::Button("Add Track")) {
@@ -353,6 +389,26 @@ namespace Animation {
                     SetStatus(false, "", "Add key failed.");
             } else {
                 SetStatus(false, "", "No track available.");
+            }
+        }
+        if (m_State.GetSelection().keyframeId != 0u) {
+            ImGui::InputFloat("Key Move Time", &m_KeyMoveTime, 0.1f, 0.0f,
+                              "%.2f");
+            if (ImGui::Button("Move Keyframe")) {
+                if (MoveSelectedKeyframe(m_KeyMoveTime))
+                    SetStatus(true, "Keyframe moved.", "");
+                else
+                    SetStatus(false, "", "Move keyframe failed.");
+            }
+            ImGui::SameLine();
+            ImGui::InputFloat4("Edit Key Value", m_KeyValue, "%.2f");
+            if (ImGui::Button("Set Key Value")) {
+                std::array<float, 4> values{m_KeyValue[0], m_KeyValue[1],
+                                            m_KeyValue[2], m_KeyValue[3]};
+                if (SetSelectedKeyframeValue(values))
+                    SetStatus(true, "Keyframe value set.", "");
+                else
+                    SetStatus(false, "", "Set key value failed.");
             }
         }
         ImGui::InputText("Marker Name", m_MarkerName, sizeof(m_MarkerName));

@@ -8114,6 +8114,78 @@ TEST(AnimationTimelinePanel, RenameTrackInterpolationAndAddRange) {
     EXPECT_EQ(panel.State().Timeline().ranges.front().name, "Walk");
 }
 
+TEST(AnimationTimelinePanel, KeyframeSelectionMoveAndValue) {
+    namespace A = Engine::Animation;
+    A::AnimationTimelinePanel panel;
+    const uint32 trackId = panel.State().Timeline().tracks.front().id;
+    ASSERT_NE(trackId, 0u);
+    ASSERT_NE(panel.State().AddKeyframe(trackId, 0.0f, {1, 0, 0, 1}), 0u);
+    ASSERT_NE(panel.State().AddKeyframe(trackId, 2.0f, {2, 0, 0, 1}), 0u);
+    A::EditorAnimationTrack* track =
+        A::FindEditorAnimationTrack(panel.State().Timeline(), trackId);
+    ASSERT_NE(track, nullptr);
+    ASSERT_EQ(track->keyframes.size(), 2u);
+    const uint32 firstKey = track->keyframes.front().id;
+    const uint32 secondKey = track->keyframes.back().id;
+    ASSERT_NE(firstKey, secondKey);
+
+    // No selected keyframe: both commands reject.
+    EXPECT_FALSE(panel.MoveSelectedKeyframe(1.0f));
+    EXPECT_FALSE(panel.SetSelectedKeyframeValue({5, 0, 0, 1}));
+
+    // Selecting a track alone still has no keyframe selected.
+    ASSERT_TRUE(panel.State().SelectTrack(trackId));
+    EXPECT_FALSE(panel.MoveSelectedKeyframe(1.0f));
+
+    // Move the first key to 3.0: it sorts after the second key (2.0).
+    ASSERT_TRUE(panel.State().SelectKeyframe(trackId, firstKey));
+    ASSERT_TRUE(panel.MoveSelectedKeyframe(3.0f));
+    track = A::FindEditorAnimationTrack(panel.State().Timeline(), trackId);
+    ASSERT_NE(track, nullptr);
+    ASSERT_EQ(track->keyframes.size(), 2u);
+    EXPECT_EQ(track->keyframes[0].id, secondKey);
+    EXPECT_FLOAT_EQ(track->keyframes[0].time, 2.0f);
+    EXPECT_EQ(track->keyframes[1].id, firstKey);
+    EXPECT_FLOAT_EQ(track->keyframes[1].time, 3.0f);
+    EXPECT_EQ(panel.State().GetSelection().keyframeId, firstKey);
+    // Non-finite time rejects without changing the key.
+    EXPECT_FALSE(panel.MoveSelectedKeyframe(
+        std::numeric_limits<float>::quiet_NaN()));
+
+    // Undo restores the original order and time.
+    ASSERT_TRUE(panel.State().Undo());
+    track = A::FindEditorAnimationTrack(panel.State().Timeline(), trackId);
+    EXPECT_EQ(track->keyframes[0].id, firstKey);
+    EXPECT_FLOAT_EQ(track->keyframes[0].time, 0.0f);
+
+    // Value editing through the selected keyframe.
+    ASSERT_TRUE(panel.State().SelectKeyframe(trackId, firstKey));
+    ASSERT_TRUE(panel.SetSelectedKeyframeValue({9, 0.5f, -1, 1}));
+    track = A::FindEditorAnimationTrack(panel.State().Timeline(), trackId);
+    A::EditorAnimationKeyframe* first =
+        A::FindEditorAnimationKeyframe(*track, firstKey);
+    ASSERT_NE(first, nullptr);
+    EXPECT_FLOAT_EQ(first->value[0], 9.0f);
+    EXPECT_FLOAT_EQ(first->value[1], 0.5f);
+    EXPECT_FLOAT_EQ(first->value[2], -1.0f);
+    EXPECT_FLOAT_EQ(first->value[3], 1.0f);
+    // Non-finite used component rejects and leaves the value untouched.
+    EXPECT_FALSE(panel.SetSelectedKeyframeValue(
+        {std::numeric_limits<float>::quiet_NaN(), 0, 0, 1}));
+    first = A::FindEditorAnimationKeyframe(
+        *A::FindEditorAnimationTrack(panel.State().Timeline(), trackId),
+        firstKey);
+    EXPECT_FLOAT_EQ(first->value[0], 9.0f);
+    // Undo restores the previous value.
+    ASSERT_TRUE(panel.State().Undo());
+    first = A::FindEditorAnimationKeyframe(
+        *A::FindEditorAnimationTrack(panel.State().Timeline(), trackId),
+        firstKey);
+    ASSERT_NE(first, nullptr);
+    EXPECT_FLOAT_EQ(first->value[0], 1.0f);
+    EXPECT_FLOAT_EQ(first->value[1], 0.0f);
+}
+
 TEST(EditorRigPose, ComputesWorldSkinningAndDeformsWeightedVertices) {
     using Engine::Vec3;
     using Engine::Mat4;
