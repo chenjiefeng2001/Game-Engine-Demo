@@ -96,6 +96,7 @@ const char* ModifierLabel(MeshModifierType type) {
     case MeshModifierType::Displace: return "Displace";
     case MeshModifierType::Screw: return "Screw";
     case MeshModifierType::EdgeSplit: return "Edge Split";
+    case MeshModifierType::ConvexHull: return "Convex Hull";
   }
   return "?";
 }
@@ -2674,6 +2675,17 @@ bool ViewportPanel::SolidifySelectedMesh(float thickness) {
                        true);
 }
 
+bool ViewportPanel::ConvexHullSelectedMesh() {
+  return ApplyMeshEdit(
+      [](Mesh& m) {
+        Mesh hull;
+        if (!ComputeMeshConvexHull(m, hull)) return false;
+        m = std::move(hull);
+        return true;
+      },
+      true);
+}
+
 bool ViewportPanel::ClipSelectedMeshByPlane(const Vec3& planePoint,
                                             const Vec3& planeNormal,
                                             bool keepPositive, bool fillCap) {
@@ -4399,6 +4411,8 @@ void ViewportPanel::HandleViewportContextMenu() {
           PokeSelectedMeshFaces();
         if (ImGui::MenuItem("Solidify 0.1", nullptr, false, canEdit))
           SolidifySelectedMesh(0.1f);
+        if (ImGui::MenuItem("Convex Hull", nullptr, false, canEdit))
+          ConvexHullSelectedMesh();
         if (ImGui::BeginMenu("Clip Plane (Origin)", canEdit)) {
           if (ImGui::MenuItem("+X"))
             ClipSelectedMeshByPlane(Vec3(0, 0, 0), Vec3(1, 0, 0), true, true);
@@ -4671,6 +4685,8 @@ void ViewportPanel::HandleViewportContextMenu() {
                             1.0f, 1.0f});
               if (ImGui::MenuItem("Edge Split 45 deg"))
                 stack->Add({MeshModifierType::EdgeSplit, 45.0f, true});
+              if (ImGui::MenuItem("Convex Hull"))
+                stack->Add({MeshModifierType::ConvexHull, 0.0f, true});
               ImGui::EndMenu();
             }
             if (ImGui::MenuItem("Apply Stack", nullptr, false,

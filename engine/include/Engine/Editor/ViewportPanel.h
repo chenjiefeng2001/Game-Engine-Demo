@@ -364,6 +364,7 @@ namespace Engine {
         bool PokeSelectedMeshFaces();
         /// Solidifies the whole selected mesh by @p thickness inward.
         bool SolidifySelectedMesh(float thickness);
+        bool ConvexHullSelectedMesh();
         /// Clips the whole selected mesh by a world/local plane.
         bool ClipSelectedMeshByPlane(const Vec3& planePoint,
                                      const Vec3& planeNormal,
