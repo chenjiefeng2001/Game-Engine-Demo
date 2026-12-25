@@ -819,6 +819,40 @@ void UvEditorPanel::DrawSidePanel() {
                     ctrl.SelectedFaces().size(),
                     ctrl.SelectedIslands().size());
         ImGui::Text("Pinned: %zu", ctrl.PinnedVertices().size());
+        ImGui::Separator();
+        ImGui::TextUnformatted("Channel Tools");
+        ImGui::SetNextItemWidth(86.0f);
+        ImGui::Combo("##UvChannelTarget", &m_ChannelTargetChoice,
+                     "UV0\0UV1\0UV2\0\0");
+        const uint32 targetChannel =
+            static_cast<uint32>(ClampInt(m_ChannelTargetChoice, 0, 2));
+        if (ImGui::Button("Copy To")) {
+            if (m_State.CopyChannelTo(targetChannel)) {
+                MarkDocumentEdited();
+                SetStatus(true, "Active channel copied.", "");
+            } else {
+                SetStatus(false, "", "Copy requires a different valid channel.");
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Swap With")) {
+            if (m_State.SwapChannelWith(targetChannel)) {
+                MarkDocumentEdited();
+                m_ChannelChoice = static_cast<int32>(m_State.Channel());
+                SetStatus(true, "Swapped UV channels.", "");
+            } else {
+                SetStatus(false, "", "Swap requires a different valid channel.");
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Clear Channel")) {
+            if (m_State.ClearChannel(targetChannel)) {
+                MarkDocumentEdited();
+                SetStatus(true, "UV channel cleared.", "");
+            } else {
+                SetStatus(false, "", "Clear channel failed.");
+            }
+        }
     }
 
     if (ImGui::CollapsingHeader("Transform",

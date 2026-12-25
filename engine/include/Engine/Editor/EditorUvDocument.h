@@ -97,6 +97,80 @@ namespace Engine {
         return result;
     }
 
+    // ── Channel management ───────────────────────────────────────────
+
+    /// Reads one channel from a vertex (0 = texCoord, 1 = uv1, 2 = uv2).
+    inline Vec2 GetVertexUvChannel(const Vertex3D& vertex, uint32 channel) {
+        return channel == 0 ? vertex.texCoord
+               : channel == 1 ? vertex.uv1
+                              : vertex.uv2;
+    }
+
+    inline void SetVertexUvChannel(Vertex3D& vertex, uint32 channel,
+                                   const Vec2& uv) {
+        if (channel == 0)
+            vertex.texCoord = uv;
+        else if (channel == 1)
+            vertex.uv1 = uv;
+        else
+            vertex.uv2 = uv;
+    }
+
+    /// Copies every vertex's UV from @p sourceChannel to @p targetChannel.
+    /// Rejects invalid meshes, out-of-range/equal channels and non-finite
+    /// source UVs without touching the mesh.
+    inline bool CopyUvChannel(Mesh& mesh, uint32 sourceChannel,
+                              uint32 targetChannel) {
+        if (!mesh.IsValid() || sourceChannel >= kUvChannelCount ||
+            targetChannel >= kUvChannelCount || sourceChannel == targetChannel)
+            return false;
+        std::vector<Vertex3D> vertices = mesh.GetVertices();
+        for (const Vertex3D& vertex : vertices) {
+            if (!IsFiniteUv(GetVertexUvChannel(vertex, sourceChannel)))
+                return false;
+        }
+        for (Vertex3D& vertex : vertices) {
+            const Vec2 uv = GetVertexUvChannel(vertex, sourceChannel);
+            SetVertexUvChannel(vertex, targetChannel, uv);
+        }
+        mesh.SetVertices(vertices);
+        return true;
+    }
+
+    /// Swaps two UV channels on every vertex. Rejects invalid meshes,
+    /// out-of-range/equal channels and non-finite values in either channel
+    /// without touching the mesh.
+    inline bool SwapUvChannels(Mesh& mesh, uint32 channelA, uint32 channelB) {
+        if (!mesh.IsValid() || channelA >= kUvChannelCount ||
+            channelB >= kUvChannelCount || channelA == channelB)
+            return false;
+        std::vector<Vertex3D> vertices = mesh.GetVertices();
+        for (const Vertex3D& vertex : vertices) {
+            if (!IsFiniteUv(GetVertexUvChannel(vertex, channelA)) ||
+                !IsFiniteUv(GetVertexUvChannel(vertex, channelB)))
+                return false;
+        }
+        for (Vertex3D& vertex : vertices) {
+            const Vec2 a = GetVertexUvChannel(vertex, channelA);
+            const Vec2 b = GetVertexUvChannel(vertex, channelB);
+            SetVertexUvChannel(vertex, channelA, b);
+            SetVertexUvChannel(vertex, channelB, a);
+        }
+        mesh.SetVertices(vertices);
+        return true;
+    }
+
+    /// Clears one UV channel to (0,0) on every vertex. Rejects invalid
+    /// meshes and out-of-range channels without touching the mesh.
+    inline bool ClearUvChannel(Mesh& mesh, uint32 channel) {
+        if (!mesh.IsValid() || channel >= kUvChannelCount) return false;
+        std::vector<Vertex3D> vertices = mesh.GetVertices();
+        for (Vertex3D& vertex : vertices)
+            SetVertexUvChannel(vertex, channel, Vec2(0.0f, 0.0f));
+        mesh.SetVertices(vertices);
+        return true;
+    }
+
     // ── Islands ───────────────────────────────────────────────────────
 
     struct UvIsland {

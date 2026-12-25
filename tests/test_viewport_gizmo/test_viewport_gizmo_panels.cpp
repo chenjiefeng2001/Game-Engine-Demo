@@ -1,4 +1,5 @@
 #include "test_viewport_gizmo_common.h"
+#include "Engine/Editor/VFXGraph/VFXCompiler.h"
 
 namespace {
 
@@ -1135,6 +1136,117 @@ TEST(EditorVFXGraph, DefaultGraphFactoryAndBlockRegistration) {
     EXPECT_EQ(created->GetId(), 7u);
     factoryList.pop_back(); // restore the global registry
     EXPECT_EQ(factoryList.size(), before);
+}
+
+TEST(EditorVFXGraph, VortexCollisionTrailAndLightBlocksRegister) {
+    namespace VFX = Engine::VFX;
+    VFX::RegisterAllVFXBlocks();
+    auto& list = VFX::GetVFXBlockFactoryList();
+    const auto findEntry = [&list](VFX::BlockCategory category)
+        -> const VFX::VFXBlockFactoryEntry* {
+        for (const auto& entry : list)
+            if (entry.category == category) return &entry;
+        return nullptr;
+    };
+    const VFX::VFXBlockFactoryEntry* vortexEntry =
+        findEntry(VFX::BlockCategory::Update_Vortex);
+    const VFX::VFXBlockFactoryEntry* collisionEntry =
+        findEntry(VFX::BlockCategory::Update_Collision);
+    const VFX::VFXBlockFactoryEntry* trailEntry =
+        findEntry(VFX::BlockCategory::Output_Trail);
+    const VFX::VFXBlockFactoryEntry* lightEntry =
+        findEntry(VFX::BlockCategory::Output_Light);
+    ASSERT_NE(vortexEntry, nullptr);
+    ASSERT_NE(collisionEntry, nullptr);
+    ASSERT_NE(trailEntry, nullptr);
+    ASSERT_NE(lightEntry, nullptr);
+
+    std::unique_ptr<VFX::VFXBlock> vortex = vortexEntry->factory(11u);
+    std::unique_ptr<VFX::VFXBlock> collision = collisionEntry->factory(12u);
+    std::unique_ptr<VFX::VFXBlock> trail = trailEntry->factory(13u);
+    std::unique_ptr<VFX::VFXBlock> light = lightEntry->factory(14u);
+    ASSERT_NE(vortex, nullptr);
+    ASSERT_NE(collision, nullptr);
+    ASSERT_NE(trail, nullptr);
+    ASSERT_NE(light, nullptr);
+    EXPECT_EQ(vortex->GetId(), 11u);
+    EXPECT_EQ(vortex->GetName(), "Vortex");
+    EXPECT_EQ(vortex->GetCategory(), VFX::BlockCategory::Update_Vortex);
+    EXPECT_FALSE(vortex->GetInputPins().empty());
+    EXPECT_NE(vortex->GenerateHLSL({}).find("Vortex"), std::string::npos);
+    EXPECT_NE(vortex->GenerateHLSL({}).find("p.velocity"), std::string::npos);
+    EXPECT_NE(vortex->GeneratePropertyDecl().find("_VortexStrength"),
+              std::string::npos);
+    EXPECT_EQ(collision->GetName(), "Collision");
+    EXPECT_EQ(collision->GetCategory(), VFX::BlockCategory::Update_Collision);
+    EXPECT_NE(collision->GenerateHLSL({}).find("p.position.y"),
+              std::string::npos);
+    EXPECT_NE(collision->GenerateHLSL({}).find("p.velocity.y"),
+              std::string::npos);
+    EXPECT_NE(collision->GeneratePropertyDecl().find("_CollisionRestitution"),
+              std::string::npos);
+    EXPECT_EQ(trail->GetName(), "Trail");
+    EXPECT_EQ(trail->GetCategory(), VFX::BlockCategory::Output_Trail);
+    EXPECT_EQ(trail->GetInputPins().size(), 2u);
+    EXPECT_NE(trail->GenerateHLSL({}).find("TrailOutput"), std::string::npos);
+    EXPECT_NE(trail->GeneratePropertyDecl().find("_TrailSamples"),
+              std::string::npos);
+    EXPECT_EQ(light->GetName(), "Point Light");
+    EXPECT_EQ(light->GetCategory(), VFX::BlockCategory::Output_Light);
+    EXPECT_EQ(light->GetInputPins().size(), 2u);
+    EXPECT_NE(light->GenerateHLSL({}).find("LightOutput"), std::string::npos);
+    EXPECT_NE(light->GeneratePropertyDecl().find("_LightIntensity"),
+              std::string::npos);
+
+    // Clone preserves name/category and reassigns the id; HLSL stays identical.
+    auto vortexClone = vortex->Clone(21u);
+    ASSERT_NE(vortexClone, nullptr);
+    EXPECT_EQ(vortexClone->GetId(), 21u);
+    EXPECT_EQ(vortexClone->GetName(), vortex->GetName());
+    EXPECT_EQ(vortexClone->GetCategory(), vortex->GetCategory());
+    EXPECT_EQ(vortexClone->GenerateHLSL({}), vortex->GenerateHLSL({}));
+    auto trailClone = trail->Clone(22u);
+    ASSERT_NE(trailClone, nullptr);
+    EXPECT_EQ(trailClone->GetCategory(), VFX::BlockCategory::Output_Trail);
+    EXPECT_EQ(trailClone->GeneratePropertyDecl(), trail->GeneratePropertyDecl());
+
+    // New blocks compile inside Update/Output contexts and round-trip JSON via
+    // CreateBlockByCategory through the factory registry.
+    VFX::VFXGraph graph;
+    graph.CreateDefaultTemplate();
+    const uint32 vortexId = graph.AddBlock(vortexEntry->factory(0));
+    const uint32 collisionId = graph.AddBlock(collisionEntry->factory(0));
+    auto& updateCtx = graph.GetOrCreateContext(VFX::ContextType::Update);
+    updateCtx.blockIds.push_back(vortexId);
+    updateCtx.blockIds.push_back(collisionId);
+    const VFX::VFXCompileResult compiled = VFX::VFXCompiler::Compile(&graph);
+    EXPECT_TRUE(compiled.success);
+    EXPECT_TRUE(compiled.errors.empty());
+    EXPECT_NE(compiled.hlslCode.find("// Vortex: tangential velocity around axis"),
+              std::string::npos);
+    EXPECT_NE(compiled.hlslCode.find("// Collision: plane collision with bounce and friction"),
+              std::string::npos);
+
+    auto byCategory = graph.CreateBlockByCategory(
+        VFX::BlockCategory::Output_Trail, 5u);
+    ASSERT_NE(byCategory, nullptr);
+    EXPECT_EQ(byCategory->GetName(), "Trail");
+    EXPECT_EQ(byCategory->GetId(), 5u);
+    const std::string json = graph.ToJSON();
+    VFX::VFXGraph loaded;
+    ASSERT_TRUE(loaded.FromJSON(json));
+    EXPECT_EQ(loaded.GetBlocks().size(), graph.GetBlocks().size());
+    bool foundVortex = false;
+    bool foundCollision = false;
+    for (const auto& entry : loaded.GetBlocks()) {
+        ASSERT_NE(entry.second, nullptr);
+        if (entry.second->GetCategory() == VFX::BlockCategory::Update_Vortex)
+            foundVortex = true;
+        if (entry.second->GetCategory() == VFX::BlockCategory::Update_Collision)
+            foundCollision = true;
+    }
+    EXPECT_TRUE(foundVortex);
+    EXPECT_TRUE(foundCollision);
 }
 
 } // namespace
