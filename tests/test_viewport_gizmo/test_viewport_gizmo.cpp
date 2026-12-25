@@ -8251,6 +8251,48 @@ TEST(AnimationTimelinePanel, KeyframeSelectionMoveAndValue) {
     EXPECT_FLOAT_EQ(first->value[1], 0.0f);
 }
 
+TEST(AnimationTimelinePanel, MarkerOrderAndDurationRecalc) {
+    namespace A = Engine::Animation;
+    A::AnimationTimelinePanel panel;
+    const uint32 trackId = panel.State().Timeline().tracks.front().id;
+    ASSERT_NE(trackId, 0u);
+
+    // Fresh panel: duration 0 with no keys -> recalculation is a no-op that
+    // pushes no undo history.
+    ASSERT_FLOAT_EQ(panel.State().Timeline().duration, 0.0f);
+    const size_t undoBefore = panel.State().UndoDepth();
+    EXPECT_FALSE(panel.RecalculateTimelineDuration());
+    EXPECT_EQ(panel.State().UndoDepth(), undoBefore);
+    EXPECT_FLOAT_EQ(panel.State().Timeline().duration, 0.0f);
+
+    // A key at 2.5 extends the content duration; recalculation grows the
+    // duration, records one undo step, and a repeat is a no-op.
+    ASSERT_NE(panel.State().AddKeyframe(trackId, 2.5f, {1, 0, 0, 1}), 0u);
+    const size_t undoAfterKey = panel.State().UndoDepth();
+    ASSERT_TRUE(panel.RecalculateTimelineDuration());
+    EXPECT_FLOAT_EQ(panel.State().Timeline().duration, 2.5f);
+    EXPECT_EQ(panel.State().UndoDepth(), undoAfterKey + 1u);
+    EXPECT_FALSE(panel.RecalculateTimelineDuration());
+    EXPECT_EQ(panel.State().UndoDepth(), undoAfterKey + 1u);
+    // Undo reverts the duration but keeps the keyframe.
+    ASSERT_TRUE(panel.State().Undo());
+    EXPECT_FLOAT_EQ(panel.State().Timeline().duration, 0.0f);
+    EXPECT_EQ(panel.State().Timeline().tracks.front().keyframes.size(), 1u);
+
+    // AddMarker keeps the marker list time-sorted.
+    ASSERT_NE(panel.State().AddMarker(2.0f, "Late"), 0u);
+    ASSERT_NE(panel.State().AddMarker(0.5f, "Early"), 0u);
+    ASSERT_NE(panel.State().AddMarker(1.0f, "Mid"), 0u);
+    const auto& markers = panel.State().Timeline().markers;
+    ASSERT_EQ(markers.size(), 3u);
+    EXPECT_EQ(markers[0].name, "Early");
+    EXPECT_FLOAT_EQ(markers[0].time, 0.5f);
+    EXPECT_EQ(markers[1].name, "Mid");
+    EXPECT_FLOAT_EQ(markers[1].time, 1.0f);
+    EXPECT_EQ(markers[2].name, "Late");
+    EXPECT_FLOAT_EQ(markers[2].time, 2.0f);
+}
+
 TEST(EditorRigPose, ComputesWorldSkinningAndDeformsWeightedVertices) {
     using Engine::Vec3;
     using Engine::Mat4;

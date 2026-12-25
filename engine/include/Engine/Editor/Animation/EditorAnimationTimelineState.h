@@ -637,6 +637,7 @@ namespace Animation {
             marker.time = time;
             marker.name = name;
             m_Timeline.markers.push_back(marker);
+            SortEditorAnimationMarkers(m_Timeline.markers);
             if (!m_Timeline.IsValid()) { m_Timeline = before; return 0; }
             PushUndo(before);
             m_Redo.clear();
@@ -933,6 +934,11 @@ namespace Animation {
             EditorAnimationTimeline before = m_Timeline;
             const float32 value = RecalculateEditorAnimationDuration(m_Timeline);
             if (!m_Timeline.IsValid()) { m_Timeline = before; return before.duration; }
+            if (value == before.duration) {
+                // No-op: keep the timeline and don't push undo history.
+                m_Timeline = std::move(before);
+                return value;
+            }
             PushUndo(before);
             m_Redo.clear();
             return value;
