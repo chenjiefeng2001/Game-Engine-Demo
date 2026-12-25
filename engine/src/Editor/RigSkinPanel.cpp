@@ -95,6 +95,21 @@ namespace Rig {
         return true;
     }
 
+    bool RigSkinPanel::SelectBone(uint32 boneId) {
+        if (!FindRigBone(m_Rig, boneId)) return false;
+        m_SelectedBoneId = boneId;
+        return true;
+    }
+
+    bool RigSkinPanel::RenameSelectedBone() {
+        if (m_SelectedBoneId == 0) return false;
+        if (!RenameRigBone(m_Rig, m_SelectedBoneId, m_BoneName))
+            return false;
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
     bool RigSkinPanel::SmoothWeights(uint32 iterations, float32 factor) {
         if (!m_SelectedMesh || !m_SelectedMesh->IsValid()) return false;
         if (m_Skin.vertexPositions.size() !=
@@ -277,8 +292,21 @@ namespace Rig {
         ImGui::BeginChild("##RigList", ImVec2(0, 0), true);
         ImGui::Text("Bones: %zu", m_Rig.bones.size());
         for (const EditorRigBone& bone : m_Rig.bones) {
-            ImGui::Text("#%u %s parent:%d", bone.id, bone.name.c_str(),
-                        bone.parentIndex);
+            ImGui::PushID(static_cast<int>(bone.id));
+            char label[96];
+            std::snprintf(label, sizeof(label), "#%u %s parent:%d", bone.id,
+                          bone.name.c_str(), bone.parentIndex);
+            if (ImGui::Selectable(label, m_SelectedBoneId == bone.id))
+                SelectBone(bone.id);
+            ImGui::PopID();
+        }
+        if (m_SelectedBoneId != 0u) {
+            if (ImGui::Button("Rename Bone")) {
+                if (RenameSelectedBone())
+                    SetStatus(true, "Bone renamed.", "");
+                else
+                    SetStatus(false, "", "Rename bone failed.");
+            }
         }
         ImGui::EndChild();
     }

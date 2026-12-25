@@ -43,6 +43,10 @@ namespace Rig {
         bool PastePose();
         bool MirrorPoseX();
         bool SmoothWeights(uint32 iterations = 1u, float32 factor = 0.5f);
+        bool SelectBone(uint32 boneId);
+        uint32 SelectedBoneId() const { return m_SelectedBoneId; }
+        /// Renames the selected bone using the Bone Name input's text.
+        bool RenameSelectedBone();
         bool HasPoseClipboard() const { return m_PoseClipboard.IsValid(); }
         bool EvaluatePoseSkinning();
         bool HasPoseEvaluation() const { return m_HasPoseEvaluation; }
@@ -68,6 +72,7 @@ namespace Rig {
         std::vector<Vec3> m_DeformedPositions;
         bool m_HasPoseEvaluation = false;
         EditorRigPoseSnapshot m_PoseClipboard;
+        uint32 m_SelectedBoneId = 0;
         char m_BoneName[64] = "Bone";
         char m_FilePath[260] = "rig_skin.json";
         char m_SkinFilePath[260] = "rig_skin_weights.json";
