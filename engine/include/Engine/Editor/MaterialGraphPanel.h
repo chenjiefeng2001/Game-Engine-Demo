@@ -55,6 +55,14 @@ namespace Engine {
         /// (undoable). Rejects invalid grids, empty selections and no-op
         /// snaps. Invalidates the preview on success.
         bool SnapSelectedNodesToGrid(float32 gridSize);
+        /// Drag snapping: when enabled the node drag preview snaps the moved
+        /// positions to the current grid size; SnapDragGridSize() returns the
+        /// effective grid (0 when disabled), fed into PreviewMoveSelection.
+        bool SnapDragToGrid() const { return m_SnapDragToGrid; }
+        void SetSnapDragToGrid(bool enabled) { m_SnapDragToGrid = enabled; }
+        float32 SnapDragGridSize() const {
+            return m_SnapDragToGrid ? m_SnapGridSize : 0.0f;
+        }
         static constexpr float32 kNodeNudgeStep = 5.0f;
         static constexpr float32 kNodeNudgeLargeStep = 50.0f;
 
@@ -101,6 +109,7 @@ namespace Engine {
         int32 m_CategoryFilter = 0;
         float32 m_AlignSpacing = 24.0f;
         float32 m_SnapGridSize = 50.0f;
+        bool m_SnapDragToGrid = false;
         float32 m_PreviewTime = 0.0f;
 
         MaterialGraph::MaterialPreviewSettings m_PreviewSettings;
