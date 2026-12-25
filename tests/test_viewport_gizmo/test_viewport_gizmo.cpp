@@ -13686,6 +13686,110 @@ TEST(SculptPanel, UndoRedoStack) {
     EXPECT_EQ(capped.RedoDepth(), S::SculptPanel::kMaxUndoDepth - 1u);
 }
 
+TEST(SculptPanel, ApplyToSelectedMesh) {
+    namespace S = Engine::Sculpt;
+    using Engine::Vertex3D;
+    using Engine::Vec2;
+    using Engine::Vec3;
+    using Engine::Vec4;
+
+    // Target triangle with attributes that must survive a topology match.
+    std::vector<Vertex3D> verts(3);
+    verts[0].position = Vec3(0, 0, 0);
+    verts[1].position = Vec3(1, 0, 0);
+    verts[2].position = Vec3(0, 1, 0);
+    for (Vertex3D& v : verts) {
+        v.normal = Vec3(0, 0, 1);
+        v.texCoord = Vec2(0.25f, 0.75f);
+        v.color = Vec4(0.1f, 0.2f, 0.3f, 1.0f);
+    }
+    auto mesh = std::make_shared<Engine::Mesh>(verts,
+                                               std::vector<uint32>{0, 1, 2});
+    ASSERT_TRUE(mesh->IsValid());
+
+    S::SculptPanel panel;
+    // No bound target mesh -> reject.
+    EXPECT_FALSE(panel.ApplyToSelectedMesh());
+
+    ASSERT_TRUE(panel.SyncTarget(mesh, "Tri"));
+    // Default sculpt mesh: 3 vertices with identical indices {0,1,2}.
+    ASSERT_EQ(panel.Mesh().vertices.size(), 3u);
+    ASSERT_EQ(panel.Mesh().triangles, (std::vector<uint32>{0, 1, 2}));
+    ASSERT_TRUE(panel.ApplyToSelectedMesh());
+    ASSERT_EQ(mesh->GetVertexCount(), 3u);
+    EXPECT_FLOAT_EQ(mesh->GetVertices()[0].position.x, -1.0f);
+    EXPECT_FLOAT_EQ(mesh->GetVertices()[0].position.y, 0.0f);
+    EXPECT_FLOAT_EQ(mesh->GetVertices()[0].position.z, -1.0f);
+    EXPECT_FLOAT_EQ(mesh->GetVertices()[1].position.x, 1.0f);
+    EXPECT_FLOAT_EQ(mesh->GetVertices()[2].position.z, 1.0f);
+    // Sculpt normals (winding gives -Y) and preserved per-vertex attributes.
+    EXPECT_NEAR(mesh->GetVertices()[0].normal.y, -1.0f, 1e-5f);
+    EXPECT_FLOAT_EQ(mesh->GetVertices()[0].texCoord.x, 0.25f);
+    EXPECT_FLOAT_EQ(mesh->GetVertices()[0].texCoord.y, 0.75f);
+    EXPECT_FLOAT_EQ(mesh->GetVertices()[0].color.z, 0.3f);
+    EXPECT_TRUE(mesh->IsValid());
+
+    // A sculpt dab on vertex 0 flows back through ApplyToSelectedMesh.
+    ASSERT_TRUE(panel.ApplySculptDab(Vec3(-1, 0, -1)));
+    ASSERT_TRUE(panel.ApplyToSelectedMesh());
+    EXPECT_NEAR(mesh->GetVertices()[0].position.y, -0.5f, 1e-5f);
+    EXPECT_FLOAT_EQ(mesh->GetVertices()[0].texCoord.y, 0.75f);
+
+    // Topology mismatch: target is replaced and stale spans/flags are cleared.
+    std::vector<Vertex3D> quadVerts(4);
+    quadVerts[0].position = Vec3(0, 0, 0);
+    quadVerts[1].position = Vec3(1, 0, 0);
+    quadVerts[2].position = Vec3(1, 1, 0);
+    quadVerts[3].position = Vec3(0, 1, 0);
+    auto quad = std::make_shared<Engine::Mesh>(
+        quadVerts, std::vector<uint32>{0, 1, 2, 0, 2, 3});
+    quad->SetVertexFlags({1, 2, 3, 4});
+    Engine::MeshSpan span;
+    span.firstIndex = 0;
+    span.indexCount = 6;
+    quad->SetSpans({span});
+    ASSERT_TRUE(quad->IsValid());
+    ASSERT_TRUE(panel.SyncTarget(quad, "Quad"));
+    ASSERT_TRUE(panel.ApplyToSelectedMesh());
+    EXPECT_EQ(quad->GetVertexCount(), 3u);
+    EXPECT_EQ(quad->GetIndices(), (std::vector<uint32>{0, 1, 2}));
+    EXPECT_TRUE(quad->GetSpans().empty());
+    EXPECT_TRUE(quad->GetVertexFlags().empty());
+    EXPECT_TRUE(quad->IsValid());
+
+    // Invalid sculpt mesh or empty triangle list reject without touching the
+    // target mesh.
+    const auto before = quad->GetVertices();
+    panel.Mesh().triangles = {0, 1, 9};
+    EXPECT_FALSE(panel.Mesh().IsValid());
+    EXPECT_FALSE(panel.ApplyToSelectedMesh());
+    panel.Mesh().triangles = {};
+    EXPECT_TRUE(panel.Mesh().IsValid());
+    EXPECT_FALSE(panel.ApplyToSelectedMesh());
+    EXPECT_FLOAT_EQ(quad->GetVertices()[0].position.x,
+                    before[0].position.x);
+
+    // Pure conversion helper.
+    S::EditorSculptMesh sculpture;
+    sculpture.vertices = {
+        S::SculptVertex{Vec3(1, 2, 3), Vec3(0, 0, 1), 0.25f, false},
+        S::SculptVertex{Vec3(4, 5, 6), Vec3(0, 1, 0), 0.0f, false},
+        S::SculptVertex{Vec3(7, 8, 9), Vec3(1, 0, 0), 0.0f, false}};
+    sculpture.triangles = {0, 2, 1};
+    Engine::Mesh converted;
+    ASSERT_TRUE(S::ConvertSculptMeshToEngineMesh(sculpture, converted));
+    ASSERT_EQ(converted.GetVertexCount(), 3u);
+    EXPECT_FLOAT_EQ(converted.GetVertices()[0].position.y, 2.0f);
+    EXPECT_FLOAT_EQ(converted.GetVertices()[0].normal.z, 1.0f);
+    EXPECT_FLOAT_EQ(converted.GetVertices()[1].normal.y, 1.0f);
+    EXPECT_EQ(converted.GetIndices(), (std::vector<uint32>{0, 2, 1}));
+    EXPECT_TRUE(converted.IsValid());
+    S::EditorSculptMesh emptySculpt;
+    Engine::Mesh untouched;
+    EXPECT_FALSE(S::ConvertSculptMeshToEngineMesh(emptySculpt, untouched));
+    EXPECT_FALSE(untouched.IsValid());
+}
+
 TEST(EditorPanelSelectionBinding, SyncTargetTracksSelection) {
     using Engine::Mesh;
     Engine::MaterialGraphPanel materialPanel;

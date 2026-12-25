@@ -134,6 +134,34 @@ namespace Sculpt {
         return true;
     }
 
+    bool SculptPanel::ApplyToSelectedMesh() {
+        std::shared_ptr<Engine::Mesh> target = m_SelectedMesh;
+        if (!target || !target->IsValid()) return false;
+        if (!m_Mesh.IsValid() || m_Mesh.triangles.empty()) return false;
+        const std::vector<Engine::Vertex3D>& targetVertices = target->GetVertices();
+        const bool topologyMatches =
+            targetVertices.size() == m_Mesh.vertices.size() &&
+            target->GetIndices() == m_Mesh.triangles;
+        if (topologyMatches) {
+            // Same topology: keep UVs/colors/tangents/spans/flags and only
+            // write back the sculpted positions and normals.
+            std::vector<Engine::Vertex3D> updated = targetVertices;
+            for (size_t i = 0; i < updated.size(); ++i) {
+                updated[i].position = m_Mesh.vertices[i].position;
+                updated[i].normal = m_Mesh.vertices[i].normal;
+            }
+            target->SetVertices(updated);
+            return target->IsValid();
+        }
+        Engine::Mesh converted;
+        if (!ConvertSculptMeshToEngineMesh(m_Mesh, converted)) return false;
+        target->SetVertices(converted.GetVertices());
+        target->SetIndices(converted.GetIndices());
+        target->SetSpans({});
+        target->SetVertexFlags({});
+        return target->IsValid();
+    }
+
     bool SculptPanel::ApplySculptDab(const Vec3& center) {
         if (!IsFiniteVec3(center) || !IsValidSculptBrush(m_Brush))
             return false;
@@ -337,6 +365,13 @@ namespace Sculpt {
             } else {
                 SetStatus(false, "", "No valid selected mesh.");
             }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Apply To Selected Mesh")) {
+            if (ApplyToSelectedMesh())
+                SetStatus(true, "Sculpt mesh applied to selection.", "");
+            else
+                SetStatus(false, "", "Apply to selected mesh failed.");
         }
         ImGui::SameLine();
         ImGui::InputText("File", m_FilePath, sizeof(m_FilePath));

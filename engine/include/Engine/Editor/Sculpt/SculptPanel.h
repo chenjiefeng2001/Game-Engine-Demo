@@ -110,6 +110,15 @@ namespace Sculpt {
         bool InvertMask();
         bool BlurMask(int iterations = 1);
 
+        /// Writes the sculpt mesh back into the bound scene mesh. When the
+        /// target has the same vertex count and identical triangle indices
+        /// only positions/normals are updated (existing UVs, colors, tangents,
+        /// spans and flags are preserved); otherwise the target is replaced
+        /// with the converted sculpt mesh (spans/flags cleared). Rejects when
+        /// no target mesh is bound, the sculpt mesh is invalid or has no
+        /// triangles, or the result is invalid (target untouched).
+        bool ApplyToSelectedMesh();
+
     private:
         void DrawToolbar();
         void DrawViewport();
