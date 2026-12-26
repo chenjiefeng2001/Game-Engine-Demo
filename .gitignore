@@ -69,6 +69,7 @@ vcpkg_installed/
 
 # test output & cache
 Testing/
+.pytest_cache/
 .cache/
 /.vs
 .vscode/
@@ -88,8 +89,12 @@ logs/
 # Native EditorDemo persisted viewport/settings sidecars.
 /engine/editor_settings.json
 /engine/editor_presets.json
-# Stray gate-capture stdout/stderr pairs written to the repo root.
-/g_gate*.txt
+# Stray gate/build stdout/stderr captures written to the repo root.
+/g_*.txt
+/gate_*.txt
+/vp_*.txt
+/f2_*.out
+/v_*.out
 /*.txt.err
 /*.err
 # Generated asset identity/index sidecar; never commit it.
