@@ -205,6 +205,18 @@ namespace Engine {
         return result.string();
     }
 
+    /// Drag eligibility: regular non-directory assets with a non-blank
+    /// physical path that are not under a read-only mount.
+    inline bool CanDragAssetBrowserEntry(const AssetBrowserEntry& entry,
+                                         bool readOnlyPath) {
+        if (entry.isDirectory || readOnlyPath || entry.physicalPath.empty())
+            return false;
+        for (unsigned char ch : entry.physicalPath) {
+            if (!std::isspace(ch)) return true;
+        }
+        return false;
+    }
+
     /// Lists immediate children of a mount directory as deterministic asset
     /// browser entries (directories first, then case-sensitive name). Skips
     /// dot entries and ".meta" files. GUIDs are left zero for the database

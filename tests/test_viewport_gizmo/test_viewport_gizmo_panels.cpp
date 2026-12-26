@@ -4815,4 +4815,71 @@ TEST(ViewportPanel, DropAssetAtScreenPositionInvokesCallbackAndFailsClosed) {
     EXPECT_EQ(calls, 1);
 }
 
+TEST(EditorAssetBrowserTools, DragEligibilityFailsClosed) {
+    using namespace Engine;
+    AssetBrowserEntry file;
+    file.physicalPath = "C:/Project/assets/hero.png";
+    EXPECT_TRUE(CanDragAssetBrowserEntry(file, false));
+    EXPECT_FALSE(CanDragAssetBrowserEntry(file, true));
+    file.isDirectory = true;
+    EXPECT_FALSE(CanDragAssetBrowserEntry(file, false));
+    file.isDirectory = false;
+    file.physicalPath = "   \t";
+    EXPECT_FALSE(CanDragAssetBrowserEntry(file, false));
+    file.physicalPath.clear();
+    EXPECT_FALSE(CanDragAssetBrowserEntry(file, false));
+}
+
+TEST(AssetBrowserPanel, NotifiesDragCallbackAndRejectsReadOnlyOrInvalidEntries) {
+    using namespace Engine;
+    AssetBrowserPanel panel;
+    panel.Mount("Ro", "assets", true, 1);
+
+    AssetBrowserEntry file;
+    file.guid = GUID::Generate();
+    file.displayName = "hero.png";
+    file.physicalPath = "C:/Project/assets/hero.png";
+    file.virtualPath = "Ro:hero.png";
+
+    int calls = 0;
+    GUID receivedGuid;
+    std::string receivedPath;
+    panel.SetAssetDragCallback(
+        [&](const GUID& guid, const std::string& path) {
+            ++calls;
+            receivedGuid = guid;
+            receivedPath = path;
+        });
+
+    EXPECT_FALSE(panel.NotifyAssetDrag(file));
+    EXPECT_EQ(calls, 0);
+
+    file.virtualPath = "Game:hero.png";
+    EXPECT_TRUE(panel.NotifyAssetDrag(file));
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(receivedGuid, file.guid);
+    EXPECT_EQ(receivedPath, file.physicalPath);
+
+    AssetBrowserEntry directory = file;
+    directory.isDirectory = true;
+    EXPECT_FALSE(panel.NotifyAssetDrag(directory));
+    EXPECT_EQ(calls, 1);
+
+    AssetBrowserEntry blank = file;
+    blank.physicalPath = "   ";
+    EXPECT_FALSE(panel.NotifyAssetDrag(blank));
+    blank.physicalPath.clear();
+    EXPECT_FALSE(panel.NotifyAssetDrag(blank));
+    EXPECT_EQ(calls, 1);
+
+    AssetBrowserEntry readOnly = file;
+    readOnly.virtualPath = "Ro:file.png";
+    EXPECT_FALSE(panel.NotifyAssetDrag(readOnly));
+    EXPECT_EQ(calls, 1);
+
+    panel.SetAssetDragCallback(nullptr);
+    EXPECT_FALSE(panel.NotifyAssetDrag(file));
+    EXPECT_EQ(calls, 1);
+}
+
 } // namespace
