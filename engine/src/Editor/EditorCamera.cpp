@@ -156,6 +156,29 @@ namespace Engine {
         m_Dirty = true;
     }
 
+    Vec3 EditorCamera::SnapToGrid(const Vec3& position) const {
+        if (!std::isfinite(position.x) || !std::isfinite(position.y) ||
+            !std::isfinite(position.z) || !std::isfinite(m_GridSnapSize) ||
+            m_GridSnapSize <= 0.0f)
+            return position;
+        const Vec3 snapped(std::round(position.x / m_GridSnapSize) *
+                               m_GridSnapSize,
+                           std::round(position.y / m_GridSnapSize) *
+                               m_GridSnapSize,
+                           std::round(position.z / m_GridSnapSize) *
+                               m_GridSnapSize);
+        if (!std::isfinite(snapped.x) || !std::isfinite(snapped.y) ||
+            !std::isfinite(snapped.z))
+            return position;
+        return snapped;
+    }
+
+    float32 EditorCamera::SnapAngle(float32 degrees) const {
+        if (!std::isfinite(degrees)) return degrees;
+        const float32 snapped = std::round(degrees);
+        return std::isfinite(snapped) ? snapped : degrees;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 核心交互输入（完全基于 ImGui，焦点驱动数学模型）
     // ═══════════════════════════════════════════════════════════════
@@ -248,9 +271,11 @@ namespace Engine {
         // ── 3. 右键漫游 (Fly Mode: 旋转 + WASD + 方向键) ──
         if (rightDown && !altHeld) {
             // 鼠标旋转
-            m_Yaw += deltaX * 0.2f;
-            m_Pitch -= deltaY * 0.2f;
-            m_Pitch = std::clamp(m_Pitch, -89.0f, 89.0f);
+            if (!m_RotationLocked) {
+                m_Yaw += deltaX * 0.2f;
+                m_Pitch -= deltaY * 0.2f;
+                m_Pitch = std::clamp(m_Pitch, -89.0f, 89.0f);
+            }
 
             // 键盘移动（WASD + 方向键），焦点同步移动
             glm::vec3 move(0.0f);
@@ -271,7 +296,7 @@ namespace Engine {
         }
 
         // ── 4. Alt + 左键（轨道旋转 Orbit） ──
-        if (altHeld && leftDown) {
+        if (altHeld && leftDown && !m_RotationLocked) {
             m_Yaw += deltaX * 0.3f;
             m_Pitch -= deltaY * 0.3f;
             m_Pitch = std::clamp(m_Pitch, -89.0f, 89.0f);
@@ -342,11 +367,5 @@ namespace Engine {
         StoreGlm(vp, m_ViewProjectionMatrix);
     }
 
-    // ── 废弃（由焦点驱动模型替代） ──
-    void EditorCamera::ProcessPanInput(float32) {}
-    void EditorCamera::ProcessOrbitInput(float32) {}
-    void EditorCamera::ProcessScrollInput(float32) {}
-    void EditorCamera::ProcessPanDirect(float32, float32) {}
-    void EditorCamera::SmoothDamp(Vec3&, const Vec3&, Vec3&, float32, float32) {}
 
 } // namespace Engine

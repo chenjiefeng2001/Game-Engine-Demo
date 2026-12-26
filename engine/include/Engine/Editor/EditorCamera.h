@@ -3,6 +3,8 @@
 #include "Engine/Core/RHI/MathTypes.h"
 #include "Engine/Editor/EditorDefs.h"
 #include "Engine/Editor/EditorCameraInput.h"
+#include <algorithm>
+#include <cmath>
 
 namespace Engine {
 
@@ -96,7 +98,10 @@ namespace Engine {
         bool IsRotationLocked() const { return m_RotationLocked; }
 
         float32 GetFlySpeed() const { return m_FlySpeed; }
-        void SetFlySpeed(float32 speed) { m_FlySpeed = speed; }
+        /// Non-finite or non-positive values are rejected (previous speed kept).
+        void SetFlySpeed(float32 speed) {
+            if (std::isfinite(speed) && speed > 0.0f) m_FlySpeed = speed;
+        }
 
         /// Mouse sensitivity multiplier on orbit/pan deltas (1.0 =
         /// legacy feel). Non-finite or non-positive values are
@@ -114,7 +119,12 @@ namespace Engine {
         // ── 吸附系统 ──
         void SetSnapMode(SnapMode mode) { m_SnapMode = mode; }
         SnapMode GetSnapMode() const { return m_SnapMode; }
-        void SetGridSnapSize(float32 size) { m_GridSnapSize = (std::max)(0.01f, size); }
+        /// Non-finite sizes are rejected (previous size kept); finite values
+        /// are clamped to at least 0.01.
+        void SetGridSnapSize(float32 size) {
+            if (std::isfinite(size))
+                m_GridSnapSize = (std::max)(0.01f, size);
+        }
         float32 GetGridSnapSize() const { return m_GridSnapSize; }
 
         /** 将位置吸附到最近的网格点 */
@@ -135,13 +145,6 @@ namespace Engine {
 
     private:
         void RecalculateMatrices();
-        void ProcessFlyInput(float32 dt);
-        void ProcessPanDirect(float32 deltaX, float32 deltaY);
-        void ProcessOrbitInput(float32 dt);
-        void ProcessPanInput(float32 dt);
-        void ProcessScrollInput(float32 dt);
-        void SmoothDamp(Vec3& current, const Vec3& target, Vec3& velocity,
-                        float32 smoothTime, float32 dt);
 
         bool m_Active = false;
         CameraProjectionType m_ProjectionType = CameraProjectionType::Perspective;

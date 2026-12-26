@@ -6,6 +6,7 @@
 #include "Engine/SceneHierarchyPanel.h"
 #include "Engine/Editor/AssetBrowserPanel.h"
 #include "Engine/Editor/AssetDatabase.h"
+#include "Engine/Editor/EditorCamera.h"
 #include "Engine/Editor/EditorAssetBrowserTools.h"
 #include "Engine/Editor/EditorSceneGroupTools.h"
 #include "Engine/Editor/EditorSceneViewerTools.h"
@@ -3284,6 +3285,77 @@ TEST(SceneViewerPanel, CategorizesLevelsAndHighlightsGroups) {
     panel.HighlightGroup("Alpha");
     panel.ClearHighlights();
     EXPECT_FALSE(panel.IsSceneHighlighted("Alpha_Main"));
+}
+
+TEST(EditorCamera, SnapsGridAngleAndRespectsRotationLock) {
+    using namespace Engine;
+    EditorCamera camera;
+    camera.SetGridSnapSize(0.25f);
+    EXPECT_FLOAT_EQ(camera.GetGridSnapSize(), 0.25f);
+    const Vec3 snapped =
+        camera.SnapToGrid(Vec3(0.31f, -0.63f, 1.13f));
+    EXPECT_NEAR(snapped.x, 0.25f, 1e-5f);
+    EXPECT_NEAR(snapped.y, -0.75f, 1e-5f);
+    EXPECT_NEAR(snapped.z, 1.25f, 1e-5f);
+    const Vec3 invalid =
+        camera.SnapToGrid(Vec3(std::numeric_limits<float>::quiet_NaN(),
+                               1.0f, 2.0f));
+    EXPECT_TRUE(std::isnan(invalid.x));
+    EXPECT_FLOAT_EQ(invalid.y, 1.0f);
+    camera.SetGridSnapSize(std::numeric_limits<float>::quiet_NaN());
+    EXPECT_FLOAT_EQ(camera.GetGridSnapSize(), 0.25f);
+    camera.SetGridSnapSize(-5.0f);
+    EXPECT_FLOAT_EQ(camera.GetGridSnapSize(), 0.01f);
+
+    EXPECT_FLOAT_EQ(camera.SnapAngle(12.4f), 12.0f);
+    EXPECT_FLOAT_EQ(camera.SnapAngle(12.6f), 13.0f);
+    EXPECT_FLOAT_EQ(camera.SnapAngle(-12.4f), -12.0f);
+    EXPECT_TRUE(std::isnan(camera.SnapAngle(
+        std::numeric_limits<float>::quiet_NaN())));
+
+    camera.SetFlySpeed(3.0f);
+    camera.SetFlySpeed(std::numeric_limits<float>::quiet_NaN());
+    EXPECT_FLOAT_EQ(camera.GetFlySpeed(), 3.0f);
+    camera.SetFlySpeed(-1.0f);
+    EXPECT_FLOAT_EQ(camera.GetFlySpeed(), 3.0f);
+
+    camera.SetExternalInputMode(true);
+    camera.SetActive(true);
+    const float yaw = camera.GetYaw();
+    const float pitch = camera.GetPitch();
+    camera.LockRotation(true);
+    EditorCameraInput input;
+    input.altHeld = true;
+    input.leftDown = true;
+    input.mouseDeltaX = 20.0f;
+    input.mouseDeltaY = 10.0f;
+    camera.SetExternalInput(input);
+    camera.ProcessInput(0.1f);
+    EXPECT_FLOAT_EQ(camera.GetYaw(), yaw);
+    EXPECT_FLOAT_EQ(camera.GetPitch(), pitch);
+
+    input = EditorCameraInput{};
+    input.rightDown = true;
+    input.keyW = true;
+    input.mouseDeltaX = 20.0f;
+    input.mouseDeltaY = 10.0f;
+    const Vec3 focusBefore = camera.GetFocusPoint();
+    camera.SetExternalInput(input);
+    camera.ProcessInput(0.1f);
+    EXPECT_FLOAT_EQ(camera.GetYaw(), yaw);
+    EXPECT_FLOAT_EQ(camera.GetPitch(), pitch);
+    EXPECT_NE(camera.GetFocusPoint(), focusBefore);
+
+    camera.LockRotation(false);
+    input = EditorCameraInput{};
+    input.altHeld = true;
+    input.leftDown = true;
+    input.mouseDeltaX = 10.0f;
+    input.mouseDeltaY = 5.0f;
+    camera.SetExternalInput(input);
+    camera.ProcessInput(0.1f);
+    EXPECT_NE(camera.GetYaw(), yaw);
+    EXPECT_NE(camera.GetPitch(), pitch);
 }
 
 } // namespace
