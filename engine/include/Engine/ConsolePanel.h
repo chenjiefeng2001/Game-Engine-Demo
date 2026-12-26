@@ -12,6 +12,7 @@
  */
 
 #include "Engine/Types.h"
+#include "Engine/Editor/EditorConsoleTools.h"
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -121,10 +122,19 @@ namespace Engine {
         bool m_AutoScroll = true;
         bool m_ScrollToBottom = false;
 
+        // ── 日志过滤状态 ──
+        bool m_ShowInfo = true;
+        bool m_ShowWarning = true;
+        bool m_ShowError = true;
+        bool m_ShowFatal = true;
+        bool m_CollapseEnabled = true;
+        ConsoleChannelFilter m_ChannelFilter;
+
         // ── 搜索过滤 ──
         char m_FilterBuf[128] = {};
 
         // ── 命令输入 ──
+        bool m_FocusInputPending = false; ///< 下一帧在输入框前请求焦点
         bool m_InputActive = false;     ///< 输入框是否获得焦点
         char m_InputBuf[256] = {};      ///< 当前输入文本
         int  m_HistoryPos = -1;         ///< 历史导航位置（-1 = 新输入）

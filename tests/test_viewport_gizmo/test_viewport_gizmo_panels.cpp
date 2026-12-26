@@ -11,6 +11,8 @@
 #include "Engine/Editor/EditorProfilerTools.h"
 #include "Engine/Editor/EditorStatusBarTools.h"
 #include "Engine/Editor/EditorInspectorTools.h"
+#include "Engine/Editor/EditorConsoleTools.h"
+#include "Engine/ConsolePanel.h"
 #include "Engine/InspectorPanel.h"
 #include "Engine/Editor/ProfilerPanel.h"
 #include "Engine/Editor/StatusBar.h"
@@ -4526,6 +4528,81 @@ TEST(InspectorPanel, LockFilterAndUndoSnapshotRestoreState) {
     EXPECT_FLOAT_EQ(hero.GetTransform().GetPosition().y, 2.0f);
     EXPECT_FLOAT_EQ(hero.GetTransform().GetPosition().z, 3.0f);
     panel.FlushUndoFromSnapshot(nullptr);
+}
+
+TEST(EditorConsoleTools, ChannelsAndRegexCompileFailClosed) {
+    using namespace Engine;
+    ConsoleChannelFilter filter;
+    EXPECT_TRUE(IsConsoleChannelVisible("Graphics", filter));
+    EXPECT_TRUE(IsConsoleChannelVisible("Physics", filter));
+    EXPECT_TRUE(IsConsoleChannelVisible("Network", filter));
+    EXPECT_TRUE(IsConsoleChannelVisible("AI", filter));
+    EXPECT_TRUE(IsConsoleChannelVisible("Audio", filter));
+    EXPECT_TRUE(IsConsoleChannelVisible("General", filter));
+    EXPECT_TRUE(IsConsoleChannelVisible("Console", filter));
+    EXPECT_TRUE(IsConsoleChannelVisible("Engine", filter));
+    EXPECT_TRUE(IsConsoleChannelVisible("Custom", filter));
+
+    filter.showGraphics = false;
+    EXPECT_FALSE(IsConsoleChannelVisible("Graphics", filter));
+    EXPECT_TRUE(IsConsoleChannelVisible("Physics", filter));
+    filter.showPhysics = false;
+    filter.showNetwork = false;
+    filter.showAI = false;
+    filter.showAudio = false;
+    EXPECT_FALSE(IsConsoleChannelVisible("Physics", filter));
+    EXPECT_FALSE(IsConsoleChannelVisible("Network", filter));
+    EXPECT_FALSE(IsConsoleChannelVisible("AI", filter));
+    EXPECT_FALSE(IsConsoleChannelVisible("Audio", filter));
+    EXPECT_TRUE(IsConsoleChannelVisible("General", filter));
+    filter.showGeneral = false;
+    EXPECT_FALSE(IsConsoleChannelVisible("General", filter));
+    EXPECT_FALSE(IsConsoleChannelVisible("Console", filter));
+    EXPECT_FALSE(IsConsoleChannelVisible("Engine", filter));
+    EXPECT_FALSE(IsConsoleChannelVisible("Custom", filter));
+
+    std::regex pattern;
+    std::string error = "sentinel";
+    EXPECT_TRUE(TryCompileConsoleRegex("error.*fail", pattern, &error));
+    EXPECT_TRUE(error.empty());
+    EXPECT_TRUE(ConsoleRegexMatches("ERROR: failed to load", pattern));
+    EXPECT_FALSE(ConsoleRegexMatches("all good", pattern));
+
+    std::regex unchanged("nomatch");
+    error.clear();
+    EXPECT_FALSE(TryCompileConsoleRegex("[", unchanged, &error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_FALSE(ConsoleRegexMatches("anything", unchanged));
+
+    std::regex emptyPattern;
+    EXPECT_TRUE(TryCompileConsoleRegex("", emptyPattern, &error));
+    EXPECT_TRUE(error.empty());
+    EXPECT_TRUE(ConsoleRegexMatches("anything", emptyPattern));
+}
+
+TEST(ConsolePanel, TracksInputFocusVisibilityAndToggle) {
+    using namespace Engine;
+    ConsolePanel panel;
+    EXPECT_TRUE(panel.IsVisible());
+    EXPECT_FALSE(panel.IsCapturingInput());
+    panel.SetVisible(false);
+    EXPECT_FALSE(panel.IsVisible());
+    EXPECT_FALSE(panel.IsCapturingInput());
+    panel.SetVisible(true);
+    EXPECT_TRUE(panel.IsVisible());
+    EXPECT_TRUE(panel.IsCapturingInput());
+    panel.SetVisible(false);
+    EXPECT_FALSE(panel.IsCapturingInput());
+    panel.FocusInput();
+    EXPECT_FALSE(panel.IsCapturingInput());
+    panel.SetVisible(true);
+    EXPECT_TRUE(panel.IsCapturingInput());
+    panel.ToggleVisibility();
+    EXPECT_FALSE(panel.IsVisible());
+    EXPECT_FALSE(panel.IsCapturingInput());
+    panel.ToggleVisibility();
+    EXPECT_TRUE(panel.IsVisible());
+    EXPECT_TRUE(panel.IsCapturingInput());
 }
 
 } // namespace
