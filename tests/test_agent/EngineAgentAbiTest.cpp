@@ -18,6 +18,7 @@
 #include "engine_agent/AgentRigAdapter.h"
 #include "engine_agent/AgentSculptAdapter.h"
 #include "engine_agent/AgentProceduralMeshAdapter.h"
+#include "engine_agent/sdk/EngineAgentSdk.hpp"
 #include "engine_agent/capi.h"
 #include "Engine/Editor/UndoSystem.h"
 #include "Engine/Scripting/LuaEngine.h"
@@ -4250,6 +4251,373 @@ TEST(EngineAgentProceduralMeshAdapter,
     EXPECT_EQ(stats.triangleCount, 2u);
     EXPECT_FALSE(proc.KeepLargestComponent());
     EXPECT_EQ(triAfterProp, 2u);
+}
+
+TEST(EngineAgentCpp20Sdk, SessionHandlesSpansBranchScopeAndEndToEnd) {
+    namespace sdk = engine_agent::sdk;
+    namespace fs = std::filesystem;
+    using sdk::BranchScope;
+    using sdk::EntityHandle;
+    using sdk::Session;
+    using sdk::SessionOptions;
+
+    static_assert(EntityHandle::Kind() == ENGINE_AGENT_HANDLE_KIND_ENTITY);
+    static_assert(sdk::AssetHandle::Kind() == ENGINE_AGENT_HANDLE_KIND_ASSET);
+    static_assert(sdk::NodeHandle::Kind() == ENGINE_AGENT_HANDLE_KIND_NODE);
+    static_assert(sdk::BoneHandle::Kind() == ENGINE_AGENT_HANDLE_KIND_BONE);
+    static_assert(sdk::TrackHandle::Kind() == ENGINE_AGENT_HANDLE_KIND_TRACK);
+    static_assert(sizeof(EntityHandle) == sizeof(EngineAgentEntityHandle));
+    static_assert(sdk::kMaxBatchItems == 100000u);
+    static_assert(sdk::kMaxPieInputEvents == 4096u);
+
+    EntityHandle emptyHandle;
+    EXPECT_FALSE(emptyHandle.Valid());
+    EXPECT_FALSE(static_cast<bool>(emptyHandle));
+    EntityHandle rawHandle{EngineAgentEntityHandle{42}};
+    EXPECT_TRUE(rawHandle.Valid());
+    EXPECT_EQ(rawHandle.Value(), 42u);
+    EXPECT_EQ(rawHandle, EntityHandle(42u));
+    EXPECT_EQ(Session::AbiVersion(), ENGINE_AGENT_ABI_VERSION);
+
+    SessionOptions badOptions;
+    badOptions.actorTag = "";
+    auto bad = Session::Create(badOptions);
+    EXPECT_FALSE(bad.ok());
+    EXPECT_EQ(bad.code(), ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_FALSE(bad.message().empty());
+    badOptions = SessionOptions{};
+    badOptions.actorTag = std::string(ENGINE_AGENT_ACTOR_TAG_CAP, 'a');
+    EXPECT_FALSE(Session::Create(badOptions).ok());
+    badOptions = SessionOptions{};
+    badOptions.permissionMask = 0x80000000u;
+    EXPECT_FALSE(Session::Create(badOptions).ok());
+    badOptions = SessionOptions{};
+    badOptions.maxEntitiesPerTransaction = 0;
+    EXPECT_FALSE(Session::Create(badOptions).ok());
+
+    SessionOptions options;
+    options.permissionMask = ENGINE_AGENT_PERMISSION_ALL;
+    options.actorTag = "agent:sdk-test";
+    auto created = Session::Create(options);
+    ASSERT_TRUE(created.ok());
+    Session session = std::move(created.value());
+    ASSERT_TRUE(session.Valid());
+    auto tag = session.ActorTag();
+    ASSERT_TRUE(tag.ok());
+    EXPECT_EQ(tag.value(), "agent:sdk-test");
+    auto mask = session.PermissionMask();
+    ASSERT_TRUE(mask.ok());
+    EXPECT_EQ(mask.value(), ENGINE_AGENT_PERMISSION_ALL);
+    EXPECT_TRUE(
+        session.CheckPermission(ENGINE_AGENT_PERMISSION_FILE_IO).ok());
+
+    auto entityResult = session.CreateEntity("Hero");
+    ASSERT_TRUE(entityResult.ok());
+    EntityHandle hero = entityResult.value();
+    EXPECT_TRUE(hero.Valid());
+    auto valid = session.IsEntityHandleValid(hero);
+    ASSERT_TRUE(valid.ok());
+    EXPECT_TRUE(valid.value());
+    auto count = session.EntityCount();
+    ASSERT_TRUE(count.ok());
+    EXPECT_EQ(count.value(), 1);
+    auto tempEntity = session.CreateEntity("Temp");
+    ASSERT_TRUE(tempEntity.ok());
+    EntityHandle stale = tempEntity.value();
+    ASSERT_TRUE(session.DestroyEntity(stale).ok());
+    auto staleValid = session.IsEntityHandleValid(stale);
+    ASSERT_TRUE(staleValid.ok());
+    EXPECT_FALSE(staleValid.value());
+    EXPECT_EQ(session.DestroyEntity(stale).code(),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    auto auditCount = session.AuditCount();
+    ASSERT_TRUE(auditCount.ok());
+    EXPECT_GT(auditCount.value(), 0);
+    auto auditEntry = session.AuditEntry(0);
+    ASSERT_TRUE(auditEntry.ok());
+    EXPECT_STREQ(auditEntry.value().actor_tag, "agent:sdk-test");
+    EXPECT_NE(auditEntry.value().action[0], '\0');
+    auto schemaCount = session.SchemaCount();
+    ASSERT_TRUE(schemaCount.ok());
+    EXPECT_GT(schemaCount.value(), 0);
+    auto schemaInfo = session.SchemaInfo(0);
+    ASSERT_TRUE(schemaInfo.ok());
+    EXPECT_GT(schemaInfo.value().field_count, 0);
+    auto actionCount = session.ActionCount();
+    ASSERT_TRUE(actionCount.ok());
+    EXPECT_GT(actionCount.value(), 0);
+    auto actionInfo = session.ActionInfo(0);
+    ASSERT_TRUE(actionInfo.ok());
+    EXPECT_NE(actionInfo.value().name[0], '\0');
+
+    const fs::path root =
+        fs::temp_directory_path() /
+        ("engine_agent_sdk_root_" +
+         std::to_string(std::chrono::steady_clock::now()
+                            .time_since_epoch()
+                            .count()));
+    std::error_code ec;
+    fs::create_directories(root / "assets", ec);
+    ASSERT_TRUE(session.SetProjectRoot(root.string()).ok());
+    auto resolved = session.ValidatePath("assets/ok.txt");
+    ASSERT_TRUE(resolved.ok());
+    EXPECT_TRUE(fs::path(resolved.value()).is_absolute());
+    char pathBuffer[1024]{};
+    ASSERT_TRUE(session
+                    .ValidatePathInto(
+                        "assets/ok.txt",
+                        std::span<char>(pathBuffer, sizeof(pathBuffer)))
+                    .ok());
+    EXPECT_EQ(std::string(pathBuffer), resolved.value());
+    char tinyPath[2]{};
+    auto tinyPathStatus = session.ValidatePathInto(
+        "assets/ok.txt", std::span<char>(tinyPath, sizeof(tinyPath)));
+    EXPECT_FALSE(tinyPathStatus.ok());
+    EXPECT_EQ(tinyPathStatus.code(), ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    auto escaped = session.ValidatePath("../escape.txt");
+    EXPECT_FALSE(escaped.ok());
+    EXPECT_EQ(escaped.code(), ENGINE_AGENT_ERR_PATH_REJECTED);
+
+    ASSERT_TRUE(session.BeginTransaction().ok());
+    ASSERT_TRUE(session.RecordEntityModifications(1).ok());
+    auto budget = session.BudgetInfo();
+    ASSERT_TRUE(budget.ok());
+    EXPECT_EQ(budget.value().transaction_active, 1);
+    EXPECT_EQ(budget.value().modified_entities, 1u);
+    ASSERT_TRUE(session.CommitTransaction().ok());
+    budget = session.BudgetInfo();
+    ASSERT_TRUE(budget.ok());
+    EXPECT_EQ(budget.value().transaction_active, 0);
+
+    ASSERT_TRUE(session.ConfigureStepper(42u, 0.01f).ok());
+    ASSERT_TRUE(session.StepFrames(2u).ok());
+    auto stepInfo = session.StepperInfo();
+    ASSERT_TRUE(stepInfo.ok());
+    EXPECT_EQ(stepInfo.value().seed, 42u);
+    EXPECT_EQ(stepInfo.value().frame_index, 2u);
+    EXPECT_NE(stepInfo.value().state_hash, 0u);
+    auto traceCount = session.TraceCount();
+    ASSERT_TRUE(traceCount.ok());
+    EXPECT_GT(traceCount.value(), 0);
+    auto trace = session.ExportTraceJsonl();
+    ASSERT_TRUE(trace.ok());
+    EXPECT_FALSE(trace.value().empty());
+    auto replayHash =
+        Session::ReplayStepperTraceJsonl(trace.value());
+    ASSERT_TRUE(replayHash.ok());
+    EXPECT_EQ(replayHash.value(), stepInfo.value().state_hash);
+    char smallTrace[8]{};
+    auto smallTraceStatus = session.ExportTraceJsonlInto(
+        std::span<char>(smallTrace, sizeof(smallTrace)));
+    EXPECT_FALSE(smallTraceStatus.ok());
+    EXPECT_EQ(smallTraceStatus.code(), ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    std::vector<char> traceBuffer(trace.value().size() + 1u, '\0');
+    ASSERT_TRUE(session
+                    .ExportTraceJsonlInto(std::span<char>(
+                        traceBuffer.data(), traceBuffer.size()))
+                    .ok());
+    EXPECT_EQ(std::string(traceBuffer.data()), trace.value());
+    auto badReplay = Session::ReplayStepperTraceJsonl("not jsonl");
+    EXPECT_FALSE(badReplay.ok());
+    EXPECT_EQ(badReplay.code(), ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    std::array<EngineAgentBatchCreateDesc, 2> createItems{};
+    std::strcpy(createItems[0].name, "BatchA");
+    std::strcpy(createItems[1].name, "BatchB");
+    for (EngineAgentBatchCreateDesc& item : createItems) {
+        item.transform.scale[0] = 1.0f;
+        item.transform.scale[1] = 1.0f;
+        item.transform.scale[2] = 1.0f;
+    }
+    auto batchCreated = session.BatchCreateEntities(
+        std::span<const EngineAgentBatchCreateDesc>(createItems));
+    ASSERT_TRUE(batchCreated.ok());
+    ASSERT_EQ(batchCreated.value().size(), 2u);
+    const std::vector<EntityHandle> handles = batchCreated.value();
+    ASSERT_TRUE(handles[0].Valid());
+    ASSERT_TRUE(handles[1].Valid());
+    const EntityHandle batchA = handles[0];
+    const EntityHandle batchB = handles[1];
+    auto countAfterBatch = session.EntityCount();
+    ASSERT_TRUE(countAfterBatch.ok());
+    EXPECT_EQ(countAfterBatch.value(), 3);
+
+    std::array<EngineAgentBatchTransformItem, 2> transformItems{};
+    transformItems[0].handle = batchA.Value();
+    transformItems[0].transform.position[0] = 1.0f;
+    transformItems[0].transform.position[1] = 2.0f;
+    transformItems[0].transform.position[2] = 3.0f;
+    transformItems[0].transform.scale[0] = 1.0f;
+    transformItems[0].transform.scale[1] = 1.0f;
+    transformItems[0].transform.scale[2] = 1.0f;
+    transformItems[1].handle = batchB.Value();
+    transformItems[1].transform.position[0] = 4.0f;
+    transformItems[1].transform.position[1] = 5.0f;
+    transformItems[1].transform.position[2] = 6.0f;
+    transformItems[1].transform.scale[0] = 1.0f;
+    transformItems[1].transform.scale[1] = 1.0f;
+    transformItems[1].transform.scale[2] = 1.0f;
+    ASSERT_TRUE(session
+                    .BatchSetTransforms(std::span<
+                        const EngineAgentBatchTransformItem>(
+                        transformItems))
+                    .ok());
+    auto transformA = session.EntityTransform(batchA);
+    ASSERT_TRUE(transformA.ok());
+    EXPECT_FLOAT_EQ(transformA.value().position[0], 1.0f);
+    EXPECT_FLOAT_EQ(transformA.value().position[2], 3.0f);
+
+    std::array<EngineAgentBatchPropertyItem, 2> propItems{};
+    propItems[0].handle = batchA.Value();
+    std::strcpy(propItems[0].key, "hp");
+    std::strcpy(propItems[0].value, "100");
+    propItems[1].handle = batchB.Value();
+    std::strcpy(propItems[1].key, "hp");
+    std::strcpy(propItems[1].value, "200");
+    ASSERT_TRUE(session
+                    .BatchSetProperties(std::span<
+                        const EngineAgentBatchPropertyItem>(propItems))
+                    .ok());
+    auto propA = session.EntityProperty(batchA, "hp");
+    ASSERT_TRUE(propA.ok());
+    EXPECT_EQ(propA.value(), "100");
+    char propBuffer[64]{};
+    ASSERT_TRUE(session
+                    .EntityPropertyInto(
+                        batchA, "hp",
+                        std::span<char>(propBuffer, sizeof(propBuffer)))
+                    .ok());
+    EXPECT_STREQ(propBuffer, "100");
+    char tinyProp[2]{};
+    auto tinyPropStatus = session.EntityPropertyInto(
+        batchA, "hp", std::span<char>(tinyProp, sizeof(tinyProp)));
+    EXPECT_FALSE(tinyPropStatus.ok());
+    EXPECT_EQ(tinyPropStatus.code(), ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    char abiTinyProp[2]{};
+    EXPECT_EQ(EngineAgent_GetEntityProperty(session.Native(), batchA.Raw(),
+                                            "hp", abiTinyProp,
+                                            sizeof(abiTinyProp)),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    const std::array<EntityHandle, 2> batchHandles{batchA, batchB};
+    ASSERT_TRUE(session
+                    .BatchAlignEntities(
+                        std::span<const EntityHandle>(batchHandles), 0,
+                        7.0f)
+                    .ok());
+    transformA = session.EntityTransform(batchA);
+    ASSERT_TRUE(transformA.ok());
+    EXPECT_FLOAT_EQ(transformA.value().position[0], 7.0f);
+    ASSERT_TRUE(session
+                    .BatchScatterEntities(
+                        std::span<const EntityHandle>(batchHandles),
+                        std::array<float, 3>{0.0f, 0.0f, 0.0f},
+                        std::array<float, 3>{2.0f, 3.0f, 4.0f}, 2)
+                    .ok());
+    transformA = session.EntityTransform(batchA);
+    ASSERT_TRUE(transformA.ok());
+    for (int axis = 0; axis < 3; ++axis)
+        EXPECT_TRUE(std::isfinite(transformA.value().position[axis]));
+    std::vector<EntityHandle> tooManyHandles(100001u);
+    EXPECT_EQ(session
+                  .BatchAlignEntities(
+                      std::span<const EntityHandle>(tooManyHandles), 0, 0.0f)
+                  .code(),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    ASSERT_TRUE(session.PiePlay().ok());
+    std::array<EngineAgentInputEventDesc, 1> inputEvents{};
+    inputEvents[0].code = 1;
+    inputEvents[0].value = 1.0f;
+    inputEvents[0].device = 0;
+    inputEvents[0].action = 0;
+    ASSERT_TRUE(session
+                    .PieInjectInput(std::span<const EngineAgentInputEventDesc>(
+                        inputEvents))
+                    .ok());
+    auto pie = session.PieInfo();
+    ASSERT_TRUE(pie.ok());
+    EXPECT_EQ(pie.value().state, 1);
+    EXPECT_EQ(pie.value().input_pending, 1u);
+    ASSERT_TRUE(session.PieStop().ok());
+    std::vector<EngineAgentInputEventDesc> tooManyEvents(4097u);
+    EXPECT_EQ(session
+                  .PieInjectInput(std::span<const EngineAgentInputEventDesc>(
+                      tooManyEvents))
+                  .code(),
+              ENGINE_AGENT_ERR_BUDGET_EXCEEDED);
+    EXPECT_TRUE(session.ClearDiffSummary().ok());
+    auto diff = session.DiffInfo();
+    ASSERT_TRUE(diff.ok());
+
+    // BranchScope: nested RAII rollback, explicit commit/rollback, preemption
+    // failure.
+    auto setHp = [&](const char* value) {
+        std::array<EngineAgentBatchPropertyItem, 1> item{};
+        item[0].handle = batchA.Value();
+        std::strcpy(item[0].key, "hp");
+        std::strncpy(item[0].value, value, sizeof(item[0].value) - 1u);
+        return session.BatchSetProperties(
+            std::span<const EngineAgentBatchPropertyItem>(item));
+    };
+    {
+        auto outerResult = session.Branch();
+        ASSERT_TRUE(outerResult.ok());
+        BranchScope outer = std::move(outerResult.value());
+        EXPECT_TRUE(outer.Active());
+        ASSERT_TRUE(setHp("outer").ok());
+        {
+            auto innerResult = session.Branch();
+            ASSERT_TRUE(innerResult.ok());
+            BranchScope inner = std::move(innerResult.value());
+            ASSERT_TRUE(setHp("inner").ok());
+            auto innerValue = session.EntityProperty(batchA, "hp");
+            ASSERT_TRUE(innerValue.ok());
+            EXPECT_EQ(innerValue.value(), "inner");
+        }
+        auto afterInnerRollback = session.EntityProperty(batchA, "hp");
+        ASSERT_TRUE(afterInnerRollback.ok());
+        EXPECT_EQ(afterInnerRollback.value(), "outer");
+        ASSERT_TRUE(outer.Commit().ok());
+        EXPECT_FALSE(outer.Active());
+        EXPECT_EQ(outer.Commit().code(), ENGINE_AGENT_ERR_INVALID_STATE);
+    }
+    auto committedProperty = session.EntityProperty(batchA, "hp");
+    ASSERT_TRUE(committedProperty.ok());
+    EXPECT_EQ(committedProperty.value(), "outer");
+    {
+        auto scopeResult = session.Branch();
+        ASSERT_TRUE(scopeResult.ok());
+        BranchScope scope = std::move(scopeResult.value());
+        ASSERT_TRUE(setHp("rolled-back").ok());
+        ASSERT_TRUE(scope.Rollback().ok());
+        EXPECT_FALSE(scope.Active());
+        EXPECT_EQ(scope.Rollback().code(), ENGINE_AGENT_ERR_INVALID_STATE);
+    }
+    auto rolledBackProperty = session.EntityProperty(batchA, "hp");
+    ASSERT_TRUE(rolledBackProperty.ok());
+    EXPECT_EQ(rolledBackProperty.value(), "outer");
+
+    ASSERT_TRUE(session.NotifyHumanInput().ok());
+    auto preemptedResult = session.Branch();
+    EXPECT_FALSE(preemptedResult.ok());
+    EXPECT_EQ(preemptedResult.code(), ENGINE_AGENT_ERR_PREEMPTED);
+    BranchScope directScope(session.Native());
+    EXPECT_FALSE(directScope.Active());
+    EXPECT_EQ(directScope.Error().code(), ENGINE_AGENT_ERR_PREEMPTED);
+    auto preempted = session.IsPreempted();
+    ASSERT_TRUE(preempted.ok());
+    EXPECT_TRUE(preempted.value());
+    auto blocked = session.CreateEntity("Blocked");
+    EXPECT_FALSE(blocked.ok());
+    EXPECT_EQ(blocked.code(), ENGINE_AGENT_ERR_PREEMPTED);
+    ASSERT_TRUE(session.ClearPreemption().ok());
+    preempted = session.IsPreempted();
+    ASSERT_TRUE(preempted.ok());
+    EXPECT_FALSE(preempted.value());
+    EXPECT_TRUE(session.IsEntityHandleValid(hero).ok());
+
+    fs::remove_all(root, ec);
 }
 
 }  // namespace
