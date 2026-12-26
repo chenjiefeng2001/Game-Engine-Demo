@@ -8,6 +8,8 @@
 #include "Engine/Editor/AssetDatabase.h"
 #include "Engine/Editor/ContentBrowserPanel.h"
 #include "Engine/Editor/EditorContentBrowserTools.h"
+#include "Engine/Editor/EditorProfilerTools.h"
+#include "Engine/Editor/ProfilerPanel.h"
 #include "Engine/Editor/DependencyTracker.h"
 #include "Engine/Editor/EditorCamera.h"
 #include "Engine/Editor/EditorSceneManager.h"
@@ -4007,6 +4009,158 @@ TEST(EditorContentBrowserTools, ClassifiesScansAndFiltersResourceDirectories) {
     EXPECT_TRUE(FilterEditorResourcePaths(textures, "zzz").empty());
     std::filesystem::remove_all(root, ec);
     EXPECT_FALSE(ec);
+}
+
+TEST(EditorProfilerTools, AggregatesGpuPassesSummarizesPhysicsAndPicksTimelineFrames) {
+    using namespace Engine;
+
+    Debug::GPUSample shadow0;
+    shadow0.passName = "Shadow";
+    shadow0.elapsedMs = 2.0;
+    shadow0.drawCalls = 1;
+    shadow0.vertexCount = 100;
+    shadow0.triangleCount = 33;
+    shadow0.shaderSwitches = 1;
+    Debug::GPUSample gbuffer0;
+    gbuffer0.passName = "GBuffer";
+    gbuffer0.elapsedMs = 3.0;
+    gbuffer0.drawCalls = 2;
+    gbuffer0.vertexCount = 200;
+    gbuffer0.triangleCount = 66;
+    gbuffer0.shaderSwitches = 1;
+    Debug::GPUSample emptyPass;
+    emptyPass.passName = "";
+    emptyPass.elapsedMs = 99.0;
+    Debug::GPUSample post0;
+    post0.passName = "Post";
+    post0.elapsedMs = std::numeric_limits<double>::quiet_NaN();
+    post0.drawCalls = 2;
+    post0.vertexCount = 10;
+    post0.triangleCount = 4;
+    post0.shaderSwitches = 1;
+    Debug::GPUSample alpha0;
+    alpha0.passName = "Alpha";
+    alpha0.elapsedMs = -3.0;
+    alpha0.drawCalls = 1;
+    alpha0.vertexCount = 1;
+
+    Debug::FrameSample frame0;
+    frame0.frameIndex = 10;
+    frame0.gpuTotalMs = 5.0;
+    frame0.gpuSamples = { shadow0, gbuffer0, emptyPass, post0, alpha0 };
+    frame0.physicsSample.activeBodies = 10;
+    frame0.physicsSample.collisionTests = 100;
+    frame0.physicsSample.contacts = 20;
+    frame0.physicsSample.stepTimeMs = 2.5;
+
+    Debug::FrameSample frame1;
+    frame1.frameIndex = 11;
+    frame1.gpuTotalMs = 6.5;
+    Debug::GPUSample gbuffer1;
+    gbuffer1.passName = "GBuffer";
+    gbuffer1.elapsedMs = 4.0;
+    gbuffer1.drawCalls = 3;
+    gbuffer1.vertexCount = 300;
+    gbuffer1.triangleCount = 100;
+    gbuffer1.shaderSwitches = 2;
+    Debug::GPUSample lighting1;
+    lighting1.passName = "Lighting";
+    lighting1.elapsedMs = 1.5;
+    lighting1.drawCalls = 1;
+    lighting1.vertexCount = 40;
+    lighting1.triangleCount = 20;
+    lighting1.shaderSwitches = 1;
+    Debug::GPUSample shadow1 = shadow0;
+    shadow1.elapsedMs = 1.0;
+    shadow1.vertexCount = 50;
+    shadow1.triangleCount = 16;
+    frame1.gpuSamples = { gbuffer1, lighting1, shadow1 };
+    frame1.physicsSample.activeBodies = 20;
+    frame1.physicsSample.collisionTests = 200;
+    frame1.physicsSample.contacts = 30;
+    frame1.physicsSample.stepTimeMs = 3.5;
+
+    Debug::FrameSample frame2;
+    frame2.frameIndex = 12;
+    frame2.physicsSample.activeBodies = 15;
+    frame2.physicsSample.collisionTests = 50;
+    frame2.physicsSample.contacts = 10;
+    frame2.physicsSample.stepTimeMs = -1.0;
+
+    const std::vector<const Debug::FrameSample*> frames = {
+        &frame0, nullptr, &frame1, &frame2, nullptr
+    };
+    const auto gpu = BuildEditorProfilerGpuSummary(frames);
+    EXPECT_EQ(gpu.frameCount, 3u);
+    EXPECT_EQ(gpu.passSamples, 5u);
+    ASSERT_EQ(gpu.passes.size(), 5u);
+    EXPECT_EQ(gpu.passes[0].passName, "GBuffer");
+    EXPECT_EQ(gpu.passes[0].samples, 2u);
+    EXPECT_NEAR(gpu.passes[0].totalMs, 7.0, 1e-9);
+    EXPECT_NEAR(gpu.passes[0].maxMs, 4.0, 1e-9);
+    EXPECT_EQ(gpu.passes[0].drawCalls, 5u);
+    EXPECT_EQ(gpu.passes[0].vertexCount, 500u);
+    EXPECT_EQ(gpu.passes[0].triangleCount, 166u);
+    EXPECT_EQ(gpu.passes[0].shaderSwitches, 3u);
+    EXPECT_EQ(gpu.passes[1].passName, "Shadow");
+    EXPECT_EQ(gpu.passes[1].samples, 2u);
+    EXPECT_NEAR(gpu.passes[1].totalMs, 3.0, 1e-9);
+    EXPECT_NEAR(gpu.passes[1].maxMs, 2.0, 1e-9);
+    EXPECT_EQ(gpu.passes[1].drawCalls, 2u);
+    EXPECT_EQ(gpu.passes[1].vertexCount, 150u);
+    EXPECT_EQ(gpu.passes[1].triangleCount, 49u);
+    EXPECT_EQ(gpu.passes[1].shaderSwitches, 2u);
+    EXPECT_EQ(gpu.passes[2].passName, "Lighting");
+    EXPECT_NEAR(gpu.passes[2].totalMs, 1.5, 1e-9);
+    EXPECT_EQ(gpu.passes[3].passName, "Alpha");
+    EXPECT_NEAR(gpu.passes[3].totalMs, 0.0, 1e-9);
+    EXPECT_NEAR(gpu.passes[3].maxMs, 0.0, 1e-9);
+    EXPECT_EQ(gpu.passes[4].passName, "Post");
+    EXPECT_NEAR(gpu.passes[4].totalMs, 0.0, 1e-9);
+    EXPECT_NEAR(gpu.passes[4].maxMs, 0.0, 1e-9);
+    EXPECT_NEAR(gpu.totalMs, 11.5, 1e-9);
+    EXPECT_EQ(gpu.totalDrawCalls, 11u);
+    EXPECT_EQ(gpu.totalVertexCount, 701u);
+    EXPECT_EQ(gpu.totalTriangleCount, 239u);
+    EXPECT_EQ(gpu.totalShaderSwitches, 7u);
+
+    const auto emptyGpu = BuildEditorProfilerGpuSummary({ nullptr });
+    EXPECT_EQ(emptyGpu.frameCount, 0u);
+    EXPECT_EQ(emptyGpu.passSamples, 0u);
+    EXPECT_TRUE(emptyGpu.passes.empty());
+    EXPECT_NEAR(emptyGpu.totalMs, 0.0, 1e-9);
+
+    const auto physics = SummarizeEditorProfilerPhysics(frames);
+    EXPECT_EQ(physics.frameCount, 3u);
+    EXPECT_NEAR(physics.latestStepMs, 0.0, 1e-9);
+    EXPECT_NEAR(physics.avgStepMs, 2.0, 1e-9);
+    EXPECT_NEAR(physics.minStepMs, 0.0, 1e-9);
+    EXPECT_NEAR(physics.maxStepMs, 3.5, 1e-9);
+    EXPECT_EQ(physics.latestActiveBodies, 15u);
+    EXPECT_EQ(physics.peakActiveBodies, 20u);
+    EXPECT_EQ(physics.latestCollisionTests, 50u);
+    EXPECT_EQ(physics.latestContacts, 10u);
+    EXPECT_EQ(physics.totalCollisionTests, 350u);
+    EXPECT_EQ(physics.totalContacts, 60u);
+    const auto emptyPhysics = SummarizeEditorProfilerPhysics({});
+    EXPECT_EQ(emptyPhysics.frameCount, 0u);
+    EXPECT_NEAR(emptyPhysics.avgStepMs, 0.0, 1e-9);
+
+    EXPECT_EQ(PickEditorProfilerFrameIndex(0.0f, 120.0f, 3), 0);
+    EXPECT_EQ(PickEditorProfilerFrameIndex(39.9f, 120.0f, 3), 0);
+    EXPECT_EQ(PickEditorProfilerFrameIndex(40.0f, 120.0f, 3), 1);
+    EXPECT_EQ(PickEditorProfilerFrameIndex(80.0f, 120.0f, 3), 2);
+    EXPECT_EQ(PickEditorProfilerFrameIndex(119.9f, 120.0f, 3), 2);
+    EXPECT_EQ(PickEditorProfilerFrameIndex(-1.0f, 120.0f, 3), -1);
+    EXPECT_EQ(PickEditorProfilerFrameIndex(120.0f, 120.0f, 3), -1);
+    EXPECT_EQ(PickEditorProfilerFrameIndex(10.0f, 0.0f, 3), -1);
+    EXPECT_EQ(PickEditorProfilerFrameIndex(10.0f, 120.0f, 0), -1);
+    EXPECT_EQ(PickEditorProfilerFrameIndex(
+                  std::numeric_limits<float>::quiet_NaN(), 120.0f, 3),
+              -1);
+    EXPECT_EQ(PickEditorProfilerFrameIndex(
+                  std::numeric_limits<float>::infinity(), 120.0f, 3),
+              -1);
 }
 
 } // namespace

@@ -35,6 +35,11 @@ namespace Engine {
 
     private:
         void DrawCPUTimeline(Debug::ProfilerCore& profiler);
+        void DrawGPUTimeline(Debug::ProfilerCore& profiler);
+        void DrawTimelineGraph(
+            const std::vector<const Debug::FrameSample*>& frames, bool gpuView,
+            const char* invisibleButtonId);
+        void DrawPhysicsView(Debug::ProfilerCore& profiler);
         void DrawMemoryChart(Debug::ProfilerCore& profiler);
         void DrawCaptureControls(Debug::ProfilerCore& profiler);
         void DrawAggregatedStats(const Debug::ProfilerCore::AggregatedStats& stats);
