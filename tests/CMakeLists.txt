@@ -617,6 +617,9 @@ add_executable(test_engine_agent
     test_agent/abi_c_compat.c
 )
 target_link_libraries(test_engine_agent PRIVATE EngineAgent EngineCore GTest::gtest_main)
+if(TARGET EngineAgentNative)
+  add_dependencies(test_engine_agent EngineAgentNative)
+endif()
 add_test(NAME test_engine_agent COMMAND test_engine_agent)
 set_tests_properties(test_engine_agent PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
