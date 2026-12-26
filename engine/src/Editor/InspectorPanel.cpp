@@ -2,6 +2,7 @@
 #include <nlohmann/json.hpp>
 #include "Engine/UiHelpers.h"
 #include "Engine/Editor/UndoSystem.h"
+#include "Engine/Editor/EditorInspectorTools.h"
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/GameObject/Component.h"
 #include "Engine/Core/GameObject/SpriteComponent.h"
@@ -101,7 +102,7 @@ namespace Engine {
         }
 
         // ── 工业级组件折叠头 ──
-        bool DrawComponentHeader(const char* title, bool* enabled, bool* removeComponent, std::function<void()> customMenu = nullptr) {
+        bool DrawComponentHeader(const char* title, bool* enabled, bool* removeComponent, std::function<void()> customMenu = nullptr, bool readOnly = false) {
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4, 4));
             float lineHeight = ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.y * 2.0f;
             
@@ -123,7 +124,9 @@ namespace Engine {
             
             if (enabled) {
                 ImGui::SameLine(windowWidth - lineHeight * 2.5f - 10.0f);
+                ImGui::BeginDisabled(readOnly);
                 ImGui::Checkbox("##enabled", enabled);
+                ImGui::EndDisabled();
             }
 
             ImGui::SameLine(windowWidth - lineHeight - 8.0f);
@@ -133,10 +136,12 @@ namespace Engine {
 
             bool remove = false;
             if (ImGui::BeginPopup("ComponentSettings")) {
+                ImGui::BeginDisabled(readOnly);
                 if (removeComponent && ImGui::MenuItem(ICON_FA_TRASH " Remove Component")) {
                     remove = true;
                 }
                 if (customMenu) customMenu();
+                ImGui::EndDisabled();
                 ImGui::EndPopup();
             }
             if (removeComponent) *removeComponent = remove;
@@ -161,6 +166,7 @@ namespace Engine {
             Vec3 scale = transform.GetScale();
 
             if (UI::BeginPropertyGrid("TransformGrid")) {
+                ImGui::BeginDisabled(ctx.isReadOnly);
                 if (UI::DrawVec3Control("Position", pos)) {
                     transform.SetPosition(pos);
                     ctx.recordUndo();
@@ -173,6 +179,7 @@ namespace Engine {
                     transform.SetScale(scale);
                     ctx.recordUndo();
                 }
+                ImGui::EndDisabled();
                 UI::EndPropertyGrid();
             }
             ImGui::TreePop(); // TreeNodeEx 展开时必须 Pop
@@ -185,16 +192,19 @@ namespace Engine {
             bool enabled = mr->IsEnabled();
             bool remove = false;
             
-            bool open = UI::DrawComponentHeader(ICON_FA_CUBES " Mesh Renderer", &enabled, &remove);
+            bool open = UI::DrawComponentHeader(ICON_FA_CUBES " Mesh Renderer", &enabled, &remove, nullptr, ctx.isReadOnly);
             
             // 无论组件头是否展开，均需处理启用/禁用和删除逻辑
-            if (enabled != mr->IsEnabled()) mr->SetEnabled(enabled);
-            if (remove) {
-                s_DeferredActions.push_back([obj]() { obj->RemoveComponent<MeshRendererComponent>(); });
+            if (!ctx.isReadOnly) {
+                if (enabled != mr->IsEnabled()) mr->SetEnabled(enabled);
+                if (remove) {
+                    s_DeferredActions.push_back([obj]() { obj->RemoveComponent<MeshRendererComponent>(); });
+                }
             }
 
             if (open) {
                 if (UI::BeginPropertyGrid("MeshRendererGrid")) {
+                    ImGui::BeginDisabled(ctx.isReadOnly);
                     UI::DrawLabel("Mesh");
                     std::string meshName = mr->TargetMesh ? "Mesh Selected" : "None";
                     ImGui::Button(meshName.c_str(), ImVec2(-1, 0));
@@ -217,6 +227,7 @@ namespace Engine {
                             ctx.recordUndo();
                         }
                     }
+                    ImGui::EndDisabled();
 
                     UI::EndPropertyGrid();
                 }
@@ -235,15 +246,18 @@ namespace Engine {
                 if (ImGui::MenuItem("Reset Body Velocity")) {
                     if (physics->GetBody()) physics->GetBody()->SetLinearVelocity({0, 0});
                 }
-            });
+            }, ctx.isReadOnly);
 
-            if (enabled != physics->IsEnabled()) physics->SetEnabled(enabled);
-            if (remove) {
-                s_DeferredActions.push_back([obj]() { obj->RemoveComponent<PhysicsComponent>(); });
+            if (!ctx.isReadOnly) {
+                if (enabled != physics->IsEnabled()) physics->SetEnabled(enabled);
+                if (remove) {
+                    s_DeferredActions.push_back([obj]() { obj->RemoveComponent<PhysicsComponent>(); });
+                }
             }
 
             if (open) {
                 if (UI::BeginPropertyGrid("PhysicsGrid")) {
+                    ImGui::BeginDisabled(ctx.isReadOnly);
                     auto* body = physics->GetBody();
                     
                     UI::DrawLabel("Body State");
@@ -274,6 +288,7 @@ namespace Engine {
                             ctx.recordUndo();
                         }
                     }
+                    ImGui::EndDisabled();
                     UI::EndPropertyGrid();
                 }
                 ImGui::TreePop();
@@ -312,7 +327,7 @@ namespace Engine {
         ctx.debugMode = m_DebugMode;
         ctx.isMultiSelect = IsMultiSelection();
         ctx.isPrefabOverride = false;
-        ctx.isReadOnly = (m_Locked && !m_DebugMode);
+        ctx.isReadOnly = !IsInspectorEditingAllowed(m_Locked);
         ctx.searchFilter = m_Filter.searchText;
 
         ctx.recordUndo = [this, obj]() {
@@ -351,22 +366,36 @@ namespace Engine {
 
         // S4b 记录端：帧首建立/保持撤销基线快照（目标切换即重建）
         EnsureUndoSnapshot(obj);
+        DrawContext ctx = MakeDrawContext(obj);
 
         // ── 绘制实体头部 (Entity Header) ──
-        DrawHeader(obj);
+        DrawHeader(obj, ctx);
         ImGui::Separator();
         ImGui::Spacing();
 
-        DrawContext ctx = MakeDrawContext(obj);
+        int visibleComponents = 0;
 
         // ── 绘制 Transform (永远在最上面) ──
-        DrawTransformComponent(obj, ctx);
+        if (PassesFilter("Transform")) {
+            DrawTransformComponent(obj, ctx);
+            ++visibleComponents;
+        }
         ImGui::Spacing();
 
         // ── 绘制其余所有组件 ──
-        obj->ForEachComponent([this, obj, &ctx](Component& comp) {
+        obj->ForEachComponent([this, obj, &ctx, &visibleComponents](Component& comp) {
             const size_t typeId = typeid(comp).hash_code();
             auto it = m_DrawerRegistry.find(typeId);
+            const char* displayName =
+                (it != m_DrawerRegistry.end() && !it->second.displayName.empty())
+                    ? it->second.displayName.c_str()
+                    : comp.GetTypeDisplayName();
+            if (!IsInspectorComponentVisible(displayName, comp.IsEnabled(),
+                                             m_Filter.searchText,
+                                             m_Filter.matchCase,
+                                             m_Filter.showDisabled))
+                return;
+            ++visibleComponents;
 
             ImGui::PushID((void*)typeId); // 防止组件之间的 ID 冲突
             if (it != m_DrawerRegistry.end()) {
@@ -378,21 +407,27 @@ namespace Engine {
                 // 如果没有注册特定的 Drawer，使用默认警告块
                 bool enabled = comp.IsEnabled();
                 bool remove = false;
-                if (UI::DrawComponentHeader(comp.GetTypeDisplayName(), &enabled, &remove)) {
+                if (UI::DrawComponentHeader(displayName, &enabled, &remove,
+                                            nullptr, ctx.isReadOnly)) {
                     ImGui::Indent();
                     ImGui::TextDisabled("No custom editor available.");
                     ImGui::Unindent();
                     ImGui::TreePop(); // 必须 Pop
                 }
-                if (enabled != comp.IsEnabled()) comp.SetEnabled(enabled);
-                
-                if (remove) {
-                    Engine::Log::Warn("Cannot safely remove unregistered component via Editor.");
+                if (!ctx.isReadOnly) {
+                    if (enabled != comp.IsEnabled()) comp.SetEnabled(enabled);
+                    if (remove) {
+                        Engine::Log::Warn("Cannot safely remove unregistered component via Editor.");
+                    }
                 }
             }
             ImGui::PopID();
             ImGui::Spacing();
         });
+
+        if (visibleComponents == 0) {
+            ImGui::TextDisabled("No components match the filter.");
+        }
 
         // ── 添加组件按钮 ──
         ImGui::Spacing();
@@ -422,6 +457,7 @@ namespace Engine {
         const Vec3 r = xf.GetRotation();
         s.obj = o;
         s.name = o->GetName();
+        s.active = o->IsActive();
         s.pos[0] = xf.GetPosition().x; s.pos[1] = xf.GetPosition().y; s.pos[2] = xf.GetPosition().z;
         s.rot[0] = r.x; s.rot[1] = r.y; s.rot[2] = r.z;
         s.scl[0] = xf.GetScale().x; s.scl[1] = xf.GetScale().y; s.scl[2] = xf.GetScale().z;
@@ -451,6 +487,8 @@ namespace Engine {
         nlohmann::json oldJ, newJ;
         oldJ["name"] = m_UndoPrev.name;
         newJ["name"] = obj->GetName();
+        oldJ["active"] = m_UndoPrev.active;
+        newJ["active"] = obj->IsActive();
         oldJ["position"] = { m_UndoPrev.pos[0], m_UndoPrev.pos[1], m_UndoPrev.pos[2] };
         newJ["position"] = { np.x, np.y, np.z };
         oldJ["rotation"] = { m_UndoPrev.rot[0], m_UndoPrev.rot[1], m_UndoPrev.rot[2] };
@@ -463,6 +501,7 @@ namespace Engine {
 
         // 基线推进到当前值 —— 连续帧的拖拽经 TryMerge 合并为单一命令
         m_UndoPrev.name = obj->GetName();
+        m_UndoPrev.active = obj->IsActive();
         m_UndoPrev.pos[0] = np.x; m_UndoPrev.pos[1] = np.y; m_UndoPrev.pos[2] = np.z;
         m_UndoPrev.rot[0] = nr.x; m_UndoPrev.rot[1] = nr.y; m_UndoPrev.rot[2] = nr.z;
         m_UndoPrev.scl[0] = ns.x; m_UndoPrev.scl[1] = ns.y; m_UndoPrev.scl[2] = ns.z;
@@ -483,16 +522,33 @@ namespace Engine {
         if (m_DebugMode) ImGui::PopStyleColor();
 
         ImGui::PopStyleVar();
+
+        char searchBuf[128] = {};
+        std::strncpy(searchBuf, m_Filter.searchText.c_str(), sizeof(searchBuf) - 1);
+        ImGui::PushItemWidth(-150.0f);
+        if (ImGui::InputTextWithHint("##InspectorSearch", "Search components...",
+                                     searchBuf, sizeof(searchBuf))) {
+            m_Filter.searchText = searchBuf;
+        }
+        ImGui::PopItemWidth();
+        ImGui::SameLine();
+        ImGui::Checkbox("Aa", &m_Filter.matchCase);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Match case");
+        ImGui::SameLine();
+        ImGui::Checkbox("Disabled", &m_Filter.showDisabled);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Show disabled components");
         ImGui::Separator();
     }
 
-    void InspectorPanel::DrawHeader(GameObject* obj) {
+    void InspectorPanel::DrawHeader(GameObject* obj, const DrawContext& ctx) {
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4, 8));
+        ImGui::BeginDisabled(ctx.isReadOnly);
         
         // Active Checkbox
         bool active = obj->IsActive();
         if (ImGui::Checkbox("##Active", &active)) {
             obj->SetActive(active);
+            ctx.recordUndo();
         }
         
         ImGui::SameLine();
@@ -506,9 +562,11 @@ namespace Engine {
         ImGui::PushFont(ImGui::GetIO().Fonts->Fonts[0]); // 假设有大号字体
         if (ImGui::InputText("##Name", nameBuf, sizeof(nameBuf))) {
             obj->SetName(nameBuf);
+            ctx.recordUndo();
         }
         ImGui::PopFont();
         ImGui::PopItemWidth();
+        ImGui::EndDisabled();
 
         ImGui::PopStyleVar();
     }
@@ -533,6 +591,11 @@ namespace Engine {
     // ============================================================
     // 绘制器注册
     // ============================================================
+
+    bool InspectorPanel::PassesFilter(const std::string& name) const {
+        return InspectorTextMatchesFilter(name, m_Filter.searchText,
+                                          m_Filter.matchCase);
+    }
 
     void InspectorPanel::RegisterDrawerByType(size_t typeId, ComponentDrawer drawer) {
         m_DrawerRegistry[typeId] = std::move(drawer);

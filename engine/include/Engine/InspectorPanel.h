@@ -140,7 +140,7 @@ namespace Engine {
     private:
         // ── 内部绘制函数 ──
         void DrawToolbar();
-        void DrawHeader(GameObject* obj);
+        void DrawHeader(GameObject* obj, const DrawContext& ctx);
         void DrawTransformComponent(GameObject* obj, const DrawContext& ctx);
         void DrawComponentSection(GameObject* obj, Component& comp, const DrawContext& ctx);
         void DrawDebugInfo(GameObject* obj);
@@ -174,6 +174,7 @@ namespace Engine {
             bool        valid = false;
             GameObject* obj = nullptr;
             std::string name;
+            bool        active = true;
             float pos[3] = { 0.f, 0.f, 0.f };
             float rot[3] = { 0.f, 0.f, 0.f };
             float scl[3] = { 1.f, 1.f, 1.f };

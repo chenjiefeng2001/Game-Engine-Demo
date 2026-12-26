@@ -19,6 +19,8 @@ namespace Engine {
         auto& xf = obj->GetTransform();
         if (j.contains("name") && j["name"].is_string())
             obj->SetName(j["name"].get<std::string>());
+        if (j.contains("active") && j["active"].is_boolean())
+            obj->SetActive(j["active"].get<bool>());
         if (j.contains("position") && j["position"].is_array() && j["position"].size() >= 3)
             xf.SetPosition(j["position"][0].get<float>(), j["position"][1].get<float>(), j["position"][2].get<float>());
         if (j.contains("rotation") && j["rotation"].is_array() && j["rotation"].size() >= 3)
