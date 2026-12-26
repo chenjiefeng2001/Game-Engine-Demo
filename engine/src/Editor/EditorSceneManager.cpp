@@ -6,7 +6,15 @@
 namespace Engine {
 
     EditorSceneManager::EditorSceneManager() = default;
-    EditorSceneManager::~EditorSceneManager() = default;
+
+    EditorSceneManager::~EditorSceneManager() {
+        if (m_RuntimeScene) {
+            m_RuntimeScene->OnDestroy();
+            m_RuntimeScene.reset();
+        }
+        m_StepRequested = false;
+        m_State = EditorState::Edit;
+    }
 
     // ═══════════════════════════════════════════════════════════════
     // PIE (Play-In-Editor) — 双向隔离
@@ -29,37 +37,37 @@ namespace Engine {
     // ═══════════════════════════════════════════════════════════════
 
     bool EditorSceneManager::Play() {
-        if (m_State == EditorState::Play) return false;
+        // Fail-closed: only start from Edit (reject Play/Pause restarts).
+        if (m_State != EditorState::Edit) return false;
         if (!m_EditorScene) {
             ENGINE_LOG_ERROR("Editor", "Cannot Play: no editor scene set");
             return false;
         }
 
-        // ── 1. 通过 JSON 序列化深度克隆编辑器场景 ──
         ENGINE_LOG_INFO("Editor", "=== PIE Play: cloning scene ===");
+        std::shared_ptr<Scene> runtime;
         try {
-            auto json = JsonSerializer::Serialize(*m_EditorScene);
-
-            // 创建运行时场景并反序列化
-            m_RuntimeScene = std::make_shared<Scene>(m_EditorScene->GetName() + " (Runtime)");
-            JsonSerializer::Deserialize(*m_RuntimeScene, json);
+            const auto json = JsonSerializer::Serialize(*m_EditorScene);
+            runtime = std::make_shared<Scene>(
+                m_EditorScene->GetName() + " (Runtime)");
+            if (!JsonSerializer::Deserialize(*runtime, json)) {
+                ENGINE_LOG_ERROR("Editor",
+                                 "PIE scene clone deserialize failed");
+                return false;
+            }
+            runtime->OnCreate();
         } catch (const std::exception& e) {
             ENGINE_LOG_ERROR("Editor", "PIE scene clone failed: {}", e.what());
             return false;
         }
 
-        // ── 2. 切换状态 ──
+        m_RuntimeScene = std::move(runtime);
+        m_StepRequested = false;
         m_State = EditorState::Play;
 
-        // ── 3. 启动物理/脚本等运行时系统 ──
-        m_RuntimeScene->OnCreate();
-
-        // ── 4. 通知 EngineEditor 切换面板数据源 ──
         if (m_PanelSwitchCallback) {
             m_PanelSwitchCallback(m_RuntimeScene.get());
         }
-
-        // ── 5. 通知状态变更 ──
         if (m_StateCallback) {
             m_StateCallback(m_State);
         }
@@ -70,26 +78,19 @@ namespace Engine {
 
     void EditorSceneManager::Stop() {
         if (m_State == EditorState::Edit) return;
-        if (!m_RuntimeScene) return;
 
         ENGINE_LOG_INFO("Editor", "=== PIE Stop ===");
 
-        // ── 1. 停止运行时系统 ──
-        m_RuntimeScene->OnDestroy();
-
-        // ── 2. 销毁运行时场景（shared_ptr 自动释放） ──
-        m_RuntimeScene.reset();
+        if (m_RuntimeScene) {
+            m_RuntimeScene->OnDestroy();
+            m_RuntimeScene.reset();
+        }
         m_StepRequested = false;
-
-        // ── 3. 恢复编辑状态 ──
         m_State = EditorState::Edit;
 
-        // ── 4. 通知 EngineEditor 切回编辑器场景 ──
         if (m_PanelSwitchCallback) {
             m_PanelSwitchCallback(m_EditorScene);
         }
-
-        // ── 5. 通知状态变更 ──
         if (m_StateCallback) {
             m_StateCallback(m_State);
         }
@@ -98,6 +99,7 @@ namespace Engine {
     }
 
     void EditorSceneManager::TogglePause() {
+        if (m_State == EditorState::Edit) return;
         if (m_State == EditorState::Play) {
             m_State = EditorState::Pause;
             ENGINE_LOG_INFO("Editor", "Scene Paused");

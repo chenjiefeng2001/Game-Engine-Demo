@@ -8,6 +8,7 @@
 #include "Engine/Editor/AssetDatabase.h"
 #include "Engine/Editor/DependencyTracker.h"
 #include "Engine/Editor/EditorCamera.h"
+#include "Engine/Editor/EditorSceneManager.h"
 #include "Engine/Editor/Animation/CurveEditor.h"
 #include "Engine/Editor/EditorAssetBrowserTools.h"
 #include "Engine/Editor/EditorSceneGroupTools.h"
@@ -3769,6 +3770,105 @@ TEST(SceneViewerPanel, HighlightsScenesAndMediatorSyncsTabbedPanels) {
     scenePanel.GetMediator().OnSceneSelected(tabEvent);
     EXPECT_TRUE(tabViewer.IsSceneHighlighted("Alpha_Sub"));
     EXPECT_FALSE(tabViewer.IsSceneHighlighted("Alpha_Main"));
+}
+
+TEST(EditorSceneManager, PlayClonesIsolatesAndStopRestoresLifecycle) {
+    using namespace Engine;
+    EditorSceneManager manager;
+    int stateCalls = 0;
+    EditorState lastState = EditorState::Edit;
+    std::vector<Scene*> panelSwitches;
+    manager.SetStateChangeCallback([&](EditorState state) {
+        ++stateCalls;
+        lastState = state;
+    });
+    manager.SetPanelSwitchCallback(
+        [&](Scene* scene) { panelSwitches.push_back(scene); });
+
+    EXPECT_FALSE(manager.Play());
+    EXPECT_EQ(manager.GetState(), EditorState::Edit);
+    EXPECT_EQ(stateCalls, 0);
+    manager.TogglePause();
+    EXPECT_EQ(stateCalls, 0);
+    EXPECT_TRUE(manager.IsEditing());
+    manager.StepFrame();
+    EXPECT_FALSE(manager.IsStepRequested());
+
+    Scene editorScene("EditorScene");
+    auto root = std::make_shared<GameObject>("Hero");
+    editorScene.AddObject(root);
+    manager.SetEditorScene(&editorScene);
+    EXPECT_EQ(manager.GetScene(), &editorScene);
+
+    ASSERT_TRUE(manager.Play());
+    EXPECT_EQ(manager.GetState(), EditorState::Play);
+    EXPECT_TRUE(manager.IsPlaying());
+    auto runtime = manager.GetRuntimeScene();
+    ASSERT_NE(runtime, nullptr);
+    EXPECT_NE(runtime.get(), &editorScene);
+    EXPECT_EQ(manager.GetScene(), runtime.get());
+    ASSERT_EQ(runtime->GetObjects().size(), 1u);
+    GameObject* runtimeRoot = runtime->GetObjects()[0].get();
+    ASSERT_NE(runtimeRoot, nullptr);
+    EXPECT_NE(runtimeRoot, root.get());
+    EXPECT_EQ(runtimeRoot->GetName(), "Hero");
+    runtimeRoot->SetName("RuntimeHero");
+    EXPECT_EQ(root->GetName(), "Hero");
+    EXPECT_EQ(stateCalls, 1);
+    EXPECT_EQ(lastState, EditorState::Play);
+    ASSERT_EQ(panelSwitches.size(), 1u);
+    EXPECT_EQ(panelSwitches[0], runtime.get());
+
+    // Restarting from Play or Pause is rejected without side effects.
+    EXPECT_FALSE(manager.Play());
+    EXPECT_EQ(stateCalls, 1);
+    EXPECT_EQ(panelSwitches.size(), 1u);
+    manager.TogglePause();
+    EXPECT_TRUE(manager.IsPaused());
+    EXPECT_EQ(stateCalls, 2);
+    EXPECT_EQ(lastState, EditorState::Pause);
+    EXPECT_FALSE(manager.Play());
+    EXPECT_EQ(manager.GetState(), EditorState::Pause);
+    EXPECT_EQ(stateCalls, 2);
+    EXPECT_EQ(manager.GetRuntimeScene().get(), runtime.get());
+    manager.StepFrame();
+    EXPECT_TRUE(manager.IsStepRequested());
+    manager.ConsumeStepRequest();
+    EXPECT_FALSE(manager.IsStepRequested());
+    manager.TogglePause();
+    EXPECT_TRUE(manager.IsPlaying());
+    EXPECT_EQ(stateCalls, 3);
+    EXPECT_EQ(lastState, EditorState::Play);
+
+    manager.TogglePause();
+    EXPECT_TRUE(manager.IsPaused());
+    manager.StepFrame();
+    EXPECT_TRUE(manager.IsStepRequested());
+    manager.Stop();
+    EXPECT_EQ(manager.GetState(), EditorState::Edit);
+    EXPECT_TRUE(manager.IsEditing());
+    EXPECT_EQ(manager.GetScene(), &editorScene);
+    EXPECT_EQ(manager.GetRuntimeScene(), nullptr);
+    EXPECT_FALSE(manager.IsStepRequested());
+    EXPECT_EQ(stateCalls, 5);
+    EXPECT_EQ(lastState, EditorState::Edit);
+    ASSERT_EQ(panelSwitches.size(), 2u);
+    EXPECT_EQ(panelSwitches[1], &editorScene);
+
+    manager.Stop();
+    EXPECT_EQ(stateCalls, 5);
+    EXPECT_EQ(panelSwitches.size(), 2u);
+    ASSERT_TRUE(manager.Play());
+    EXPECT_TRUE(manager.IsPlaying());
+    manager.Stop();
+    EXPECT_TRUE(manager.IsEditing());
+
+    // Destroying a manager mid-play tears down the runtime scene.
+    {
+        EditorSceneManager temporary;
+        temporary.SetEditorScene(&editorScene);
+        ASSERT_TRUE(temporary.Play());
+    }
 }
 
 } // namespace
