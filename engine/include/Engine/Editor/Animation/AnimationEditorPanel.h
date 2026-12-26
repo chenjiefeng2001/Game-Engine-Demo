@@ -112,6 +112,9 @@ namespace Engine {
         void OpenClip(const GUID& clipGuid);
         /** 从 AssetBrowser 双击 AnimStateMachine 时调用 */
         void OpenStateMachine(const GUID& smGuid);
+        bool HasActiveAsset() const { return m_HasActiveAsset; }
+        int GetClipCount() const { return static_cast<int>(m_Clips.size()); }
+        int GetCurrentClipIndex() const { return m_CurrentClipIndex; }
 
         // ── 播放控制 ──
         void SetPlayhead(float time) { m_Playhead = time; }

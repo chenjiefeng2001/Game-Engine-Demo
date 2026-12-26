@@ -506,6 +506,24 @@ namespace Engine {
         return true;
     }
 
+    bool AssetBrowserPanel::NotifyAssetOpen(const AssetBrowserEntry& entry) {
+        if (entry.isDirectory || !entry.guid.IsValid() ||
+            entry.physicalPath.empty() || !m_OnAssetOpen) {
+            return false;
+        }
+        m_OnAssetOpen(entry.guid, entry.physicalPath, entry.type);
+        return true;
+    }
+
+    void AssetBrowserPanel::OpenAssetEntry(const AssetBrowserEntry& entry) {
+        if (entry.isDirectory) {
+            NavigateTo(entry.virtualPath);
+            return;
+        }
+        if (NotifyAssetOpen(entry)) return;
+        OpenAssetExternally(entry.physicalPath);
+    }
+
     void AssetBrowserPanel::DrawAssetDragSource(const AssetBrowserEntry& entry,
                                                 const char* icon) {
         if (m_IsRenaming ||
@@ -730,7 +748,7 @@ namespace Engine {
         if (ImGui::IsItemHovered()) {
             if (!sel) dl->AddRectFilled(p0, p1, IM_COL32(70,70,70,100),6.0f);
             if (ImGui::IsMouseClicked(0)) { m_SelectedEntryIndex = index; m_SelectedGUID = entry.guid; if (m_OnAssetSelect) m_OnAssetSelect(entry.guid, entry.physicalPath); if (m_IsRenaming && m_RenamingGUID != entry.guid) m_IsRenaming = false; }
-            if (ImGui::IsMouseDoubleClicked(0)) { if (entry.isDirectory) NavigateTo(entry.virtualPath); else OpenAssetExternally(entry.physicalPath); }
+            if (ImGui::IsMouseDoubleClicked(0)) { OpenAssetEntry(entry); }
         }
 
         const char* icon = GetFileTypeIcon(entry.type, entry.isDirectory);
@@ -809,7 +827,7 @@ namespace Engine {
         bool isFav = IsFavorite(entry.guid); if (ImGui::MenuItem(isFav ? "[*] Unfavorite" : "[*] Favorite")) { ToggleFavorite(entry.guid); Refresh(); }
         if (ImGui::MenuItem("[Tags] Edit Tags")) m_ShowTagEditor = true;
         ImGui::Separator();
-        if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN " Open")) { if (entry.isDirectory) NavigateTo(entry.virtualPath); else OpenAssetExternally(entry.physicalPath); }
+        if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN " Open")) { OpenAssetEntry(entry); }
         if (ImGui::MenuItem(ICON_FA_EYE " Show in Explorer")) { std::system(("explorer /select,\"" + entry.physicalPath + "\"").c_str()); }
         if (ImGui::MenuItem(ICON_FA_GEAR " Import Settings...")) m_ShowImportSettings = true;
         if (!entry.isDirectory && ImGui::MenuItem(ICON_FA_CUBES " Show Dependencies")) m_ShowDependencyGraph = true;
@@ -1037,8 +1055,7 @@ namespace Engine {
                     m_SelectedEntryIndex = i;
                     m_SelectedGUID = entry.guid;
                     if (ImGui::IsMouseDoubleClicked(0)) {
-                        if (entry.isDirectory) NavigateTo(entry.virtualPath);
-                        else OpenAssetExternally(entry.physicalPath);
+                        OpenAssetEntry(entry);
                     } else if (m_OnAssetSelect) {
                         m_OnAssetSelect(entry.guid, entry.physicalPath);
                     }

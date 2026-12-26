@@ -38,6 +38,7 @@ namespace Animation {
     // 数据驱动接口
     // ══════════════════════════════════════════════════════════════
     void AnimationEditorPanel::OpenClip(const GUID& clipGuid) {
+        if (!clipGuid.IsValid()) return;
         m_ActiveAssetGUID  = clipGuid;
         m_HasActiveAsset   = true;
         m_CurrentMode      = AnimEditorMode::Clip;
@@ -50,17 +51,29 @@ namespace Animation {
 
         ENGINE_LOG_INFO("AnimEditor", "Opened Clip: {} ({})", virtPath, physPath);
 
-        // 创建缓存数据
-        AnimClipData clip;
-        clip.name = virtPath.empty() ? "Unnamed" : virtPath;
-        clip.guid = clipGuid.ToString();
-        clip.duration = 2.0f;
-        clip.fps = 30.0f;
-        m_Clips.push_back(clip);
-        m_CurrentClipIndex = (int)m_Clips.size() - 1;
-
-        // 同步到 CurveEditor
-        m_CurveEditor.SetDuration(clip.duration);
+        // 同一 GUID 重复打开时复用已有缓存，避免 AssetBrowser 双击堆积重复片段。
+        const std::string clipGuidString = clipGuid.ToString();
+        int existingIndex = -1;
+        for (size_t i = 0; i < m_Clips.size(); ++i) {
+            if (m_Clips[i].guid == clipGuidString) {
+                existingIndex = static_cast<int>(i);
+                break;
+            }
+        }
+        if (existingIndex >= 0) {
+            m_CurrentClipIndex = existingIndex;
+            m_CurveEditor.SetDuration(m_Clips[existingIndex].duration);
+        } else {
+            // 创建缓存数据
+            AnimClipData clip;
+            clip.name = virtPath.empty() ? "Unnamed" : virtPath;
+            clip.guid = clipGuidString;
+            clip.duration = 2.0f;
+            clip.fps = 30.0f;
+            m_Clips.push_back(clip);
+            m_CurrentClipIndex = static_cast<int>(m_Clips.size()) - 1;
+            m_CurveEditor.SetDuration(clip.duration);
+        }
 
         // 发布选中事件 → Inspector 面板显示该资产属性
         m_CurrentMode = AnimEditorMode::Clip;
@@ -68,6 +81,7 @@ namespace Animation {
     }
 
     void AnimationEditorPanel::OpenStateMachine(const GUID& smGuid) {
+        if (!smGuid.IsValid()) return;
         m_ActiveAssetGUID  = smGuid;
         m_HasActiveAsset   = true;
         m_CurrentMode      = AnimEditorMode::StateMachine;

@@ -37,6 +37,7 @@
 #include "Engine/DockspaceBuilder.h"
 #include "Engine/Editor/EditorDockspaceLayoutTools.h"
 #include "Engine/Editor/EditorPreferencesTools.h"
+#include "Engine/Editor/EditorAssetOpenTools.h"
 #include "Engine/Editor/MainMenuBar.h"
 #include "Engine/Core/GameObject/LightComponent.h"
 #include "Engine/Core/Scene/SceneManager.h"
@@ -6411,6 +6412,125 @@ TEST(MainMenuBar, PreferencesDraftPersistsSanitizedAndFailsClosed) {
     EXPECT_FALSE(bar.GetPreferencesStatus().empty());
 
     fs::remove_all(dir, ec);
+}
+
+TEST(EditorAssetOpenTools, RoutesAnimationClipsAndFallsBackExternally) {
+    using namespace Engine;
+
+    EXPECT_EQ(ResolveEditorAssetOpenRoute(AssetType::AnimationClip,
+                                          "assets/Run.anim"),
+              EditorAssetOpenRoute::AnimationClip);
+    EXPECT_EQ(ResolveEditorAssetOpenRoute(AssetType::AnimationClip, ""),
+              EditorAssetOpenRoute::AnimationClip);
+    EXPECT_EQ(ResolveEditorAssetOpenRoute(AssetType::Unknown, "assets/Idle.ANIM"),
+              EditorAssetOpenRoute::AnimationClip);
+    EXPECT_EQ(ResolveEditorAssetOpenRoute(AssetType::Unknown,
+                                          "C:\\assets\\walk.Anim"),
+              EditorAssetOpenRoute::AnimationClip);
+    EXPECT_EQ(ResolveEditorAssetOpenRoute(AssetType::Unknown, "assets/a.png"),
+              EditorAssetOpenRoute::External);
+    EXPECT_EQ(ResolveEditorAssetOpenRoute(AssetType::Unknown, ""),
+              EditorAssetOpenRoute::External);
+    EXPECT_EQ(ResolveEditorAssetOpenRoute(AssetType::Unknown, ".anim"),
+              EditorAssetOpenRoute::External);
+    // 已知类型优先于扩展名：错误标注为 Material 的 .anim 不强行路由到动画编辑器。
+    EXPECT_EQ(ResolveEditorAssetOpenRoute(AssetType::Material, "assets/a.anim"),
+              EditorAssetOpenRoute::External);
+
+    EXPECT_FALSE(IsInternalEditorAssetOpenRoute(EditorAssetOpenRoute::External));
+    EXPECT_TRUE(IsInternalEditorAssetOpenRoute(EditorAssetOpenRoute::AnimationClip));
+    EXPECT_TRUE(EndsWithAnimExtension("x.anim"));
+    EXPECT_FALSE(EndsWithAnimExtension("x.anim2"));
+    EXPECT_FALSE(EndsWithAnimExtension("xani"));
+}
+
+TEST(AssetBrowserPanel, NotifiesAssetOpenCallbackAndFailsClosed) {
+    using namespace Engine;
+
+    AssetBrowserPanel panel;
+    AssetBrowserEntry file;
+    file.guid = GUID::Generate();
+    file.displayName = "Run.anim";
+    file.virtualPath = "Assets/Run.anim";
+    file.physicalPath = "assets/Run.anim";
+    file.type = AssetType::AnimationClip;
+    file.isDirectory = false;
+
+    // 未注册回调时失败关闭，由调用方回退外部打开。
+    EXPECT_FALSE(panel.NotifyAssetOpen(file));
+
+    int calls = 0;
+    GUID seenGuid;
+    std::string seenPath;
+    AssetType seenType = AssetType::Unknown;
+    panel.SetAssetOpenCallback(
+        [&](const GUID& guid, const std::string& path, AssetType type) {
+            ++calls;
+            seenGuid = guid;
+            seenPath = path;
+            seenType = type;
+        });
+    EXPECT_TRUE(panel.NotifyAssetOpen(file));
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(seenGuid, file.guid);
+    EXPECT_EQ(seenPath, file.physicalPath);
+    EXPECT_EQ(seenType, AssetType::AnimationClip);
+
+    AssetBrowserEntry dir = file;
+    dir.isDirectory = true;
+    EXPECT_FALSE(panel.NotifyAssetOpen(dir));
+    EXPECT_EQ(calls, 1);
+
+    AssetBrowserEntry blank = file;
+    blank.physicalPath.clear();
+    EXPECT_FALSE(panel.NotifyAssetOpen(blank));
+    EXPECT_EQ(calls, 1);
+
+    AssetBrowserEntry noGuid = file;
+    noGuid.guid = GUID{};
+    EXPECT_FALSE(panel.NotifyAssetOpen(noGuid));
+    EXPECT_EQ(calls, 1);
+
+    panel.SetAssetOpenCallback(nullptr);
+    EXPECT_FALSE(panel.NotifyAssetOpen(file));
+    EXPECT_EQ(calls, 1);
+}
+
+TEST(AnimationEditorPanel, OpenClipDeduplicatesByGuidAndRejectsInvalidGuid) {
+    using namespace Engine::Animation;
+    using Engine::GUID;
+
+    AnimationEditorPanel panel;
+    EXPECT_FALSE(panel.HasActiveAsset());
+    EXPECT_EQ(panel.GetClipCount(), 0);
+    EXPECT_EQ(panel.GetCurrentClipIndex(), -1);
+
+    panel.OpenClip(GUID{});
+    EXPECT_FALSE(panel.HasActiveAsset());
+    EXPECT_EQ(panel.GetClipCount(), 0);
+
+    const GUID clipA = GUID::Generate();
+    const GUID clipB = GUID::Generate();
+    panel.OpenClip(clipA);
+    EXPECT_TRUE(panel.HasActiveAsset());
+    EXPECT_EQ(panel.GetClipCount(), 1);
+    EXPECT_EQ(panel.GetCurrentClipIndex(), 0);
+
+    panel.OpenClip(clipA);
+    EXPECT_EQ(panel.GetClipCount(), 1);
+    EXPECT_EQ(panel.GetCurrentClipIndex(), 0);
+
+    panel.OpenClip(clipB);
+    EXPECT_EQ(panel.GetClipCount(), 2);
+    EXPECT_EQ(panel.GetCurrentClipIndex(), 1);
+
+    panel.OpenClip(clipA);
+    EXPECT_EQ(panel.GetClipCount(), 2);
+    EXPECT_EQ(panel.GetCurrentClipIndex(), 0);
+
+    panel.OpenStateMachine(GUID{});
+    EXPECT_EQ(panel.GetClipCount(), 2);
+    EXPECT_EQ(panel.GetCurrentClipIndex(), 0);
 }
 
 } // namespace
