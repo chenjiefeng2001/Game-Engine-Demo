@@ -32,6 +32,8 @@
 #include "Engine/Editor/SceneViewerPanel.h"
 #include "Engine/Editor/ShaderGraph/ShaderGraphLayoutTools.h"
 #include "Engine/Editor/UndoSystem.h"
+#include "Engine/DockspaceBuilder.h"
+#include "Engine/Editor/EditorDockspaceLayoutTools.h"
 #include "Engine/Core/GameObject/LightComponent.h"
 #include "Engine/Core/Scene/SceneManager.h"
 
@@ -5856,6 +5858,170 @@ TEST(ProfilerPanel, ClampsModuleSelectionAndTogglesFlameGraph) {
     EXPECT_FALSE(panel.IsVisible());
     panel.ToggleVisibility();
     EXPECT_TRUE(panel.IsVisible());
+}
+
+TEST(EditorDockspaceLayoutTools, SplitsCanonicalZonesWithoutGapsOrOverlap) {
+    using namespace Engine;
+
+    const EditorDockspaceLayout layout =
+        ComputeEditorDockspaceLayout(1000.0f, 400.0f, 0.25f, 0.25f, 0.2f, 0.5f);
+    EXPECT_TRUE(layout.valid);
+    EXPECT_FLOAT_EQ(layout.bounds.width, 1000.0f);
+    EXPECT_FLOAT_EQ(layout.bounds.height, 400.0f);
+
+    // 区域枚举顺序即数组下标顺序，Find 依赖这一点。
+    for (int i = 0; i < kEditorZoneCount; ++i) {
+        EXPECT_EQ(layout.zones[i].zone, static_cast<EditorDockZone>(i));
+    }
+
+    const auto* bottom = layout.Find(EditorDockZone::Bottom);
+    const auto* left = layout.Find(EditorDockZone::Left);
+    const auto* center = layout.Find(EditorDockZone::Center);
+    const auto* rightTop = layout.Find(EditorDockZone::RightTop);
+    const auto* rightBottom = layout.Find(EditorDockZone::RightBottom);
+    ASSERT_NE(bottom, nullptr);
+    ASSERT_NE(left, nullptr);
+    ASSERT_NE(center, nullptr);
+    ASSERT_NE(rightTop, nullptr);
+    ASSERT_NE(rightBottom, nullptr);
+
+    // Bottom 先切满宽：400 × 0.25 = 100，占据 y=300..400。
+    EXPECT_FLOAT_EQ(bottom->x, 0.0f);
+    EXPECT_FLOAT_EQ(bottom->y, 300.0f);
+    EXPECT_FLOAT_EQ(bottom->width, 1000.0f);
+    EXPECT_FLOAT_EQ(bottom->height, 100.0f);
+
+    // Right 切走剩下的 25%：1000 × 0.25 = 250，起点 x=750。
+    EXPECT_FLOAT_EQ(rightTop->x, 750.0f);
+    EXPECT_FLOAT_EQ(rightTop->width, 250.0f);
+    EXPECT_FLOAT_EQ(rightBottom->x, 750.0f);
+    EXPECT_EQ(rightTop->y, 0.0f);
+    EXPECT_FLOAT_EQ(rightTop->height, 150.0f);
+    EXPECT_FLOAT_EQ(rightBottom->y, 150.0f);
+    EXPECT_FLOAT_EQ(rightBottom->height, 150.0f);
+
+    // Left 只对剩余宽度 750 取 20%：150；Center 拿余量 600。
+    EXPECT_FLOAT_EQ(left->x, 0.0f);
+    EXPECT_FLOAT_EQ(left->width, 150.0f);
+    EXPECT_FLOAT_EQ(left->height, 300.0f);
+    EXPECT_FLOAT_EQ(center->x, 150.0f);
+    EXPECT_FLOAT_EQ(center->width, 600.0f);
+    EXPECT_FLOAT_EQ(center->height, 300.0f);
+
+    // 各区域必须彼此相邻：拼起来正好等于 bounds 面积。
+    EXPECT_FLOAT_EQ(layout.CoveredArea(), layout.bounds.Area());
+    EXPECT_FLOAT_EQ(left->x + left->width, center->x);
+    EXPECT_FLOAT_EQ(center->x + center->width, rightTop->x);
+    EXPECT_FLOAT_EQ(center->y + center->height, bottom->y);
+    EXPECT_FLOAT_EQ(rightTop->y + rightTop->height, rightBottom->y);
+
+    // 两两不得重叠（仅共享边界不算重叠）。
+    for (int i = 0; i < kEditorZoneCount; ++i) {
+        for (int j = i + 1; j < kEditorZoneCount; ++j) {
+            EXPECT_FALSE(EditorDockspaceRectsOverlap(layout.zones[i].rect,
+                                                    layout.zones[j].rect));
+        }
+    }
+    EXPECT_FALSE(EditorDockspaceRectsOverlap(
+        *left, EditorDockspaceRect{left->x + left->width, 0.0f, 5.0f, 5.0f}));
+    EXPECT_FALSE(EditorDockspaceRectsOverlap(*left, EditorDockspaceRect{}));
+    EXPECT_TRUE(EditorDockspaceRectsOverlap(
+        *left, EditorDockspaceRect{left->width - 1.0f, 1.0f, 10.0f, 10.0f}));
+
+    // 默认比例下同一切分仍需成立（与 EditorLayoutSpec 的真实常量绑定）。
+    const EditorDockspaceLayout defaults =
+        ComputeEditorDockspaceLayout(1600.0f, 900.0f);
+    EXPECT_TRUE(defaults.valid);
+    EXPECT_EQ(defaults.zones[0].zone, EditorDockZone::Left);
+    EXPECT_NEAR(defaults.CoveredArea(), 1600.0f * 900.0f, 0.5f);
+    EXPECT_NEAR(defaults.Find(EditorDockZone::Bottom)->height,
+                900.0f * kLayoutBottomFraction, 0.01f);
+}
+
+TEST(EditorDockspaceLayoutTools, RejectsInvalidInputFailClosed) {
+    using namespace Engine;
+
+    const EditorDockspaceLayout zeroWidth = ComputeEditorDockspaceLayout(0.0f, 400.0f);
+    EXPECT_FALSE(zeroWidth.valid);
+    EXPECT_EQ(zeroWidth.Find(EditorDockZone::Center), nullptr);
+    EXPECT_FLOAT_EQ(zeroWidth.CoveredArea(), 0.0f);
+    for (int i = 0; i < kEditorZoneCount; ++i) EXPECT_TRUE(zeroWidth.zones[i].rect.IsEmpty());
+
+    EXPECT_FALSE(ComputeEditorDockspaceLayout(-100.0f, 400.0f).valid);
+    EXPECT_FALSE(ComputeEditorDockspaceLayout(1000.0f, 0.0f).valid);
+    EXPECT_FALSE(ComputeEditorDockspaceLayout(
+                     std::numeric_limits<float>::quiet_NaN(), 400.0f).valid);
+    EXPECT_FALSE(ComputeEditorDockspaceLayout(
+                     1000.0f, std::numeric_limits<float>::infinity()).valid);
+
+    // 任一比例越界都要整体拒绝，而不是切出一个零面积区域。
+    EXPECT_FALSE(ComputeEditorDockspaceLayout(1000.0f, 400.0f, 0.0f).valid);
+    EXPECT_FALSE(ComputeEditorDockspaceLayout(1000.0f, 400.0f, 1.0f).valid);
+    EXPECT_FALSE(ComputeEditorDockspaceLayout(1000.0f, 400.0f, -0.5f).valid);
+    EXPECT_FALSE(ComputeEditorDockspaceLayout(
+                     1000.0f, 400.0f, std::numeric_limits<float>::quiet_NaN()).valid);
+    EXPECT_FALSE(ComputeEditorDockspaceLayout(1000.0f, 400.0f, 0.25f, 1.5f).valid);
+    EXPECT_FALSE(ComputeEditorDockspaceLayout(1000.0f, 400.0f, 0.25f, 0.25f, 0.0f).valid);
+    EXPECT_FALSE(ComputeEditorDockspaceLayout(1000.0f, 400.0f, 0.25f, 0.25f, 0.2f, 1.0f)
+                     .valid);
+    EXPECT_FALSE(ComputeEditorDockspaceLayout(
+                     1000.0f, 400.0f, 0.25f, 0.25f, 0.2f, std::numeric_limits<float>::infinity())
+                     .valid);
+
+    // 极窄但合法的区域仍应算出正面积（不做人为下限，交由调用方判断可用性）。
+    EXPECT_TRUE(IsValidEditorDockspaceExtent(1.0f, 1.0f));
+    EXPECT_FALSE(IsValidEditorDockspaceExtent(0.0f, 1.0f));
+    EXPECT_TRUE(IsValidEditorDockFraction(0.01f));
+    EXPECT_FALSE(IsValidEditorDockFraction(0.0f));
+    EXPECT_FALSE(IsValidEditorDockFraction(1.0f));
+
+    // 越界枚举值钳制到 Center，避免数组越界写入。
+    EXPECT_EQ(EditorDockZoneIndex(EditorDockZone::Left), 0);
+    EXPECT_EQ(EditorDockZoneIndex(EditorDockZone::RightBottom), kEditorZoneCount - 1);
+    EXPECT_EQ(EditorDockZoneIndex(static_cast<EditorDockZone>(200)),
+              EditorDockZoneIndex(EditorDockZone::Center));
+
+    // 标题解析：未登记/空/null 返回 false，且不写 out 参数。
+    EditorDockZone zone = EditorDockZone::Center;
+    EXPECT_TRUE(ResolveEditorDockZone("Inspector", &zone));
+    EXPECT_EQ(zone, EditorDockZone::RightTop);
+    EXPECT_TRUE(ResolveEditorDockZone("Viewport", &zone));
+    EXPECT_EQ(zone, EditorDockZone::Center);
+    EXPECT_TRUE(ResolveEditorDockZone("Console", nullptr));
+
+    zone = EditorDockZone::Center;
+    EXPECT_FALSE(ResolveEditorDockZone("No Such Window", &zone));
+    EXPECT_EQ(zone, EditorDockZone::Center);
+    EXPECT_FALSE(ResolveEditorDockZone("", &zone));
+    EXPECT_FALSE(ResolveEditorDockZone(nullptr, &zone));
+
+    // 登记表里每个窗口都应解析回自己声明的区域。
+    for (size_t i = 0; i < kEditorDockEntryCount; ++i) {
+        EditorDockZone resolved = EditorDockZone::Center;
+        ASSERT_TRUE(ResolveEditorDockZone(kEditorDockEntries[i].WindowTitle, &resolved));
+        EXPECT_EQ(resolved, kEditorDockEntries[i].Zone);
+    }
+}
+
+TEST(DockspaceBuilder, StartsUnappliedAndExposesDockCount) {
+    using namespace Engine;
+
+    DockspaceBuilder builder;
+    // 未 Begin() 之前既不能声称布局已建，也不能报告停靠了窗口。
+    EXPECT_FALSE(builder.IsLayoutInitialized());
+    EXPECT_FALSE(builder.IsLayoutApplied());
+    EXPECT_EQ(builder.GetDockedWindowCount(), 0u);
+
+    builder.ResetLayout();
+    EXPECT_FALSE(builder.IsLayoutInitialized());
+    EXPECT_EQ(builder.GetDockedWindowCount(), 0u);
+
+    // 登记表中的每个标题都必须能落进合法区域下标，否则会被静默丢弃。
+    for (size_t i = 0; i < kEditorDockEntryCount; ++i) {
+        const int index = EditorDockZoneIndex(kEditorDockEntries[i].Zone);
+        ASSERT_GE(index, 0);
+        ASSERT_LT(index, kEditorZoneCount);
+    }
 }
 
 } // namespace
