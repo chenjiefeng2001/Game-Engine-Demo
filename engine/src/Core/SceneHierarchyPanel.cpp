@@ -8,6 +8,7 @@
 #include "Engine/Core/Log.h"
 #include "Engine/Core/EventBus.h"
 #include "Engine/Editor/IconsFontAwesome6.h"
+#include "Engine/Editor/EditorHierarchyTools.h"
 #include "Engine/Editor/UndoSystem.h"
 #include <functional>
 
@@ -51,12 +52,14 @@ namespace Engine {
         : m_Scene(scene) { m_SearchBuffer[0] = '\0'; }
 
     SceneHierarchyPanel::~SceneHierarchyPanel() {
-        // 引擎销毁前取消事件订阅 — SubscriptionHandle 析构时自动取消
+        m_SelectionSubscription.Unsubscribe();
     }
 
     void SceneHierarchyPanel::Init() {
-        // 【核心解耦】：监听来自 Viewport 的拾取事件，同步树面板选中状态
-        EventBus::Subscribe<EntitySelectedEvent>(
+        // 【核心解耦】：监听来自 Viewport 的拾取事件，同步树面板选中状态。
+        // 保存 SubscriptionHandle：重复 Init 会先取消旧订阅，面板析构时
+        // 自动取消，避免悬空 this 回调。
+        m_SelectionSubscription = EventBus::Subscribe<EntitySelectedEvent>(
             [this](const EntitySelectedEvent& e) {
                 SetSelected(e.Entity);
             }
@@ -71,7 +74,9 @@ namespace Engine {
         m_FlatRows.clear();
         m_HiddenObjects.clear();
         m_LockedObjects.clear();
+        m_NodeData.clear();
         m_MultiSelected.clear();
+        m_MultiSelectActive = false;
     }
 
     void SceneHierarchyPanel::SetSelected(GameObject* obj) {
@@ -281,7 +286,7 @@ namespace Engine {
         ImGui::EndChild();
 
         const int selectedCount =
-            static_cast<int>(m_MultiSelected.size()) + (m_Selected ? 1 : 0);
+            static_cast<int>(GetSelectedObjects().size());
         ImGui::TextDisabled("%d rows · %d selected",
                             static_cast<int>(m_FlatRows.size()), selectedCount);
 
@@ -386,9 +391,7 @@ namespace Engine {
 
             if (ImGui::Selectable(label.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick)) {
                 if (ImGui::GetIO().KeyCtrl) {
-                    if (m_MultiSelected.count(obj)) m_MultiSelected.erase(obj);
-                    else m_MultiSelected.insert(obj);
-                    m_MultiSelectActive = !m_MultiSelected.empty();
+                    ToggleObjectSelection(obj);
                 } else {
                     SetSelected(obj);
                 }
@@ -402,6 +405,18 @@ namespace Engine {
                     m_RenameBuffer[sizeof(m_RenameBuffer) - 1] = '\0';
                     m_RenameFocusPending = true;
                 }
+            }
+
+            const uint32 colorTag = GetObjectColorTag(obj);
+            if (colorTag != 0) {
+                const EditorHierarchyColor color =
+                    EditorHierarchyColorTagColor(colorTag);
+                const ImVec2 rowMin = ImGui::GetItemRectMin();
+                const ImVec2 rowMax = ImGui::GetItemRectMax();
+                ImGui::GetWindowDrawList()->AddRectFilled(
+                    ImVec2(rowMin.x, rowMin.y + 2.0f),
+                    ImVec2(rowMin.x + 3.0f, rowMax.y - 2.0f),
+                    IM_COL32(color.r, color.g, color.b, color.a), 1.0f);
             }
 
             if (!locked && m_Selected == obj && ImGui::IsKeyPressed(ImGuiKey_F2) && m_RenamingNodeId == 0) {
@@ -531,6 +546,29 @@ namespace Engine {
             SetObjectLocked(obj, !IsObjectLocked(obj));
         }
 
+        if (ImGui::BeginMenu("Color Tag")) {
+            const uint32 currentTag = GetObjectColorTag(obj);
+            if (ImGui::MenuItem("None", nullptr, currentTag == 0)) {
+                SetObjectColorTag(obj, 0);
+            }
+            for (uint32 tag = 1; tag <= kEditorHierarchyColorTagCount; ++tag) {
+                const EditorHierarchyColor color =
+                    EditorHierarchyColorTagColor(tag);
+                char label[64];
+                std::snprintf(label, sizeof(label), "%s##colorTag%u",
+                              EditorHierarchyColorTagName(tag), tag);
+                ImGui::PushStyleColor(
+                    ImGuiCol_Text,
+                    ImVec4(color.r / 255.0f, color.g / 255.0f,
+                           color.b / 255.0f, 1.0f));
+                if (ImGui::MenuItem(label, nullptr, currentTag == tag)) {
+                    SetObjectColorTag(obj, tag);
+                }
+                ImGui::PopStyleColor();
+            }
+            ImGui::EndMenu();
+        }
+
         ImGui::Separator();
         const bool hidden = m_HiddenObjects.count(obj->GetID()) > 0;
         if (ImGui::MenuItem(hidden ? "Show in Outliner" : "Hide in Outliner")) {
@@ -561,6 +599,48 @@ namespace Engine {
         for (GameObject* ancestor = parent; ancestor; ancestor = ancestor->GetParent())
             if (ancestor == child) return false;
         return true;
+    }
+
+    bool SceneHierarchyPanel::IsObjectInScene(const GameObject* obj) const {
+        return obj && m_Scene && m_Scene->FindByID(obj->GetID()) == obj;
+    }
+
+    std::vector<GameObject*> SceneHierarchyPanel::GetSelectedObjects() const {
+        std::vector<GameObject*> result;
+        auto addUnique = [&](GameObject* obj) {
+            if (!IsObjectInScene(obj)) return;
+            if (std::find(result.begin(), result.end(), obj) != result.end())
+                return;
+            result.push_back(obj);
+        };
+        addUnique(m_Selected);
+        for (GameObject* obj : m_MultiSelected) addUnique(obj);
+        return result;
+    }
+
+    void SceneHierarchyPanel::ToggleObjectSelection(GameObject* obj) {
+        if (!IsObjectInScene(obj)) return;
+        if (obj == m_Selected) return;
+        if (m_MultiSelected.count(obj)) m_MultiSelected.erase(obj);
+        else m_MultiSelected.insert(obj);
+        m_MultiSelectActive = !m_MultiSelected.empty();
+    }
+
+    bool SceneHierarchyPanel::SetObjectColorTag(GameObject* obj,
+                                                uint32 colorTag) {
+        if (!IsObjectInScene(obj) ||
+            !IsValidEditorHierarchyColorTag(colorTag))
+            return false;
+        if (colorTag == 0) m_NodeData.erase(obj->GetID());
+        else m_NodeData[obj->GetID()] = colorTag;
+        return true;
+    }
+
+    uint32 SceneHierarchyPanel::GetObjectColorTag(
+        const GameObject* obj) const {
+        if (!IsObjectInScene(obj)) return 0;
+        const auto it = m_NodeData.find(obj->GetID());
+        return it == m_NodeData.end() ? 0 : it->second;
     }
 
     bool SceneHierarchyPanel::SetObjectLocked(GameObject* obj, bool locked) {
@@ -725,6 +805,7 @@ namespace Engine {
         m_Expanded.erase(id);
         m_HiddenObjects.erase(id);
         m_LockedObjects.erase(id);
+        m_NodeData.erase(id);
 
         if (command) m_UndoStack->PushCommand(std::move(command));
         return true;
