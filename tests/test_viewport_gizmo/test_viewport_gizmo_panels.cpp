@@ -10,6 +10,8 @@
 #include "Engine/Editor/EditorContentBrowserTools.h"
 #include "Engine/Editor/EditorProfilerTools.h"
 #include "Engine/Editor/EditorStatusBarTools.h"
+#include "Engine/Editor/EditorInspectorTools.h"
+#include "Engine/InspectorPanel.h"
 #include "Engine/Editor/ProfilerPanel.h"
 #include "Engine/Editor/StatusBar.h"
 #include "Engine/Editor/DependencyTracker.h"
@@ -4432,6 +4434,98 @@ TEST(StatusBar, RejectsInvalidTasksAndDeduplicatesByName) {
     bar.ShowNotification("");
     bar.ShowNotification("   ");
     bar.UpdateNotifications(0.016f);
+}
+
+TEST(EditorInspectorTools, FiltersTokensAndRespectsLock) {
+    using namespace Engine;
+    EXPECT_TRUE(IsInspectorEditingAllowed(false));
+    EXPECT_FALSE(IsInspectorEditingAllowed(true));
+
+    EXPECT_TRUE(InspectorTextMatchesFilter("Mesh Renderer", "", false));
+    EXPECT_TRUE(InspectorTextMatchesFilter("Mesh Renderer", " \t\n", false));
+    EXPECT_TRUE(InspectorTextMatchesFilter("Mesh Renderer", "mesh render", false));
+    EXPECT_TRUE(InspectorTextMatchesFilter("Mesh Renderer", "  RENDER  ", false));
+    EXPECT_FALSE(InspectorTextMatchesFilter("Mesh Renderer", "mesh physics", false));
+    EXPECT_TRUE(InspectorTextMatchesFilter("Mesh Renderer",
+                                           "Mesh Renderer", true));
+    EXPECT_FALSE(InspectorTextMatchesFilter("mesh renderer",
+                                            "Mesh Renderer", true));
+    EXPECT_FALSE(InspectorTextMatchesFilter("Physics", "mesh", true));
+
+    EXPECT_TRUE(IsInspectorComponentVisible("Physics", false, "", false, true));
+    EXPECT_FALSE(IsInspectorComponentVisible("Physics", false, "", false, false));
+    EXPECT_FALSE(IsInspectorComponentVisible("Physics", true, "mesh", false, true));
+    EXPECT_TRUE(IsInspectorComponentVisible("Physics", true, "PHYS", false, true));
+    EXPECT_TRUE(IsInspectorComponentVisible("Physics", false, "phys", false, true));
+}
+
+TEST(InspectorPanel, LockFilterAndUndoSnapshotRestoreState) {
+    using namespace Engine;
+    std::string previousScene = UndoManager::Get().GetActiveScene();
+    UndoManager::Get().SetActiveScene("");
+    struct UndoReset {
+        std::string previousScene;
+        ~UndoReset() {
+            UndoManager::Get().SetObjectResolver(nullptr);
+            UndoManager::Get().GetGlobalStack().Clear();
+            UndoManager::Get().SetActiveScene(previousScene);
+        }
+    } reset{previousScene};
+    UndoManager::Get().GetGlobalStack().Clear();
+
+    GameObject hero("Hero");
+    GameObject other("Other");
+    UndoManager::Get().SetObjectResolver([&](uint64 id) -> GameObject* {
+        if (id == hero.GetID()) return &hero;
+        if (id == other.GetID()) return &other;
+        return nullptr;
+    });
+
+    InspectorPanel panel;
+    panel.SetTarget(&hero);
+    EXPECT_EQ(panel.GetTarget(), &hero);
+    panel.SetLocked(true);
+    EXPECT_TRUE(panel.IsLocked());
+    panel.SetTarget(&other);
+    EXPECT_EQ(panel.GetTarget(), &hero);
+    panel.SetMultiTarget({ &other });
+    EXPECT_EQ(panel.GetTarget(), &hero);
+    panel.SetLocked(false);
+    panel.SetMultiTarget({ &other });
+    EXPECT_EQ(panel.GetTarget(), &other);
+    panel.SetTarget(&hero);
+    EXPECT_EQ(panel.GetTarget(), &hero);
+
+    panel.SetSearchFilter("Mesh");
+    EXPECT_EQ(panel.GetFilter().searchText, "Mesh");
+    EXPECT_FALSE(panel.GetFilter().matchCase);
+    EXPECT_TRUE(panel.GetFilter().showDisabled);
+    panel.SetSearchFilter("");
+
+    panel.SetUndoCallback([&](GameObject* obj) {
+        if (obj) panel.FlushUndoFromSnapshot(obj);
+    });
+    panel.FlushUndoFromSnapshot(&hero);
+    hero.SetName("HeroRenamed");
+    hero.SetActive(false);
+    hero.GetTransform().SetPosition(1.0f, 2.0f, 3.0f);
+    panel.FlushUndoFromSnapshot(&hero);
+    auto& stack = UndoManager::Get().GetGlobalStack();
+    ASSERT_EQ(stack.GetUndoCount(), 1u);
+    EXPECT_EQ(stack.GetUndoDescription(), "Modify HeroRenamed.Transform");
+    ASSERT_TRUE(stack.Undo());
+    EXPECT_EQ(hero.GetName(), "Hero");
+    EXPECT_TRUE(hero.IsActive());
+    EXPECT_FLOAT_EQ(hero.GetTransform().GetPosition().x, 0.0f);
+    EXPECT_FLOAT_EQ(hero.GetTransform().GetPosition().y, 0.0f);
+    EXPECT_FLOAT_EQ(hero.GetTransform().GetPosition().z, 0.0f);
+    ASSERT_TRUE(stack.Redo());
+    EXPECT_EQ(hero.GetName(), "HeroRenamed");
+    EXPECT_FALSE(hero.IsActive());
+    EXPECT_FLOAT_EQ(hero.GetTransform().GetPosition().x, 1.0f);
+    EXPECT_FLOAT_EQ(hero.GetTransform().GetPosition().y, 2.0f);
+    EXPECT_FLOAT_EQ(hero.GetTransform().GetPosition().z, 3.0f);
+    panel.FlushUndoFromSnapshot(nullptr);
 }
 
 } // namespace
