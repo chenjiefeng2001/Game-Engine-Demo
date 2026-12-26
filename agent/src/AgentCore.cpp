@@ -65,6 +65,24 @@ uint64_t AgentSession::RecordAudit(const char* action, int32_t status) {
     record.action = action ? action : "";
     m_Audit.push_back(std::move(record));
     while (m_Audit.size() > kAgentAuditCapacity) m_Audit.pop_front();
+
+    const AgentDeterministicStepController& stepper =
+        m_Branch.Working().stepper;
+    AgentTraceRecord trace;
+    trace.sequence = m_NextTraceSequence++;
+    trace.kind = static_cast<uint8_t>(AgentTraceRecordKind::Action);
+    trace.status = status;
+    trace.frameIndex = stepper.FrameIndex();
+    trace.seed = stepper.Seed();
+    trace.fixedDt = stepper.FixedDt();
+    trace.stateHash = stepper.StateHash();
+    trace.action = action ? action : "";
+    trace.actorTag = m_ActorTag;
+    trace.detail.clear();
+    m_Trace.push_back(std::move(trace));
+    if (m_Trace.size() > kAgentTraceMaxRecords) {
+        m_Trace.erase(m_Trace.begin());
+    }
     return m_Audit.back().sequence;
 }
 

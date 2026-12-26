@@ -101,6 +101,8 @@ const char* DefaultMessageFor(int32_t status) {
         case ENGINE_AGENT_ERR_NOT_SUPPORTED: return "not supported";
         case ENGINE_AGENT_ERR_RUNTIME_EXCEPTION:
             return "native runtime exception";
+        case ENGINE_AGENT_ERR_REPLAY_MISMATCH:
+            return "deterministic replay mismatch";
         default: return "operation rejected";
     }
 }
@@ -842,4 +844,51 @@ ENGINE_AGENT_API int32_t EngineAgent_RecordPassTiming(
                               return s->RecordPassTiming(
                                   pass_name, is_gpu == 1, milliseconds);
                           });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_GetTraceCount(
+    EngineAgentSessionHandle handle) {
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        return static_cast<int32_t>(session->Trace().size());
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_ExportTraceJsonl(
+    EngineAgentSessionHandle handle, char* out, int32_t cap) {
+    if (!out || cap <= 0) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        std::string jsonl;
+        if (!engine_agent::SerializeAgentTraceToJsonl(session->Trace(), jsonl))
+            return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+        if (jsonl.size() + 1 > static_cast<size_t>(cap))
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        std::memcpy(out, jsonl.data(), jsonl.size());
+        out[jsonl.size()] = '\0';
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_ReplayStepperTraceJsonl(
+    const char* jsonl, uint64_t* out_final_hash) {
+    if (!jsonl || !out_final_hash) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    try {
+        std::vector<engine_agent::AgentTraceRecord> records;
+        if (!engine_agent::ParseAgentTraceFromJsonl(jsonl, records))
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        uint64_t finalHash = 0;
+        if (!engine_agent::ReplayAgentStepperTrace(records, finalHash))
+            return ENGINE_AGENT_ERR_REPLAY_MISMATCH;
+        *out_final_hash = finalHash;
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
 }

@@ -6,6 +6,7 @@
 #include "engine_agent/AgentDeterministicStep.h"
 #include "engine_agent/AgentBranchSandbox.h"
 #include "engine_agent/AgentDiffSummary.h"
+#include "engine_agent/AgentTrace.h"
 #include "engine_agent/capi.h"
 #include "Engine/Editor/UndoSystem.h"
 
@@ -146,7 +147,7 @@ static_assert(offsetof(EngineAgentPassTimingInfo, pass_name) == 16);
 
 TEST(EngineAgentAbi, VersionLayoutAndCreateDescFailClosed) {
     EXPECT_EQ(EngineAgent_GetAbiVersion(), ENGINE_AGENT_ABI_VERSION);
-    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 5);
+    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 6);
     EXPECT_EQ(engine_agent_c_abi_error_info_size(), 336);
     EXPECT_EQ(engine_agent_c_abi_create_desc_size(), 80);
     EXPECT_EQ(engine_agent_c_abi_entity_handle_size(), 8);
@@ -1517,6 +1518,184 @@ TEST(EngineAgentCapi, DiffSummaryTracksMutationsPassTimingAndBranchRollback) {
     EXPECT_EQ(EngineAgent_GetDiffPassTimingInfo(session, 0, &passInfo),
               ENGINE_AGENT_ERR_INVALID_HANDLE);
     Engine::UndoManager::Get().GetGlobalStack().Clear();
+}
+
+TEST(EngineAgentTrace, JsonlRoundTripAndReplayFailClosed) {
+    AgentDeterministicStepController stepper;
+    ASSERT_TRUE(stepper.Configure(42u, 0.01f));
+    const uint64_t configureHash = stepper.StateHash();
+
+    AgentTraceRecord configure;
+    configure.sequence = 1;
+    configure.kind = static_cast<uint8_t>(AgentTraceRecordKind::Action);
+    configure.status = ENGINE_AGENT_OK;
+    configure.seed = 42u;
+    configure.fixedDt = 0.01f;
+    configure.stateHash = configureHash;
+    configure.action = "configure_stepper";
+    configure.actorTag = "agent:trace";
+
+    ASSERT_TRUE(stepper.AdvanceFrames(3));
+    AgentTraceRecord step;
+    step.sequence = 2;
+    step.kind = static_cast<uint8_t>(AgentTraceRecordKind::Action);
+    step.status = ENGINE_AGENT_OK;
+    step.frameIndex = 3;
+    step.seed = 42u;
+    step.fixedDt = 0.01f;
+    step.stateHash = stepper.StateHash();
+    step.action = "step_frames";
+    step.actorTag = "agent:trace";
+
+    AgentTraceRecord ignoredAction;
+    ignoredAction.sequence = 3;
+    ignoredAction.kind =
+        static_cast<uint8_t>(AgentTraceRecordKind::Action);
+    ignoredAction.status = ENGINE_AGENT_ERR_PERMISSION_DENIED;
+    ignoredAction.action = "create_entity";
+    ignoredAction.actorTag = "agent:trace";
+
+    std::vector<AgentTraceRecord> trace = {configure, step, ignoredAction};
+    std::string jsonl;
+    ASSERT_TRUE(SerializeAgentTraceToJsonl(trace, jsonl));
+    EXPECT_NE(jsonl.find("configure_stepper"), std::string::npos);
+    EXPECT_NE(jsonl.find("step_frames"), std::string::npos);
+
+    std::vector<AgentTraceRecord> parsed;
+    ASSERT_TRUE(ParseAgentTraceFromJsonl(jsonl, parsed));
+    ASSERT_EQ(parsed.size(), 3u);
+    EXPECT_EQ(parsed[0].action, "configure_stepper");
+    EXPECT_EQ(parsed[1].frameIndex, 3u);
+    EXPECT_EQ(parsed[1].stateHash, step.stateHash);
+    EXPECT_STREQ(parsed[2].action.c_str(), "create_entity");
+
+    uint64_t finalHash = 0;
+    ASSERT_TRUE(ReplayAgentStepperTrace(parsed, finalHash));
+    EXPECT_EQ(finalHash, stepper.StateHash());
+
+    // 篡改任意记录的 state_hash 导致回放失败。
+    std::vector<AgentTraceRecord> tampered = parsed;
+    tampered[1].stateHash ^= 1u;
+    uint64_t dummyHash = 0;
+    EXPECT_FALSE(ReplayAgentStepperTrace(tampered, dummyHash));
+
+    // 缺少 configure 记录失败关闭。
+    std::vector<AgentTraceRecord> noConfigure = {step};
+    EXPECT_FALSE(ReplayAgentStepperTrace(noConfigure, dummyHash));
+
+    // JSONL 解析失败关闭且不写 out。
+    std::vector<AgentTraceRecord> sentinel;
+    sentinel.push_back(configure);
+    EXPECT_FALSE(ParseAgentTraceFromJsonl("{ broken json", sentinel));
+    ASSERT_EQ(sentinel.size(), 1u);
+    EXPECT_FALSE(ParseAgentTraceFromJsonl(
+        "{\"seq\":2,\"kind\":1,\"status\":0,\"frame_index\":0,\"seed\":1,"
+        "\"fixed_dt\":0.01,\"state_hash\":0,\"action\":\"x\","
+        "\"actor_tag\":\"a\",\"detail\":\"\"}\n"
+        "{\"seq\":1,\"kind\":1,\"status\":0,\"frame_index\":0,\"seed\":1,"
+        "\"fixed_dt\":0.01,\"state_hash\":0,\"action\":\"x\","
+        "\"actor_tag\":\"a\",\"detail\":\"\"}\n",
+        sentinel));
+    EXPECT_EQ(sentinel.size(), 1u);
+    EXPECT_FALSE(ParseAgentTraceFromJsonl(
+        "{\"seq\":1,\"kind\":9,\"status\":0,\"frame_index\":0,\"seed\":1,"
+        "\"fixed_dt\":0.01,\"state_hash\":0,\"action\":\"x\","
+        "\"actor_tag\":\"a\",\"detail\":\"\"}\n",
+        sentinel));
+    EXPECT_FALSE(ParseAgentTraceFromJsonl(
+        "{\"seq\":1,\"kind\":1,\"status\":0,\"frame_index\":0,\"seed\":1,"
+        "\"fixed_dt\":-1.0,\"state_hash\":0,\"action\":\"x\","
+        "\"actor_tag\":\"a\",\"detail\":\"\"}\n",
+        sentinel));
+    EXPECT_FALSE(ParseAgentTraceFromJsonl("not json\n", sentinel));
+    std::string emptyJsonl;
+    std::vector<AgentTraceRecord> emptyTrace;
+    ASSERT_TRUE(SerializeAgentTraceToJsonl(emptyTrace, emptyJsonl));
+    EXPECT_TRUE(emptyJsonl.empty());
+    ASSERT_TRUE(ParseAgentTraceFromJsonl("", emptyTrace));
+    EXPECT_TRUE(emptyTrace.empty());
+
+    // 序列化拒绝非递增序号/非法记录。
+    std::vector<AgentTraceRecord> badOrder = {configure, configure};
+    std::string ignoredOutput;
+    EXPECT_FALSE(SerializeAgentTraceToJsonl(badOrder, ignoredOutput));
+    AgentTraceRecord badRecord = configure;
+    badRecord.sequence = 2;
+    badRecord.action.assign(65, 'a');
+    std::vector<AgentTraceRecord> badLength = {configure, badRecord};
+    EXPECT_FALSE(SerializeAgentTraceToJsonl(badLength, ignoredOutput));
+}
+
+TEST(EngineAgentCapi, TraceExportAndOfflineStepperReplay) {
+    EngineAgentCreateDesc desc{};
+    ASSERT_EQ(EngineAgent_InitCreateDesc(&desc), ENGINE_AGENT_OK);
+    desc.permission_mask |= ENGINE_AGENT_PERMISSION_RUNTIME_PLAY;
+    EngineAgentSessionHandle session = EngineAgent_Create(&desc);
+    ASSERT_NE(session, nullptr);
+
+    EXPECT_EQ(EngineAgent_GetTraceCount(session), 0);
+    ASSERT_EQ(EngineAgent_ConfigureStepper(session, 2024u, 0.02f),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_StepFrames(session, 2), ENGINE_AGENT_OK);
+    const EngineAgentEntityHandle entity =
+        EngineAgent_CreateEntity(session, "Traced");
+    ASSERT_NE(entity.value, 0u);
+    ASSERT_EQ(EngineAgent_StepFrames(session, 3), ENGINE_AGENT_OK);
+    EngineAgentStepInfo info{};
+    ASSERT_EQ(EngineAgent_GetStepperInfo(session, &info), ENGINE_AGENT_OK);
+    const uint64_t expectedFinalHash = info.state_hash;
+    EXPECT_EQ(info.frame_index, 5u);
+
+    const int32_t traceCount = EngineAgent_GetTraceCount(session);
+    EXPECT_GE(traceCount, 4);
+    char jsonl[65536]{};
+    ASSERT_EQ(EngineAgent_ExportTraceJsonl(session, jsonl, sizeof(jsonl)),
+              ENGINE_AGENT_OK);
+    EXPECT_NE(std::string(jsonl).find("configure_stepper"),
+              std::string::npos);
+    EXPECT_NE(std::string(jsonl).find("step_frames"), std::string::npos);
+    EXPECT_NE(std::string(jsonl).find("create_entity"), std::string::npos);
+    EXPECT_EQ(EngineAgent_ExportTraceJsonl(session, nullptr, sizeof(jsonl)),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_ExportTraceJsonl(session, jsonl, 0),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    char tiny[8]{};
+    EXPECT_EQ(EngineAgent_ExportTraceJsonl(session, tiny, sizeof(tiny)),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    uint64_t replayedHash = 0;
+    ASSERT_EQ(EngineAgent_ReplayStepperTraceJsonl(jsonl, &replayedHash),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(replayedHash, expectedFinalHash);
+    EXPECT_EQ(EngineAgent_ReplayStepperTraceJsonl(nullptr, &replayedHash),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_ReplayStepperTraceJsonl(jsonl, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_ReplayStepperTraceJsonl("{ broken", &replayedHash),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    // 篡改 Trace 中的 state_hash：解析成功但回放哈希不匹配。
+    std::vector<AgentTraceRecord> records;
+    ASSERT_TRUE(ParseAgentTraceFromJsonl(jsonl, records));
+    ASSERT_FALSE(records.empty());
+    for (AgentTraceRecord& record : records) {
+        if (record.action == "step_frames") {
+            record.stateHash ^= 1u;
+            break;
+        }
+    }
+    std::string tamperedJsonl;
+    ASSERT_TRUE(SerializeAgentTraceToJsonl(records, tamperedJsonl));
+    uint64_t mismatchHash = 0;
+    EXPECT_EQ(EngineAgent_ReplayStepperTraceJsonl(tamperedJsonl.c_str(),
+                                                  &mismatchHash),
+              ENGINE_AGENT_ERR_REPLAY_MISMATCH);
+
+    EngineAgent_Destroy(session);
+    EXPECT_EQ(EngineAgent_GetTraceCount(session),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_ExportTraceJsonl(session, jsonl, sizeof(jsonl)),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
 }
 
 }  // namespace
