@@ -12,6 +12,141 @@ namespace Engine {
 
     ProfilerPanel::ProfilerPanel() = default;
 
+    void ProfilerPanel::SelectModule(int index) {
+        m_SelectedModule = ClampEditorProfilerModuleIndex(index, kModuleCount);
+    }
+
+    void ProfilerPanel::DrawLiveFrameHeader(Debug::ProfilerCore& profiler) {
+        const Debug::FrameSample* frame = profiler.GetLastFrame();
+        if (!frame) {
+            ImGui::TextDisabled("No frame samples recorded yet...");
+            return;
+        }
+
+        const EditorProfilerFrameVerdict verdict =
+            ClassifyEditorProfilerFrameVerdict(frame->frameTimeMs);
+        ImVec4 color(0.7f, 0.7f, 0.7f, 1.0f);
+        switch (verdict) {
+            case EditorProfilerFrameVerdict::Good:
+                color = ImVec4(0.45f, 0.9f, 0.45f, 1.0f);
+                break;
+            case EditorProfilerFrameVerdict::Warning:
+                color = ImVec4(0.95f, 0.85f, 0.35f, 1.0f);
+                break;
+            case EditorProfilerFrameVerdict::OverBudget:
+                color = ImVec4(0.95f, 0.4f, 0.4f, 1.0f);
+                break;
+            case EditorProfilerFrameVerdict::Unknown:
+                break;
+        }
+
+        ImGui::TextColored(color, "#%llu  %.2f ms  (%s)",
+                           static_cast<unsigned long long>(frame->frameIndex),
+                           frame->frameTimeMs,
+                           EditorProfilerFrameVerdictLabel(verdict));
+        ImGui::SameLine();
+        const double fps = (std::isfinite(frame->frameTimeMs) &&
+                            frame->frameTimeMs > 0.0)
+                               ? 1000.0 / frame->frameTimeMs
+                               : 0.0;
+        ImGui::TextDisabled("| %.1f FPS", fps);
+        ImGui::SameLine();
+        ImGui::Text("| CPU %.2f ms | GPU %.2f ms", frame->cpuTotalMs,
+                    frame->gpuTotalMs);
+        ImGui::SameLine();
+        ImGui::Text("| Draws %u | Scopes %zu", frame->totalDrawCalls,
+                    frame->cpuSamples.size());
+    }
+
+    void ProfilerPanel::DrawModuleTabs() {
+        static const char* const kModules[ProfilerPanel::kModuleCount] = {
+            "CPU", "GPU", "Memory", "Physics"};
+
+        for (int i = 0; i < ProfilerPanel::kModuleCount; ++i) {
+            const bool selected = (i == m_SelectedModule);
+            if (selected) {
+                ImGui::PushStyleColor(ImGuiCol_Button,
+                                      ImVec4(0.26f, 0.45f, 0.70f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                                      ImVec4(0.30f, 0.50f, 0.75f, 1.0f));
+            }
+            if (ImGui::Button(kModules[i])) SelectModule(i);
+            if (selected) ImGui::PopStyleColor(2);
+            if (i + 1 < ProfilerPanel::kModuleCount) ImGui::SameLine();
+        }
+    }
+
+    void ProfilerPanel::DrawFlameGraph(Debug::ProfilerCore& profiler) {
+        const EditorProfilerFlameGraph graph =
+            BuildEditorProfilerFlameGraph(profiler.GetRecentFrames(120));
+        if (graph.nodes.empty()) {
+            ImGui::TextDisabled("No CPU scopes recorded...");
+            return;
+        }
+
+        ImGui::Text("CPU Flame Graph (%u frames / %u scopes / %u rows)",
+                    graph.frameCount, graph.sampleCount, graph.maxDepth + 1);
+
+        const double rootTotalMs =
+            graph.rootTotalMs > 0.0 ? graph.rootTotalMs : 1.0;
+        constexpr float kRowHeight = 22.0f;
+
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        const float canvasWidth = ImGui::GetContentRegionAvail().x;
+        const float canvasHeight =
+            static_cast<float>(graph.maxDepth + 1) * kRowHeight;
+        ImGui::InvisibleButton("##flameCanvas",
+                               ImVec2(canvasWidth, canvasHeight));
+        dl->AddRectFilled(origin,
+                          ImVec2(origin.x + canvasWidth,
+                                 origin.y + canvasHeight),
+                          IM_COL32(20, 20, 25, 255));
+        dl->AddRect(origin,
+                    ImVec2(origin.x + canvasWidth, origin.y + canvasHeight),
+                    IM_COL32(60, 60, 70, 255));
+
+        const bool hovered = ImGui::IsItemHovered();
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        std::vector<float> rowCursor(
+            static_cast<size_t>(graph.maxDepth) + 1, 0.0f);
+
+        for (const EditorProfilerFlameNode& node : graph.nodes) {
+            const float width = (std::max)(
+                1.0f, static_cast<float>(node.totalMs / rootTotalMs) *
+                          canvasWidth);
+            const float y =
+                origin.y + static_cast<float>(node.depth) * kRowHeight;
+            float& x = rowCursor[node.depth];
+            const ImVec2 a(origin.x + x, y + 2.0f);
+            const ImVec2 b(origin.x + x + width - 2.0f, y + kRowHeight - 2.0f);
+            x += width;
+            if (b.x <= a.x) continue;
+
+            const int shade = static_cast<int>(node.depth) * 16;
+            const ImU32 fill = IM_COL32(
+                (std::min)(60 + shade, 160), (std::min)(110 + shade, 190),
+                (std::max)(190 - shade, 90), 220);
+            dl->AddRectFilled(a, b, fill, 2.0f);
+            dl->AddRect(a, b, IM_COL32(15, 15, 20, 200), 2.0f);
+            if (b.x - a.x > 48.0f) {
+                dl->AddText(ImVec2(a.x + 4.0f, a.y + 3.0f),
+                            IM_COL32(235, 235, 240, 255), node.name.c_str());
+            }
+
+            if (hovered && mouse.x >= a.x && mouse.x < b.x &&
+                mouse.y >= a.y && mouse.y < b.y) {
+                ImGui::BeginTooltip();
+                ImGui::Text("%s", node.name.c_str());
+                ImGui::Text("Depth: %u | Occurrences: %u", node.depth,
+                            node.occurrences);
+                ImGui::Text("Total: %.2f ms | Max: %.2f ms", node.totalMs,
+                            node.maxMs);
+                ImGui::EndTooltip();
+            }
+        }
+    }
+
     void ProfilerPanel::OnImGui(Debug::ProfilerCore& profiler) {
         if (!m_Visible) return;
 
@@ -19,16 +154,12 @@ namespace Engine {
         ImGui::SetNextWindowSizeConstraints(ImVec2(320, 200), ImVec2(FLT_MAX, FLT_MAX));
         ImGui::Begin("Profiler", &m_Visible);
 
-        // Tab 栏：CPU / GPU / Memory / Physics
-        if (ImGui::BeginTabBar("##ProfilerModules", ImGuiTabBarFlags_FittingPolicyScroll)) {
-            const char* modules[] = { "CPU", "GPU", "Memory", "Physics" };
-            for (int i = 0; i < 4; ++i) {
-                if (ImGui::TabItemButton(modules[i], ImGuiTabItemFlags_NoReorder)) {
-                    m_SelectedModule = i;
-                }
-            }
-            ImGui::EndTabBar();
-        }
+        // ── 实时帧头信息（来自 ProfilerCore 的最后一帧） ──
+        DrawLiveFrameHeader(profiler);
+        ImGui::Separator();
+
+        // ── 模块页（CPU / GPU / Memory / Physics） ──
+        DrawModuleTabs();
         ImGui::Separator();
 
         // ── 聚合统计（始终显示） ──
@@ -74,8 +205,14 @@ namespace Engine {
 
     void ProfilerPanel::DrawCPUTimeline(Debug::ProfilerCore& profiler) {
         ImGui::Text("CPU Timeline (last 120 frames)");
+        ImGui::SameLine();
+        ImGui::Checkbox("Flame Graph", &m_ShowFlameGraph);
         ImGui::Separator();
         DrawTimelineGraph(profiler.GetRecentFrames(120), false, "##cpuTimeline");
+
+        if (!m_ShowFlameGraph) return;
+        ImGui::Separator();
+        DrawFlameGraph(profiler);
     }
 
     void ProfilerPanel::DrawGPUTimeline(Debug::ProfilerCore& profiler) {

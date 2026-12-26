@@ -162,6 +162,127 @@ namespace Engine {
         return summary;
     }
 
+    // ============================================================
+    // 帧预算判定（9.593）
+    // ============================================================
+    enum class EditorProfilerFrameVerdict { Unknown, Good, Warning, OverBudget };
+
+    /// True when @p goodMs / @p warningMs form a usable 60/30 fps budget pair.
+    inline bool IsValidEditorProfilerBudgetRange(double goodMs, double warningMs) {
+        return std::isfinite(goodMs) && std::isfinite(warningMs) &&
+               goodMs > 0.0 && warningMs > goodMs;
+    }
+
+    /// Classifies @p frameTimeMs against the budget pair. Non-finite or
+    /// negative frame times and inverted budget ranges yield Unknown (never
+    /// "Good"), so a broken sample can not masquerade as a healthy frame.
+    inline EditorProfilerFrameVerdict ClassifyEditorProfilerFrameVerdict(
+        double frameTimeMs, double goodMs = 16.67, double warningMs = 33.33) {
+        if (!std::isfinite(frameTimeMs) || frameTimeMs < 0.0)
+            return EditorProfilerFrameVerdict::Unknown;
+        if (!IsValidEditorProfilerBudgetRange(goodMs, warningMs))
+            return EditorProfilerFrameVerdict::Unknown;
+        if (frameTimeMs <= goodMs) return EditorProfilerFrameVerdict::Good;
+        if (frameTimeMs <= warningMs) return EditorProfilerFrameVerdict::Warning;
+        return EditorProfilerFrameVerdict::OverBudget;
+    }
+
+    inline const char* EditorProfilerFrameVerdictLabel(
+        EditorProfilerFrameVerdict verdict) {
+        switch (verdict) {
+            case EditorProfilerFrameVerdict::Good: return "On Budget";
+            case EditorProfilerFrameVerdict::Warning: return "Below 60 FPS";
+            case EditorProfilerFrameVerdict::OverBudget: return "Below 30 FPS";
+            case EditorProfilerFrameVerdict::Unknown: return "Unknown";
+        }
+        return "Unknown";
+    }
+
+    /// Clamps a requested profiler module index into [0, moduleCount-1].
+    /// Non-positive module counts collapse to 0.
+    inline int ClampEditorProfilerModuleIndex(int requested, int moduleCount) {
+        if (moduleCount <= 1 || requested <= 0) return 0;
+        if (requested >= moduleCount) return moduleCount - 1;
+        return requested;
+    }
+
+    // ============================================================
+    // CPU 火焰图聚合（9.593）
+    // ============================================================
+    struct EditorProfilerFlameNode {
+        std::string name;
+        uint32 depth = 0;
+        uint32 occurrences = 0;
+        double totalMs = 0.0;
+        double maxMs = 0.0;
+    };
+
+    struct EditorProfilerFlameGraph {
+        std::vector<EditorProfilerFlameNode> nodes;
+        uint32 frameCount = 0;
+        uint32 sampleCount = 0;
+        /// Deepest row index present; 0 with an empty node list.
+        uint32 maxDepth = 0;
+        /// Sum of every depth-0 scope, i.e. the width of the root row.
+        double rootTotalMs = 0.0;
+    };
+
+    /// Aggregates CPU scopes across @p frames by (name, depth). Null frames and
+    /// unnamed scopes are skipped; negative/non-finite elapsed times clamp to
+    /// zero. Depths at or beyond @p maxDepth fold into the deepest row so a
+    /// pathological hierarchy can not overflow the canvas; @p maxDepth == 0 is
+    /// normalized to a single row. Rows sort by depth ascending, then total
+    /// time descending, then name ascending for deterministic presentation.
+    inline EditorProfilerFlameGraph BuildEditorProfilerFlameGraph(
+        const std::vector<const Debug::FrameSample*>& frames,
+        uint32 maxDepth = 8) {
+        EditorProfilerFlameGraph graph;
+        if (maxDepth == 0) maxDepth = 1;
+
+        std::unordered_map<std::string, size_t> indexByScope;
+        for (const Debug::FrameSample* frame : frames) {
+            if (!frame) continue;
+            ++graph.frameCount;
+            for (const Debug::CPUSample& sample : frame->cpuSamples) {
+                if (sample.name.empty()) continue;
+                const uint32 depth =
+                    sample.depth >= maxDepth ? maxDepth - 1 : sample.depth;
+                std::string key = sample.name;
+                key.push_back('\x1f');
+                key += std::to_string(depth);
+                auto found = indexByScope.find(key);
+                if (found == indexByScope.end()) {
+                    EditorProfilerFlameNode node;
+                    node.name = sample.name;
+                    node.depth = depth;
+                    graph.nodes.push_back(std::move(node));
+                    found = indexByScope
+                                .emplace(std::move(key), graph.nodes.size() - 1)
+                                .first;
+                }
+                EditorProfilerFlameNode& node = graph.nodes[found->second];
+                const double elapsed =
+                    EditorProfilerToolsDetail::SanitizeMs(sample.elapsedMs);
+                ++node.occurrences;
+                node.totalMs += elapsed;
+                node.maxMs = (std::max)(node.maxMs, elapsed);
+                if (depth == 0) graph.rootTotalMs += elapsed;
+                ++graph.sampleCount;
+            }
+        }
+
+        std::sort(graph.nodes.begin(), graph.nodes.end(),
+                  [](const EditorProfilerFlameNode& a,
+                     const EditorProfilerFlameNode& b) {
+                      if (a.depth != b.depth) return a.depth < b.depth;
+                      if (a.totalMs != b.totalMs) return a.totalMs > b.totalMs;
+                      return a.name < b.name;
+                  });
+        for (const EditorProfilerFlameNode& node : graph.nodes)
+            graph.maxDepth = (std::max)(graph.maxDepth, node.depth);
+        return graph;
+    }
+
     /// Maps a horizontal cursor position inside a timeline canvas to a frame
     /// index. Returns -1 for empty timelines, invalid canvas width, cursor
     /// positions outside [0, width) or non-finite input.

@@ -5703,4 +5703,159 @@ TEST(InspectorPanel, ApplyMultiTransformDeltaOffsetsTargetsAndRecordsUndo) {
     EXPECT_FLOAT_EQ(c.GetTransform().GetScale().x, 2.0f);
 }
 
+TEST(EditorProfilerTools, BuildsFlameGraphRowsAndClassifiesFrameBudgets) {
+    using namespace Engine;
+
+    Debug::FrameSample frameA;
+    frameA.frameIndex = 10;
+    frameA.frameTimeMs = 12.0;
+    frameA.cpuSamples.push_back({"Update", 0.0, 2.0, 1, 0});
+    frameA.cpuSamples.push_back({"Render", 2.0, 5.0, 1, 0});
+    frameA.cpuSamples.push_back({"Cull", 2.0, 1.5, 1, 1});
+
+    Debug::FrameSample frameB;
+    frameB.frameIndex = 11;
+    frameB.frameTimeMs = 40.0;
+    frameB.cpuSamples.push_back({"Render", 0.0, 4.0, 1, 0});
+    frameB.cpuSamples.push_back({"Cull", 0.0, 0.5, 1, 1});
+    frameB.cpuSamples.push_back({"Deep", 0.0, 1.0, 1, 20});
+    frameB.cpuSamples.push_back({"", 0.0, 9.0, 1, 0});
+    frameB.cpuSamples.push_back(
+        {"Bad", 0.0, std::numeric_limits<double>::quiet_NaN(), 1, 0});
+
+    std::vector<const Debug::FrameSample*> frames = {&frameA, nullptr, &frameB};
+    const auto graph = BuildEditorProfilerFlameGraph(frames);
+    EXPECT_EQ(graph.frameCount, 2u);
+    EXPECT_EQ(graph.sampleCount, 7u);
+    EXPECT_EQ(graph.maxDepth, 7u);
+    EXPECT_DOUBLE_EQ(graph.rootTotalMs, 11.0);
+
+    auto findNode = [&graph](const std::string& name,
+                             uint32 depth) -> const EditorProfilerFlameNode* {
+        for (const auto& node : graph.nodes) {
+            if (node.name == name && node.depth == depth) return &node;
+        }
+        return nullptr;
+    };
+
+    const auto* render = findNode("Render", 0);
+    ASSERT_NE(render, nullptr);
+    EXPECT_DOUBLE_EQ(render->totalMs, 9.0);
+    EXPECT_DOUBLE_EQ(render->maxMs, 5.0);
+    EXPECT_EQ(render->occurrences, 2u);
+
+    const auto* cull = findNode("Cull", 1);
+    ASSERT_NE(cull, nullptr);
+    EXPECT_DOUBLE_EQ(cull->totalMs, 2.0);
+    EXPECT_EQ(cull->occurrences, 2u);
+
+    // 非有限 elapsed 归一为 0，但仍计入样本。
+    const auto* bad = findNode("Bad", 0);
+    ASSERT_NE(bad, nullptr);
+    EXPECT_DOUBLE_EQ(bad->totalMs, 0.0);
+
+    // 超出 maxDepth 的深度折叠到最深行。
+    const auto* deep = findNode("Deep", 7);
+    ASSERT_NE(deep, nullptr);
+    EXPECT_EQ(findNode("Deep", 20), nullptr);
+
+    // 空名称不入图。
+    EXPECT_EQ(findNode("", 0), nullptr);
+
+    // 行内按总耗时降序，同深度顺序确定。
+    ASSERT_GE(graph.nodes.size(), 3u);
+    EXPECT_EQ(graph.nodes[0].name, "Render");
+    EXPECT_EQ(graph.nodes[0].depth, 0u);
+    EXPECT_EQ(graph.nodes[1].name, "Update");
+    EXPECT_EQ(graph.nodes[1].depth, 0u);
+    EXPECT_EQ(graph.nodes[2].name, "Bad");
+    EXPECT_EQ(graph.nodes[2].depth, 0u);
+    for (size_t i = 1; i < graph.nodes.size(); ++i) {
+        EXPECT_LE(graph.nodes[i - 1].depth, graph.nodes[i].depth);
+    }
+
+    // 深度上限收紧后折叠目标行随之改变。
+    const auto shallow = BuildEditorProfilerFlameGraph(frames, 2);
+    EXPECT_EQ(shallow.maxDepth, 1u);
+    for (const auto& node : shallow.nodes) EXPECT_LE(node.depth, 1u);
+
+    // 空输入 / 仅空帧不产生节点。
+    const auto empty = BuildEditorProfilerFlameGraph({});
+    EXPECT_EQ(empty.nodes.size(), 0u);
+    EXPECT_EQ(empty.frameCount, 0u);
+    EXPECT_EQ(empty.maxDepth, 0u);
+    EXPECT_DOUBLE_EQ(empty.rootTotalMs, 0.0);
+    const auto nullOnly = BuildEditorProfilerFlameGraph({nullptr});
+    EXPECT_TRUE(nullOnly.nodes.empty());
+
+    // 帧预算判定。
+    EXPECT_TRUE(ClassifyEditorProfilerFrameVerdict(5.0) ==
+                EditorProfilerFrameVerdict::Good);
+    EXPECT_TRUE(ClassifyEditorProfilerFrameVerdict(16.67) ==
+                EditorProfilerFrameVerdict::Good);
+    EXPECT_TRUE(ClassifyEditorProfilerFrameVerdict(20.0) ==
+                EditorProfilerFrameVerdict::Warning);
+    EXPECT_TRUE(ClassifyEditorProfilerFrameVerdict(33.33) ==
+                EditorProfilerFrameVerdict::Warning);
+    EXPECT_TRUE(ClassifyEditorProfilerFrameVerdict(40.0) ==
+                EditorProfilerFrameVerdict::OverBudget);
+    EXPECT_TRUE(ClassifyEditorProfilerFrameVerdict(-1.0) ==
+                EditorProfilerFrameVerdict::Unknown);
+    EXPECT_TRUE(ClassifyEditorProfilerFrameVerdict(
+                    std::numeric_limits<double>::quiet_NaN()) ==
+                EditorProfilerFrameVerdict::Unknown);
+    // 阈值倒置或非正时不得误判为健康帧。
+    EXPECT_TRUE(ClassifyEditorProfilerFrameVerdict(5.0, 40.0, 16.0) ==
+                EditorProfilerFrameVerdict::Unknown);
+    EXPECT_TRUE(ClassifyEditorProfilerFrameVerdict(5.0, 0.0, 33.33) ==
+                EditorProfilerFrameVerdict::Unknown);
+    EXPECT_FALSE(IsValidEditorProfilerBudgetRange(33.33, 16.67));
+
+    EXPECT_STREQ(EditorProfilerFrameVerdictLabel(
+                     EditorProfilerFrameVerdict::Good),
+                 "On Budget");
+    EXPECT_STREQ(EditorProfilerFrameVerdictLabel(
+                     EditorProfilerFrameVerdict::OverBudget),
+                 "Below 30 FPS");
+    EXPECT_STREQ(EditorProfilerFrameVerdictLabel(
+                     EditorProfilerFrameVerdict::Unknown),
+                 "Unknown");
+
+    // 模块索引钳制。
+    EXPECT_EQ(ClampEditorProfilerModuleIndex(-3, 4), 0);
+    EXPECT_EQ(ClampEditorProfilerModuleIndex(0, 4), 0);
+    EXPECT_EQ(ClampEditorProfilerModuleIndex(2, 4), 2);
+    EXPECT_EQ(ClampEditorProfilerModuleIndex(3, 4), 3);
+    EXPECT_EQ(ClampEditorProfilerModuleIndex(99, 4), 3);
+    EXPECT_EQ(ClampEditorProfilerModuleIndex(2, 1), 0);
+    EXPECT_EQ(ClampEditorProfilerModuleIndex(2, 0), 0);
+}
+
+TEST(ProfilerPanel, ClampsModuleSelectionAndTogglesFlameGraph) {
+    using namespace Engine;
+    ProfilerPanel panel;
+
+    EXPECT_EQ(panel.GetSelectedModule(), 0);
+    EXPECT_TRUE(panel.IsFlameGraphEnabled());
+    EXPECT_EQ(ProfilerPanel::kModuleCount, 4);
+
+    panel.SelectModule(2);
+    EXPECT_EQ(panel.GetSelectedModule(), 2);
+    panel.SelectModule(-5);
+    EXPECT_EQ(panel.GetSelectedModule(), 0);
+    panel.SelectModule(999);
+    EXPECT_EQ(panel.GetSelectedModule(), ProfilerPanel::kModuleCount - 1);
+
+    panel.SetFlameGraphEnabled(false);
+    EXPECT_FALSE(panel.IsFlameGraphEnabled());
+    panel.ToggleFlameGraph();
+    EXPECT_TRUE(panel.IsFlameGraphEnabled());
+
+    EXPECT_TRUE(panel.IsVisible());
+    panel.SetVisible(false);
+    EXPECT_FALSE(panel.IsVisible());
+    panel.ToggleVisibility();
+    EXPECT_TRUE(panel.IsVisible());
+}
+
 } // namespace
