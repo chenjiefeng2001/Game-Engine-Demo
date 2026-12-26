@@ -15,6 +15,13 @@ public interface IUndoableCommand
     /// </summary>
     Guid ContextId => Guid.Empty;
 
+    /// <summary>
+    /// Optional attribution tag (for example "agent:copilot"). Empty means a
+    /// human/legacy command. Agent tags are created via
+    /// <see cref="AgentActorTags.Create"/>.
+    /// </summary>
+    string ActorTag => string.Empty;
+
     bool CanExecute();
 
     /// <summary>
@@ -56,6 +63,51 @@ public sealed class UndoableCommandEventArgs : EventArgs
         => Command = command ?? throw new ArgumentNullException(nameof(command));
 
     public IUndoableCommand Command { get; }
+}
+
+/// <summary>Stable helper for agent actor tags in the form "agent:&lt;id&gt;".</summary>
+public static class AgentActorTags
+{
+    public const string Prefix = "agent:";
+
+    public static string Create(string agentId)
+    {
+        if (string.IsNullOrWhiteSpace(agentId))
+            throw new ArgumentException("Agent id is required.", nameof(agentId));
+        var trimmed = agentId.Trim();
+        if (trimmed.StartsWith(Prefix, StringComparison.Ordinal))
+            trimmed = trimmed[Prefix.Length..];
+        if (trimmed.Length == 0)
+            throw new ArgumentException("Agent id is required.", nameof(agentId));
+        foreach (var ch in trimmed)
+        {
+            if (char.IsWhiteSpace(ch) || char.IsControl(ch) || ch == ':')
+                throw new ArgumentException(
+                    "Agent id cannot contain control, whitespace or ':' characters.",
+                    nameof(agentId));
+        }
+        return Prefix + trimmed;
+    }
+
+    public static bool IsAgent(string? actorTag)
+    {
+        if (string.IsNullOrWhiteSpace(actorTag)) return false;
+        if (!actorTag.StartsWith(Prefix, StringComparison.Ordinal)) return false;
+        var id = actorTag[Prefix.Length..];
+        if (id.Length == 0) return false;
+        foreach (var ch in id)
+        {
+            if (char.IsWhiteSpace(ch) || char.IsControl(ch) || ch == ':')
+                return false;
+        }
+        return true;
+    }
+}
+
+/// <summary>Read-only history projection used by UI/tests to show provenance.</summary>
+public sealed record CommandHistoryEntry(UiId Id, string Label, string ActorTag)
+{
+    public bool IsAgent => AgentActorTags.IsAgent(ActorTag);
 }
 
 public readonly record struct CommandResult(

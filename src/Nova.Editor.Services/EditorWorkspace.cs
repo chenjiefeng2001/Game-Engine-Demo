@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using Nova.Editor.Services.Commands;
 using Nova.Editor.Services.Assets;
+using Nova.Editor.Services.Collaboration;
 using Nova.Editor.Services.Hierarchy;
 using Nova.Editor.Services.Diagnostics;
 using Nova.Editor.Services.Layout;
@@ -162,6 +163,8 @@ public sealed class EditorWorkspace
         IsOpen = true;
         Selection = selection;
         History = history;
+        CoPilot = new AgentCoPilotCoordinator(
+            history, authoringGate: () => CanEditScene);
         Router = router;
         Log = log;
         UiState = uiState;
@@ -210,6 +213,8 @@ public sealed class EditorWorkspace
 
     public SelectionService Selection { get; }
     public CommandHistory History { get; }
+    /// <summary>Human-first agent co-pilot arbitration for this workspace.</summary>
+    public AgentCoPilotCoordinator CoPilot { get; }
     public CommandRouter Router { get; }
     public EditorLogService Log { get; }
     public InMemoryUiStateStore UiState { get; }
@@ -1379,6 +1384,7 @@ public sealed class EditorWorkspace
             return Fail($"edit {key}: node '{nodeId}' no longer exists");
         }
 
+        CoPilot.NotifyTyping(key);
         var failure = TryBuildEditCommand(node, key, input, out var command);
         if (failure.HasValue)
             return failure.Value;
@@ -1418,6 +1424,7 @@ public sealed class EditorWorkspace
         }
         if (nodes.Count == 0)
             return CommandResult.Ok("unchanged");
+        CoPilot.NotifyTyping(key);
 
         var commands = new List<IUndoableCommand>();
         foreach (var node in nodes)
