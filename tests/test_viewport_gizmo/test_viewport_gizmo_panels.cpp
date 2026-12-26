@@ -28,6 +28,7 @@
 #include "Engine/Editor/SceneManagerPanel.h"
 #include "Engine/Editor/ScenePanel.h"
 #include "Engine/Editor/ScenePanelMediator.h"
+#include "Engine/Editor/EditorScenePanelLinkTools.h"
 #include "Engine/Editor/SceneViewerPanel.h"
 #include "Engine/Editor/ShaderGraph/ShaderGraphLayoutTools.h"
 #include "Engine/Editor/UndoSystem.h"
@@ -5153,6 +5154,371 @@ TEST(SceneHierarchyPanel, DragReparentRecordsUndoableHierarchyMove) {
     ASSERT_EQ(rootB->GetChildren().size(), 2u);
     EXPECT_EQ(rootB->GetChildren()[0]->GetName(), "Moving");
     EXPECT_EQ(rootB->GetChildren()[1]->GetName(), "Trailing");
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 9.591 场景面板联动：纯逻辑解析 / 大纲隐藏隔离 / 选中监听
+// ═══════════════════════════════════════════════════════════════
+
+TEST(EditorScenePanelLinkTools, ValidatesNamesAndTags) {
+    namespace L = Engine::EditorScenePanelLink;
+    EXPECT_EQ(L::TrimName("  Alpha Beta  "), "Alpha Beta");
+    EXPECT_TRUE(L::TrimName("").empty());
+    EXPECT_TRUE(L::TrimName("\t\n").empty());
+
+    EXPECT_TRUE(L::IsUsableName("Scene"));
+    EXPECT_FALSE(L::IsUsableName(""));
+    EXPECT_FALSE(L::IsUsableName("   "));
+    EXPECT_FALSE(L::IsUsableName(std::string(300, 'a')));
+    EXPECT_FALSE(L::IsUsableName("bad\nname"));
+    EXPECT_TRUE(L::IsUsableName(std::string(255, 'a')));
+
+    EXPECT_EQ(std::string(L::SelectionSourceTag(Engine::SceneSelectionSource::Hierarchy)),
+              "Hierarchy");
+    EXPECT_EQ(std::string(L::SelectionSourceTag(Engine::SceneSelectionSource::Viewer)),
+              "Viewer");
+    EXPECT_EQ(std::string(L::SelectionSourceTag(Engine::SceneSelectionSource::Manager)),
+              "Manager");
+    EXPECT_EQ(std::string(L::SelectionSourceTag(Engine::SceneSelectionSource::External)),
+              "External");
+
+    EXPECT_EQ(std::string(L::HighlightActionTag(L::HighlightAction::None)), "None");
+    EXPECT_EQ(std::string(L::HighlightActionTag(L::HighlightAction::ClearHighlights)),
+              "ClearHighlights");
+    EXPECT_EQ(std::string(L::HighlightActionTag(L::HighlightAction::HighlightScene)),
+              "HighlightScene");
+    EXPECT_EQ(std::string(L::HighlightActionTag(L::HighlightAction::HighlightGroup)),
+              "HighlightGroup");
+}
+
+TEST(EditorScenePanelLinkTools, ResolvesHighlightActionsFailClosedPerSource) {
+    using namespace Engine;
+    namespace L = Engine::EditorScenePanelLink;
+
+    auto hasGroup = [](const std::string& name) { return name == "Alpha"; };
+    auto hasScene = [](const std::string& name) { return name == "Alpha_Main"; };
+    auto resolve = [&](const std::string& scene, SceneSelectionSource source) {
+        SceneSelectionEvent event;
+        event.sceneName = scene;
+        event.source = source;
+        return L::ResolveHighlightRequest(event, hasGroup, hasScene);
+    };
+
+    // Manager：组优先，其次场景，未知名称清空。
+    auto managerGroup = resolve("Alpha", SceneSelectionSource::Manager);
+    EXPECT_TRUE(managerGroup.action == L::HighlightAction::HighlightGroup);
+    EXPECT_EQ(managerGroup.target, "Alpha");
+    auto managerScene = resolve("Alpha_Main", SceneSelectionSource::Manager);
+    EXPECT_TRUE(managerScene.action == L::HighlightAction::HighlightScene);
+    EXPECT_EQ(managerScene.target, "Alpha_Main");
+    EXPECT_TRUE(resolve("Nope", SceneSelectionSource::Manager).action ==
+                L::HighlightAction::ClearHighlights);
+    EXPECT_TRUE(resolve("", SceneSelectionSource::Manager).action ==
+                L::HighlightAction::ClearHighlights);
+
+    // Viewer：场景优先，其次组，未知清空。
+    auto viewerScene = resolve("Alpha_Main", SceneSelectionSource::Viewer);
+    EXPECT_TRUE(viewerScene.action == L::HighlightAction::HighlightScene);
+    auto viewerGroup = resolve("Alpha", SceneSelectionSource::Viewer);
+    EXPECT_TRUE(viewerGroup.action == L::HighlightAction::HighlightGroup);
+    EXPECT_TRUE(resolve("Nope", SceneSelectionSource::Viewer).action ==
+                L::HighlightAction::ClearHighlights);
+
+    // External：未知名称保持现状（不改动用户已有高亮）。
+    EXPECT_TRUE(resolve("Nope", SceneSelectionSource::External).action ==
+                L::HighlightAction::None);
+    EXPECT_TRUE(resolve("Alpha_Main", SceneSelectionSource::External).action ==
+                L::HighlightAction::HighlightScene);
+
+    // Hierarchy：未知名称保持现状，命中场景则高亮该场景。
+    EXPECT_TRUE(resolve("Nope", SceneSelectionSource::Hierarchy).action ==
+                L::HighlightAction::None);
+    EXPECT_TRUE(resolve("", SceneSelectionSource::Hierarchy).action ==
+                L::HighlightAction::None);
+    EXPECT_TRUE(resolve("Alpha_Main", SceneSelectionSource::Hierarchy).action ==
+                L::HighlightAction::HighlightScene);
+
+    // 名称两端空白会被裁剪后再判定。
+    auto padded = resolve("  Alpha  ", SceneSelectionSource::Manager);
+    EXPECT_TRUE(padded.action == L::HighlightAction::HighlightGroup);
+    EXPECT_EQ(padded.target, "Alpha");
+
+    // 空谓词：全部解析为未知，不产生副作用。
+    EXPECT_TRUE(L::ResolveHighlightRequest(SceneSelectionEvent{},
+                                           L::NamePredicate{},
+                                           L::NamePredicate{})
+                    .action == L::HighlightAction::ClearHighlights);
+
+    SceneSelectionEvent objectEvent;
+    objectEvent.source = SceneSelectionSource::External;
+    objectEvent.objectName = "Cube";
+    EXPECT_TRUE(L::WantsObjectSelection(objectEvent));
+    objectEvent.source = SceneSelectionSource::Hierarchy;
+    EXPECT_FALSE(L::WantsObjectSelection(objectEvent));
+    objectEvent.source = SceneSelectionSource::External;
+    objectEvent.objectName = "   ";
+    EXPECT_FALSE(L::WantsObjectSelection(objectEvent));
+
+    SceneSelectionEvent focusEvent;
+    focusEvent.sceneName = "Alpha_Main";
+    focusEvent.source = SceneSelectionSource::Viewer;
+    EXPECT_TRUE(L::WantsFocusOnScene(focusEvent));
+    focusEvent.source = SceneSelectionSource::Hierarchy;
+    EXPECT_FALSE(L::WantsFocusOnScene(focusEvent));
+    focusEvent.source = SceneSelectionSource::Viewer;
+    focusEvent.sceneName.clear();
+    EXPECT_FALSE(L::WantsFocusOnScene(focusEvent));
+
+    EXPECT_TRUE(L::IsSoloRequestValid("Alpha_Main", true));
+    EXPECT_FALSE(L::IsSoloRequestValid("", true));
+    EXPECT_FALSE(L::IsSoloRequestValid("   ", true));
+    EXPECT_FALSE(L::IsSoloRequestValid("Alpha_Main", false));
+
+    SceneSelectionEvent summaryEvent;
+    summaryEvent.source = SceneSelectionSource::External;
+    summaryEvent.sceneName = " Alpha_Main ";
+    summaryEvent.objectName = "Cube";
+    summaryEvent.objectId = 7;
+    EXPECT_EQ(L::FormatSelectionSummary(summaryEvent),
+              "[External] scene='Alpha_Main' object='Cube' id=7");
+    EXPECT_EQ(L::FormatHighlightRequest(padded), "HighlightGroup:'Alpha'");
+    EXPECT_EQ(L::FormatHighlightRequest(resolve("Nope", SceneSelectionSource::External)),
+              "None");
+}
+
+TEST(SceneHierarchyPanel, HiddenSubtreesArePrunedFromRowsAndRestorable) {
+    using namespace Engine;
+    Scene scene("HiddenScene");
+    auto root = std::make_shared<GameObject>("Root");
+    auto child = std::make_shared<GameObject>("Child");
+    auto leaf = std::make_shared<GameObject>("Leaf");
+    auto other = std::make_shared<GameObject>("Other");
+    root->AddChild(child);
+    child->AddChild(leaf);
+    scene.AddObject(root);
+    scene.AddObject(other);
+
+    SceneHierarchyPanel panel(&scene);
+    panel.RebuildFlatRows();
+    ASSERT_EQ(panel.GetFlatRows().size(), 2u);   // 折叠状态：只有两个根
+
+    ASSERT_TRUE(panel.SelectObjectByName("Leaf"));
+    EXPECT_EQ(panel.GetSelected(), leaf.get());
+    panel.RebuildFlatRows();
+    ASSERT_EQ(panel.GetFlatRows().size(), 4u);   // 选中时自动展开祖先
+
+    ASSERT_TRUE(panel.SetObjectHidden(child.get(), true));
+    EXPECT_TRUE(panel.IsObjectHidden(child.get()));
+    EXPECT_TRUE(panel.IsObjectHidden(leaf.get()));    // 祖先被隐藏 -> 整棵子树
+    EXPECT_FALSE(panel.IsObjectHidden(root.get()));
+    EXPECT_FALSE(panel.IsObjectHidden(other.get()));
+    EXPECT_EQ(panel.GetHiddenObjectCount(), 1u);
+
+    panel.RebuildFlatRows();
+    ASSERT_EQ(panel.GetFlatRows().size(), 2u);
+    for (const auto& row : panel.GetFlatRows())
+        EXPECT_NE(row.Object, leaf.get());
+
+    EXPECT_FALSE(panel.SetObjectHidden(nullptr, true));
+    GameObject foreign("Foreign");
+    EXPECT_FALSE(panel.SetObjectHidden(&foreign, true));
+    EXPECT_EQ(panel.GetHiddenObjectCount(), 1u);
+
+    panel.ClearHiddenObjects();
+    EXPECT_EQ(panel.GetHiddenObjectCount(), 0u);
+    panel.RebuildFlatRows();
+    ASSERT_EQ(panel.GetFlatRows().size(), 4u);
+
+    // 隐藏当前选中项会丢弃"看不见的选中"，但不动场景内容。
+    ASSERT_TRUE(panel.SelectObjectByName("Leaf"));
+    ASSERT_TRUE(panel.SetObjectHidden(leaf.get(), true));
+    EXPECT_EQ(panel.GetSelected(), nullptr);
+    panel.RebuildFlatRows();
+    ASSERT_EQ(panel.GetFlatRows().size(), 3u);
+
+    // 隐藏根节点会连坐整棵子树。
+    ASSERT_TRUE(panel.SetObjectHidden(root.get(), true));
+    panel.RebuildFlatRows();
+    ASSERT_EQ(panel.GetFlatRows().size(), 1u);
+    EXPECT_EQ(panel.GetFlatRows()[0].Object, other.get());
+
+    // 按名定位必须让目标真正可见（解除自身与祖先的隐藏）。
+    ASSERT_TRUE(panel.SelectObjectByName("leaf"));
+    EXPECT_EQ(panel.GetSelected(), leaf.get());
+    EXPECT_FALSE(panel.IsObjectHidden(leaf.get()));
+    EXPECT_FALSE(panel.IsObjectHidden(root.get()));
+    panel.RebuildFlatRows();
+    ASSERT_EQ(panel.GetFlatRows().size(), 4u);
+}
+
+TEST(SceneHierarchyPanel, SelectObjectByNameExpandsAncestorsAndFailsClosed) {
+    using namespace Engine;
+    Scene scene("Lookup");
+    auto lower = std::make_shared<GameObject>("cube");
+    auto upper = std::make_shared<GameObject>("Cube");
+    auto group = std::make_shared<GameObject>("Group");
+    auto nested = std::make_shared<GameObject>("Target");
+    group->AddChild(nested);
+    scene.AddObject(lower);
+    scene.AddObject(upper);
+    scene.AddObject(group);
+
+    SceneHierarchyPanel panel(&scene);
+    EXPECT_FALSE(panel.SelectObjectByName(""));
+    EXPECT_FALSE(panel.SelectObjectByName("missing"));
+    EXPECT_EQ(panel.GetSelected(), nullptr);
+
+    // 精确匹配优先于大小写不敏感匹配，且与遍历顺序无关。
+    ASSERT_TRUE(panel.SelectObjectByName("Cube"));
+    EXPECT_EQ(panel.GetSelected(), upper.get());
+    ASSERT_TRUE(panel.SelectObjectByName("cube"));
+    EXPECT_EQ(panel.GetSelected(), lower.get());
+
+    ASSERT_TRUE(panel.SelectObjectByName("target"));
+    EXPECT_EQ(panel.GetSelected(), nested.get());
+    panel.RebuildFlatRows();
+    ASSERT_EQ(panel.GetFlatRows().size(), 4u);
+    EXPECT_EQ(panel.GetFlatRows()[3].Object, nested.get());
+    EXPECT_EQ(panel.GetFlatRows()[3].Depth, 1);
+
+    // 找不到时保留既有选中（Fail-Closed）。
+    EXPECT_FALSE(panel.SelectObjectByName("Ghost"));
+    EXPECT_EQ(panel.GetSelected(), nested.get());
+}
+
+TEST(SceneHierarchyPanel, SelectionListenersNotifyUnsubscribeAndSurviveRemoval) {
+    using namespace Engine;
+    Scene scene("Listeners");
+    auto root = std::make_shared<GameObject>("Root");
+    auto child = std::make_shared<GameObject>("Child");
+    scene.AddObject(root);
+    scene.AddObject(child);
+
+    SceneHierarchyPanel panel(&scene);
+    EXPECT_EQ(panel.AddSelectionListener(nullptr), 0u);
+
+    std::vector<GameObject*> seen;
+    const uint32 first = panel.AddSelectionListener(
+        [&](GameObject* obj) { seen.push_back(obj); });
+    uint32 second = 0;
+    second = panel.AddSelectionListener([&](GameObject* obj) {
+        seen.push_back(obj);
+        // 回调内注销自己：通知必须基于快照，不能边遍历边改容器。
+        EXPECT_TRUE(panel.RemoveSelectionListener(second));
+    });
+    EXPECT_NE(first, 0u);
+    EXPECT_NE(second, 0u);
+    EXPECT_NE(first, second);
+
+    int singleSlot = 0;
+    panel.SetSelectionCallback([&](GameObject*) { ++singleSlot; });
+
+    panel.SetSelected(root.get());
+    EXPECT_EQ(singleSlot, 1);           // 单槽回调不被监听列表取代
+    ASSERT_EQ(seen.size(), 2u);
+    EXPECT_EQ(seen[0], root.get());
+    EXPECT_EQ(seen[1], root.get());
+
+    seen.clear();
+    panel.SetSelected(child.get());
+    ASSERT_EQ(seen.size(), 1u);         // 第二个监听已注销
+    EXPECT_EQ(seen[0], child.get());
+
+    EXPECT_FALSE(panel.RemoveSelectionListener(second));
+    EXPECT_FALSE(panel.RemoveSelectionListener(0));
+
+    seen.clear();
+    panel.ClearSelection();
+    ASSERT_EQ(seen.size(), 1u);
+    EXPECT_EQ(seen[0], nullptr);
+    EXPECT_EQ(singleSlot, 3);
+}
+
+TEST(ScenePanelMediator, UnknownNamesNeverClobberHighlightsOrSelection) {
+    using namespace Engine;
+    SceneHierarchyPanel hierarchy;
+    SceneViewerPanel viewer;
+    ScenePanelMediator mediator;
+    mediator.RegisterHierarchy(&hierarchy);
+    mediator.RegisterViewer(&viewer);
+
+    viewer.HighlightScene("Keep");
+
+    SceneSelectionEvent external;
+    external.source = SceneSelectionSource::External;
+    external.sceneName = "Not_A_Scene";
+    external.objectName = "Not_An_Object";
+    mediator.OnSceneSelected(external);
+    EXPECT_TRUE(viewer.IsSceneHighlighted("Keep"));
+    EXPECT_EQ(hierarchy.GetSelected(), nullptr);
+
+    // 层级选中既不能清掉高亮，也不能被反向回灌成再选中。
+    SceneSelectionEvent hierarchyEvent;
+    hierarchyEvent.source = SceneSelectionSource::Hierarchy;
+    mediator.OnSceneSelected(hierarchyEvent);
+    EXPECT_TRUE(viewer.IsSceneHighlighted("Keep"));
+
+    // 查看器取消选中（空名称）才清空高亮。
+    SceneSelectionEvent deselect;
+    deselect.source = SceneSelectionSource::Viewer;
+    mediator.OnSceneSelected(deselect);
+    EXPECT_FALSE(viewer.IsSceneHighlighted("Keep"));
+
+    // 携带对象名的外部选中应反向定位大纲，且大小写不敏感。
+    Scene scene("Sync");
+    auto root = std::make_shared<GameObject>("Root");
+    auto cube = std::make_shared<GameObject>("Cube");
+    root->AddChild(cube);
+    scene.AddObject(root);
+    hierarchy.SetScene(&scene);
+
+    SceneSelectionEvent pick;
+    pick.source = SceneSelectionSource::External;
+    pick.sceneName = "Sync";
+    pick.objectName = "cube";
+    pick.objectId = cube->GetID();
+    mediator.OnSceneSelected(pick);
+    EXPECT_EQ(hierarchy.GetSelected(), cube.get());
+
+    hierarchy.ClearSelection();
+    SceneSelectionEvent echo;
+    echo.source = SceneSelectionSource::Hierarchy;
+    echo.objectName = "Root";
+    mediator.OnSceneSelected(echo);
+    EXPECT_EQ(hierarchy.GetSelected(), nullptr);
+}
+
+TEST(ScenePanel, RoutesHierarchySelectionThroughMediator) {
+    using namespace Engine;
+    Scene scene("Wired");
+    auto cube = std::make_shared<GameObject>("Cube");
+    scene.AddObject(cube);
+
+    SceneHierarchyPanel hierarchy(&scene);
+    SceneViewerPanel viewer;
+    SceneManagerPanel manager;
+    ScenePanel panel;
+
+    std::vector<SceneSelectionEvent> events;
+    panel.GetMediator().SetGlobalSelectionCallback(
+        [&](const SceneSelectionEvent& event) { events.push_back(event); });
+    panel.RegisterPanels(&hierarchy, &viewer, &manager);
+
+    hierarchy.SetSelected(cube.get());
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_TRUE(events[0].source == SceneSelectionSource::Hierarchy);
+    EXPECT_EQ(events[0].sceneName, "Wired");
+    EXPECT_EQ(events[0].objectName, "Cube");
+    EXPECT_EQ(events[0].objectId, cube->GetID());
+
+    hierarchy.ClearSelection();
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_TRUE(events[1].objectName.empty());
+
+    // 重复注册不得叠加转发（旧监听必须先注销）。
+    panel.RegisterPanels(&hierarchy, &viewer, &manager);
+    hierarchy.SetSelected(cube.get());
+    EXPECT_EQ(events.size(), 3u);
 }
 
 } // namespace

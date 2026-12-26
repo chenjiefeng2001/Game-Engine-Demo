@@ -108,12 +108,46 @@ namespace Engine {
         /// undo step; returns false when the selection is empty or rejected.
         bool DeleteSelectedObjects();
 
+        /// Hides/shows @p obj in the outliner. A hidden object hides its whole
+        /// subtree from the flattened rows (Unity-style isolation) without
+        /// touching scene state. Requires obj to belong to the bound scene;
+        /// null/foreign objects fail closed.
+        bool SetObjectHidden(GameObject* obj, bool hidden);
+
+        /// True when @p obj or any of its ancestors is hidden in the outliner.
+        bool IsObjectHidden(const GameObject* obj) const;
+
+        /// Restores every hidden object to the outliner.
+        void ClearHiddenObjects();
+
+        uint32 GetHiddenObjectCount() const {
+            return static_cast<uint32>(m_HiddenObjects.size());
+        }
+
+        /// Selects the first object in the bound scene whose name matches
+        /// @p objectName (exact match first, then case-insensitive), expanding
+        /// every ancestor so the row is reachable. Fails closed - the current
+        /// selection is kept - when nothing matches.
+        bool SelectObjectByName(const std::string& objectName);
+
+        /// Additional selection observers, notified alongside the single
+        /// SetSelectionCallback slot. Lets cross-panel wiring (mediator) listen
+        /// without clobbering the editor's Inspector routing. Returns a token
+        /// for RemoveSelectionListener; null callbacks are rejected (0).
+        uint32 AddSelectionListener(SelectionCallback callback);
+        bool RemoveSelectionListener(uint32 listenerId);
+
         void SetVisible(bool visible) { m_Visible = visible; }
         bool IsVisible() const { return m_Visible; }
         void ToggleVisibility() { m_Visible = !m_Visible; }
 
-        /// <summary>Rows produced by the last frame's flatten (diagnostics/tests).</summary>
+        /// <summary>Rows produced by the last flatten (diagnostics/tests).</summary>
         const std::vector<SceneHierarchyRow>& GetFlatRows() const { return m_FlatRows; }
+
+        /// Rebuilds the flattened row projection from the bound scene, the
+        /// expansion state and the outliner-hidden set. Called once per frame
+        /// by OnImGui; exposed so headless callers can inspect the same rows.
+        void RebuildFlatRows();
 
     private:
         void DrawToolbar();
@@ -121,7 +155,6 @@ namespace Engine {
         void ProcessPendingActions();
 
         // ── 扁平化 + 虚拟化绘制 ──
-        void RebuildFlatRows();
         void VisitVisible(GameObject* obj, int depth);
         void VisitFiltered(GameObject* obj,
                            int depth,
@@ -142,11 +175,12 @@ namespace Engine {
         bool IsObjectInScene(const GameObject* obj) const;
         std::shared_ptr<GameObject> KeepAlive(GameObject* obj) const;
 
+        void NotifySelectionListeners(GameObject* obj);
+
         const char* GetEntityIcon(GameObject* obj) const;
         std::string GetEntityType(GameObject* obj) const;
         bool PassesFilter(GameObject* obj, const std::string& name) const;
         void ParseSearchText();
-        bool IsNodeVisible(GameObject* obj) const;
 
         // ── 延迟操作（防止遍历树时修改容器导致迭代器失效） ──
         std::shared_ptr<GameObject> m_PendingDestroyObj;
@@ -178,6 +212,8 @@ namespace Engine {
         std::unordered_map<uint32, uint32> m_NodeData; // id -> colorTag (简化)
         std::unordered_set<uint32> m_HiddenObjects;
         std::unordered_set<uint32> m_LockedObjects;
+        std::unordered_map<uint32, SelectionCallback> m_SelectionListeners;
+        uint32 m_NextSelectionListenerId = 1;
         std::unordered_set<std::string> m_CollapsedScenes;
         float m_ScrollY = 0.0f;
         GameObject* m_DragSource = nullptr;

@@ -40,6 +40,8 @@ namespace Engine {
     class ScenePanel {
     public:
         ScenePanel();
+        /// Panels registered through RegisterPanels must outlive the panel
+        /// (same contract as the viewport/manager callbacks it installs).
         ~ScenePanel() = default;
 
         ScenePanel(const ScenePanel&) = delete;
@@ -88,6 +90,9 @@ namespace Engine {
         SceneHierarchyPanel* m_Hierarchy = nullptr;
         SceneViewerPanel*    m_Viewer    = nullptr;
         SceneManagerPanel*   m_Manager   = nullptr;
+
+        /// Hierarchy 选中监听句柄（析构时注销，避免悬空回调）。
+        uint32 m_HierarchyListenerId = 0;
     };
 
 } // namespace Engine

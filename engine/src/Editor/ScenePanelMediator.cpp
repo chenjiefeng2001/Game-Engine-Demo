@@ -1,40 +1,72 @@
 #include "Engine/Editor/ScenePanelMediator.h"
+#include "Engine/Editor/EditorScenePanelLinkTools.h"
 #include "Engine/SceneHierarchyPanel.h"
 #include "Engine/Editor/SceneViewerPanel.h"
 #include "Engine/Editor/SceneManagerPanel.h"
+#include "Engine/Core/Scene/Scene.h"
+#include "Engine/Core/Scene/SceneManager.h"
 #include "Engine/Core/Log.h"
+
+#include <algorithm>
 
 namespace Engine {
 
+    namespace {
+        /// 场景组名是否真实存在（中介者只对已知名称产生副作用）。
+        bool HasSceneGroup(const std::string& name) {
+            for (const auto& group : SceneManager::GetSceneGroups())
+                if (group.groupName == name) return true;
+            return false;
+        }
+
+        /// 场景名是否可知：已加载场景，或任意场景组的 master/sub 场景。
+        /// 查看器列表同时包含 Level 场景与场景组成员，故两者都要认。
+        bool HasKnownScene(const std::string& name) {
+            const std::vector<std::string> loaded =
+                SceneManager::GetLoadedSceneNames();
+            if (std::find(loaded.begin(), loaded.end(), name) != loaded.end())
+                return true;
+
+            for (const auto& group : SceneManager::GetSceneGroups()) {
+                if (group.masterScene == name) return true;
+                for (const auto& sub : group.subScenes)
+                    if (sub.sceneName == name) return true;
+            }
+            return false;
+        }
+    } // namespace
+
     void ScenePanelMediator::OnSceneSelected(const SceneSelectionEvent& event) {
-        // 1. 同步 SceneHierarchyPanel
-        if (m_Hierarchy) {
-            // 如果选中来自 Viewer 或 Manager，通知 Hierarchy 定位到对应场景
-            if (event.source == SceneSelectionSource::Viewer ||
-                event.source == SceneSelectionSource::Manager) {
-                // 选中场景名对应的第一个根节点
-                // SceneHierarchyPanel 内部通过 SetScene 切换场景
-                Scene* scene = m_Hierarchy->GetScene();
-                if (scene && scene->GetName() != event.sceneName) {
-                    // 不强制切换场景，只做高亮提示
-                    // 具体实现由 SceneHierarchyPanel 的 SelectScene 方法处理
-                }
+        using namespace EditorScenePanelLink;
+
+        // 1. 反向同步 SceneHierarchyPanel：只有层级之外的来源（视图拾取、
+        //    Gizmo、外部脚本）携带对象名时才定位，避免层级自身选中回灌成环。
+        if (m_Hierarchy && WantsObjectSelection(event)) {
+            if (!m_Hierarchy->SelectObjectByName(event.objectName)) {
+                Log::Info("[Mediator] object '{}' not found in hierarchy scene",
+                          TrimName(event.objectName));
             }
         }
 
-        // 2. 同步 SceneViewerPanel
+        // 2. 同步 SceneViewerPanel：动作由纯逻辑解析，未知名称不清空高亮。
         if (m_Viewer) {
-            if (event.source == SceneSelectionSource::Manager) {
-                // Manager 事件携带场景组名
-                if (!event.sceneName.empty())
-                    m_Viewer->HighlightGroup(event.sceneName);
-                else
+            if (WantsFocusOnScene(event)) m_Viewer->FocusOnScene(event.sceneName);
+
+            const HighlightRequest request =
+                ResolveHighlightRequest(event, &HasSceneGroup, &HasKnownScene);
+            switch (request.action) {
+                case HighlightAction::ClearHighlights:
                     m_Viewer->ClearHighlights();
-            } else if (!event.sceneName.empty()) {
-                m_Viewer->FocusOnScene(event.sceneName);
-                m_Viewer->HighlightScene(event.sceneName);
-            } else {
-                m_Viewer->ClearHighlights();
+                    break;
+                case HighlightAction::HighlightScene:
+                    m_Viewer->HighlightScene(request.target);
+                    break;
+                case HighlightAction::HighlightGroup:
+                    m_Viewer->HighlightGroup(request.target);
+                    break;
+                case HighlightAction::None:
+                default:
+                    break;  // 保持当前高亮
             }
         }
 
@@ -58,21 +90,30 @@ namespace Engine {
     }
 
     void ScenePanelMediator::OnSoloModeChanged(const std::string& soloSceneName, bool active) {
-        m_SoloActive = active;
-        m_SoloSceneName = active ? soloSceneName : "";
+        // 空名称视为退出 Solo：不接受"当前正在 solo 某个名字为空的场景"。
+        const bool valid = EditorScenePanelLink::IsSoloRequestValid(soloSceneName, active);
+        m_SoloActive = valid;
+        m_SoloSceneName = valid
+                              ? EditorScenePanelLink::TrimName(soloSceneName)
+                              : std::string();
 
-        // Solo 模式下，SceneHierarchy 应只显示 solo 场景中的物体
-        if (m_Hierarchy) {
+        // Hierarchy：solo 的就是当前编辑场景时，把大纲恢复到全部可见，
+        // 保证 solo 视图里的每个物体都可达；不静默切换编辑场景。
+        if (m_Hierarchy && m_SoloActive) {
             Scene* scene = m_Hierarchy->GetScene();
-            if (scene && active) {
-                // 如果 Hierarchy 当前显示的场景不是 solo 场景，自动切换
-                // SceneHierarchyPanel 内部做场景切换
+            if (scene && scene->GetName() == m_SoloSceneName) {
+                m_Hierarchy->ClearHiddenObjects();
+            } else {
+                Log::Info("[Mediator] Solo target '{}' is not the edited scene "
+                          "'{}'; hierarchy keeps its scene",
+                          m_SoloSceneName,
+                          scene ? scene->GetName() : "<none>");
             }
         }
 
         Log::Info("[Mediator] Solo mode {} for scene '{}'",
-                  active ? "activated" : "deactivated",
-                  soloSceneName);
+                  m_SoloActive ? "activated" : "deactivated",
+                  m_SoloSceneName);
     }
 
 } // namespace Engine
