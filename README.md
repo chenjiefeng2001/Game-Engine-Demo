@@ -742,6 +742,18 @@ cmake --build build --target AudioPhysicsSandbox
 
 - 测试：`test_viewport_gizmo` 新增 2 个测试（`ShaderGraphLayoutTools.AlignsTopLeftAndDistributesSelectedNodes`、`ShaderGraphLayoutTools.FiltersCatalogWithFuzzyAndAliasSearch`），总数 333→335；335/335 通过。
 
+#### 新一轮审计对齐（9.570）
+
+审计发现 VFX 图面板 `DrawBlockListPanel`、`DrawBlockPins`、`HandleDragDropToContext`、`GenerateVFXCode` 仅有声明未定义；工具栏/预览面板 Play/Pause/Stop 为空实现，编译产物 `showCodePreview` 从不显示；`VFXUndoManager` 从未被任何操作写入导致 Undo/Redo 恒不可用；拖拽创建 Block 不识别落点 Context、不标选/标脏/入撤销，Block 搜索仅做简单子串匹配：
+
+| 组件 | 说明 |
+|------|------|
+| `VFXGraph/VFXGraphTools.h` · 纯搜索/上下文工具 | `ScoreVFXBlockSearch`/`FilterVFXBlockCatalog`：按名称/分组/分类做精确/前缀/子串/子序列加权模糊匹配，支持 `tex`/`texture` 别名（别名降权）并稳定排序；`FindVFXContextAtPoint` 从后向前查找包含落点的最上层可见 Context（非有限坐标/退化矩形跳过）；`AssignVFXBlockToContext` 将 Block 移入唯一 Context（落点命中优先于分类回退），需要时创建目标 Context 并标脏，未知 Block/非有限落点 Fail-Closed 不改图 |
+| `VFXGraph/VFXGraphPanel.h/.cpp` · 补全声明与交互 | 实现全部缺失方法：`DrawBlockListPanel`/`DrawBlockSearchPanel` 使用 `m_FilteredBlockIndices` 分组显示、悬停提示 Context 并支持拖拽负载；`DrawBlockPins` 提取复用输入/输出引脚绘制；`HandleDragDropToContext` 处理 Block 与黑板属性拖放，按落点分配 Context、选中新 Block 并登记撤销快照；`GenerateVFXCode` 封装 `VFXCompiler::Compile` 更新编译错误/指令数/生成代码/`showCodePreview` 并返回成功，工具栏 Compile 改走该入口，新增 `DrawCodePreview` 只读代码窗口 |
+| `VFXGraph/VFXGraphPanel.h/.cpp` · 预览/撤销/状态 | 新增基于 `VFXInstance` 的 `PlayPreview`/`PausePreview`/`StopPreview`/`UpdatePreview(dt)`（非法/负 dt 忽略、单步钳制 0.1s），工具栏与预览面板 Play/Pause/Stop 全部接线，预览窗口按粒子缓冲绘制粒子并按年龄着色、显示实时粒子数/状态；`VFXEditorState` 增加预览状态与 `previewParticleCount` 并通过 `GetEditorState` 暴露，`SetGraph` 切换时重置选择/编译/预览；`VFXUndoManager` 快照接入 Add Context/Add Block/Add Property Node/Delete Block/Connect/Remove Link/切换启用、工具栏 Undo/Redo 成功后清理选择与预览；统计面板显示预览粒子/状态，Block 悬停写入 `hoveredBlockId` |
+
+- 测试：`test_viewport_gizmo` 新增 2 个测试（`VFXGraphTools.FiltersCatalogAndAssignsBlocksToContexts`、`VFXGraphPanel.GeneratesCodeRunsPreviewAndResetsOnGraphChange`），总数 335→337；337/337 通过。
+
 #### 网格编辑增强（9.445–9.544 对象级延伸）
 
 | 组件 | 说明 |
@@ -1057,13 +1069,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.569）
+### Native / DCC 编辑器验证（本地 Debug，9.570）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **335/335** 通过（覆盖共享基础层、ShaderGraph 节点对齐/分布与快速搜索、资产浏览器 VFS 导航/挂载扫描/搜索过滤/列表视图、场景组编辑/校验/持久化、资产数据库复制与 UV 选区归一化、层级面板子树复制保留变换/组件与撤销、材质图 Min/Max/Append、时间线播放事件回调、ShaderGraph Reroute/Custom HLSL/Subgraph 与持久化、按材质选面纯函数、材质图 ComponentMask/Swizzle、标准视图清除 Roll、UV Pack 旋转岛、雕刻 Symmetrize、比例编辑 Connected Only、VFX 编译输出 Block 属性与 Spawn/Output 上下文、蒙皮全量权重归一化、网格边吸附、VFX 全类别 Block 注册与生成、网格 Recalculate Outside 与内部面清理、相机书签全状态恢复、UV 通道拷贝/交换/清空、岛平均缩放/球面投影、More/Less 与重叠/退化/合并选择、材质图含 Fresnel/Checker/Abs/Saturate/Step、雕刻遮罩 Grow/Shrink、VFX Vortex/Collision/Trail/Light 块编译与 JSON 往返、ShaderGraph Vector4/Gradient/TexelSize 与 Clone 默认值保留、时间线含关键帧/标记跳转/播放子区间/自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **337/337** 通过（覆盖共享基础层、VFX Block 搜索/上下文拖放/编译/预览/撤销、ShaderGraph 节点对齐/分布与快速搜索、资产浏览器 VFS 导航/挂载扫描/搜索过滤/列表视图、场景组编辑/校验/持久化、资产数据库复制与 UV 选区归一化、层级面板子树复制保留变换/组件与撤销、材质图 Min/Max/Append、时间线播放事件回调、ShaderGraph Reroute/Custom HLSL/Subgraph 与持久化、按材质选面纯函数、材质图 ComponentMask/Swizzle、标准视图清除 Roll、UV Pack 旋转岛、雕刻 Symmetrize、比例编辑 Connected Only、VFX 编译输出 Block 属性与 Spawn/Output 上下文、蒙皮全量权重归一化、网格边吸附、VFX 全类别 Block 注册与生成、网格 Recalculate Outside 与内部面清理、相机书签全状态恢复、UV 通道拷贝/交换/清空、岛平均缩放/球面投影、More/Less 与重叠/退化/合并选择、材质图含 Fresnel/Checker/Abs/Saturate/Step、雕刻遮罩 Grow/Shrink、VFX Vortex/Collision/Trail/Light 块编译与 JSON 往返、ShaderGraph Vector4/Gradient/TexelSize 与 Clone 默认值保留、时间线含关键帧/标记跳转/播放子区间/自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过（9.545 编译优化 + 9.546 头文件依赖收敛：全部 32 测试目标 / 36 sandbox 目标构建通过；`Scene.h`/`Config.h`/`UndoSystem.h`/`Prefab*`/`SceneSerializerV1.h`/`EngineEditor.h` 等公共头不再包含 `nlohmann/json.hpp`，`ViewportPanel.h` 已前置声明并移出网格辅助头） |

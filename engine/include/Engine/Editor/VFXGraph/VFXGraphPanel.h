@@ -68,6 +68,11 @@ namespace VFX {
         uint32 instructionCount = 0;
         std::string generatedCode;
         bool showCodePreview = false;
+
+        // Preview playback state.
+        bool previewPlaying = false;
+        bool previewPaused = false;
+        uint32 previewParticleCount = 0;
     };
 
     // ============================================================
@@ -91,12 +96,20 @@ namespace VFX {
         VFXGraphPanel();
         ~VFXGraphPanel() = default;
 
-        void SetGraph(VFXGraph* graph) { m_Graph = graph; }
+        void SetGraph(VFXGraph* graph);
         VFXGraph* GetGraph() const { return m_Graph; }
         void SetTitle(const std::string& title) { m_Title = title; }
         void OnImGui();
 
         bool GenerateVFXCode(std::string& outCode);
+        const VFXEditorState& GetEditorState() const { return m_State; }
+
+        /// Preview playback controls backed by VFXInstance. UpdatePreview
+        /// clamps non-finite/negative dt and advances at most 0.1s per call.
+        void PlayPreview();
+        void PausePreview();
+        void StopPreview();
+        void UpdatePreview(float32 dt);
 
     private:
         // ── 画布系统 ──
@@ -124,6 +137,8 @@ namespace VFX {
         void DrawPropertiesPanel();
         void DrawPreviewPanel();
         void DrawParticleStats();
+        void DrawCodePreview();
+        void EnsurePreviewInstance();
 
         // ── 辅助 ──
         ImVec2 GetPinPosition(const VFXBlock* block, const VFXPin& pin) const;
@@ -144,6 +159,8 @@ namespace VFX {
         VFXEditorState m_State;
         VFXGraph* m_Graph = nullptr;
         std::string m_Title = "VFX Graph Editor";
+        std::unique_ptr<VFXInstance> m_PreviewInstance;
+        VFXGraph* m_PreviewGraphSource = nullptr;
 
         // ── 上下文编辑 ──
         ContextType m_EditingContext = ContextType::Spawn;
