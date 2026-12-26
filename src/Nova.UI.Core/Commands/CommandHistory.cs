@@ -43,6 +43,43 @@ public sealed class CommandHistory : ICommandHistory
     public int UndoCount => _undo.Count;
     public int RedoCount => _redo.Count;
 
+    /// <summary>Undo stack projection with actor attribution (agent:&lt;id&gt;).</summary>
+    public IReadOnlyList<CommandHistoryEntry> UndoEntries
+        => _undo.Select(command => new CommandHistoryEntry(
+            command.Id, command.Label, command.ActorTag ?? string.Empty)).ToArray();
+
+    /// <summary>
+    /// One-click rollback for a contiguous trailing segment of commands owned
+    /// by @p actorTag. Stops at the first human/foreign command, respects the
+    /// authoring gate and context, prunes stale entries like Undo, and returns
+    /// the number of commands undone.
+    /// </summary>
+    public int RollbackTrailingActor(string actorTag)
+    {
+        if (!AgentActorTags.IsAgent(actorTag))
+            throw new ArgumentException(
+                "Rollback requires an agent:<id> actor tag.", nameof(actorTag));
+        EnsureAuthoringAllowed();
+        var undone = 0;
+        while (_undo.Count > 0)
+        {
+            var top = _undo[^1];
+            if (!string.Equals(top.ActorTag ?? string.Empty, actorTag,
+                    StringComparison.Ordinal))
+                break;
+            EnsureContext(top);
+            if (!top.CanUndo())
+            {
+                _undo.RemoveAt(_undo.Count - 1);
+                RaiseChanged();
+                continue;
+            }
+            Undo();
+            undone++;
+        }
+        return undone;
+    }
+
     public event EventHandler? Changed;
     public event EventHandler<UndoableCommandEventArgs>? Executed;
     public event EventHandler<UndoableCommandEventArgs>? Undone;

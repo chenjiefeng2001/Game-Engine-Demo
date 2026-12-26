@@ -137,6 +137,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private int _cyclePendingFrames;
     private ViewportSnapDetail? _snapDetail;
     private bool _gizmoDragging;
+    private IDisposable? _gizmoHumanScope;
     private bool _customToolPointerCaptured;
     private Point _customToolPointerLast;
     private bool _meshEditDragging;
@@ -1815,6 +1816,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return false;
 
         _gizmoDragging = true;
+        _gizmoHumanScope = shell.Workspace.CoPilot.BeginGizmoDrag();
         _gizmoPrimary = primary;
         _gizmoPivot = pivot;
         _gizmoHit = hit;
@@ -2620,6 +2622,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
     private void EndGizmoDrag()
     {
+        var humanScope = _gizmoHumanScope;
+        _gizmoHumanScope = null;
+        humanScope?.Dispose();
         if (_gizmoDragging && ViewModel is { } shell)
         {
             var source = shell.Workspace.ViewportFrameSource;
