@@ -16,6 +16,10 @@ namespace {
 using engine_agent::AgentActionBudget;
 using engine_agent::AgentActionDescriptor;
 using engine_agent::AgentAuditRecord;
+using engine_agent::AgentBatchCreateItem;
+using engine_agent::AgentBatchPropertyUpdate;
+using engine_agent::AgentBatchTransform;
+using engine_agent::AgentBatchTransformUpdate;
 using engine_agent::AgentComponentSchema;
 using engine_agent::AgentDiffSummary;
 using engine_agent::AgentSchemaField;
@@ -887,6 +891,188 @@ ENGINE_AGENT_API int32_t EngineAgent_ReplayStepperTraceJsonl(
         if (!engine_agent::ReplayAgentStepperTrace(records, finalHash))
             return ENGINE_AGENT_ERR_REPLAY_MISMATCH;
         *out_final_hash = finalHash;
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+namespace {
+AgentBatchTransform FromCAgentTransform(const EngineAgentTransform& in) {
+    AgentBatchTransform out;
+    out.position = Engine::Vec3(in.position[0], in.position[1], in.position[2]);
+    out.rotation = Engine::Vec3(in.rotation[0], in.rotation[1], in.rotation[2]);
+    out.scale = Engine::Vec3(in.scale[0], in.scale[1], in.scale[2]);
+    return out;
+}
+
+EngineAgentTransform ToCAgentTransform(const AgentBatchTransform& in) {
+    EngineAgentTransform out{};
+    out.position[0] = in.position.x;
+    out.position[1] = in.position.y;
+    out.position[2] = in.position.z;
+    out.rotation[0] = in.rotation.x;
+    out.rotation[1] = in.rotation.y;
+    out.rotation[2] = in.rotation.z;
+    out.scale[0] = in.scale.x;
+    out.scale[1] = in.scale.y;
+    out.scale[2] = in.scale.z;
+    return out;
+}
+}  // namespace
+
+ENGINE_AGENT_API int32_t EngineAgent_BatchCreateEntities(
+    EngineAgentSessionHandle handle, const EngineAgentBatchCreateDesc* items,
+    uint32_t count, EngineAgentEntityHandle* out_handles) {
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    return GuardWithAudit(
+        session, "batch_create_entities",
+        [items, count, out_handles](AgentSession* s) -> int32_t {
+            if (!items || count == 0 || !out_handles)
+                return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+            std::vector<AgentBatchCreateItem> converted;
+            converted.reserve(count);
+            for (uint32_t i = 0; i < count; ++i) {
+                size_t nameLen = 0;
+                if (!BoundedCStringLength(items[i].name,
+                                          ENGINE_AGENT_SCHEMA_NAME_CAP,
+                                          nameLen)) {
+                    return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+                }
+                AgentBatchCreateItem item;
+                item.name.assign(items[i].name, nameLen);
+                item.transform = FromCAgentTransform(items[i].transform);
+                converted.push_back(std::move(item));
+            }
+            std::vector<uint64_t> created;
+            const int32_t status = s->BatchCreateEntities(converted, created);
+            if (status != ENGINE_AGENT_OK) return status;
+            for (size_t i = 0; i < created.size(); ++i)
+                out_handles[i].value = created[i];
+            return ENGINE_AGENT_OK;
+        });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_BatchSetTransforms(
+    EngineAgentSessionHandle handle,
+    const EngineAgentBatchTransformItem* items, uint32_t count) {
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    return GuardWithAudit(
+        session, "batch_set_transforms",
+        [items, count](AgentSession* s) -> int32_t {
+            if (!items || count == 0)
+                return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+            std::vector<AgentBatchTransformUpdate> updates;
+            updates.reserve(count);
+            for (uint32_t i = 0; i < count; ++i) {
+                AgentBatchTransformUpdate update;
+                update.handle = items[i].handle;
+                update.transform = FromCAgentTransform(items[i].transform);
+                updates.push_back(update);
+            }
+            return s->BatchSetTransforms(updates);
+        });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_BatchSetProperties(
+    EngineAgentSessionHandle handle,
+    const EngineAgentBatchPropertyItem* items, uint32_t count) {
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    return GuardWithAudit(
+        session, "batch_set_properties",
+        [items, count](AgentSession* s) -> int32_t {
+            if (!items || count == 0)
+                return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+            std::vector<AgentBatchPropertyUpdate> updates;
+            updates.reserve(count);
+            for (uint32_t i = 0; i < count; ++i) {
+                size_t keyLen = 0;
+                size_t valueLen = 0;
+                if (!BoundedCStringLength(items[i].key,
+                                          ENGINE_AGENT_SCHEMA_NAME_CAP,
+                                          keyLen) ||
+                    !BoundedCStringLength(items[i].value,
+                                          ENGINE_AGENT_PRECONDITION_CAP,
+                                          valueLen)) {
+                    return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+                }
+                AgentBatchPropertyUpdate update;
+                update.handle = items[i].handle;
+                update.key.assign(items[i].key, keyLen);
+                update.value.assign(items[i].value, valueLen);
+                updates.push_back(std::move(update));
+            }
+            return s->BatchSetProperties(updates);
+        });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_BatchAlignEntities(
+    EngineAgentSessionHandle handle, const uint64_t* handles, uint32_t count,
+    int32_t axis, float target_value) {
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    return GuardWithAudit(
+        session, "batch_align_entities",
+        [handles, count, axis, target_value](AgentSession* s) -> int32_t {
+            if (!handles || count == 0)
+                return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+            std::vector<uint64_t> values(handles, handles + count);
+            return s->BatchAlignEntities(values, axis, target_value);
+        });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_BatchScatterEntities(
+    EngineAgentSessionHandle handle, const uint64_t* handles, uint32_t count,
+    const float origin[3], const float spacing[3], int32_t columns) {
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    return GuardWithAudit(
+        session, "batch_scatter_entities",
+        [handles, count, origin, spacing, columns](AgentSession* s) -> int32_t {
+            if (!handles || count == 0 || !origin || !spacing)
+                return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+            std::vector<uint64_t> values(handles, handles + count);
+            return s->BatchScatterEntities(
+                values, Engine::Vec3(origin[0], origin[1], origin[2]),
+                Engine::Vec3(spacing[0], spacing[1], spacing[2]), columns);
+        });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_GetEntityTransform(
+    EngineAgentSessionHandle handle, EngineAgentEntityHandle entity,
+    EngineAgentTransform* out) {
+    if (!out) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        AgentBatchTransform transform;
+        const int32_t status =
+            session->GetEntityTransform(entity.value, transform);
+        if (status != ENGINE_AGENT_OK) return status;
+        *out = ToCAgentTransform(transform);
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_GetEntityProperty(
+    EngineAgentSessionHandle handle, EngineAgentEntityHandle entity,
+    const char* key, char* out, int32_t cap) {
+    if (!out || cap <= 0 || !key)
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        std::string value;
+        const int32_t status = session->GetEntityProperty(entity.value, key,
+                                                          value);
+        if (status != ENGINE_AGENT_OK) return status;
+        if (!CopyOutCString(value, out, cap))
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
         return ENGINE_AGENT_OK;
     } catch (...) {
         return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;

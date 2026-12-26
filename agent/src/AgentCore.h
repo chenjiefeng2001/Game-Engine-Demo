@@ -12,14 +12,17 @@
 #include "engine_agent/AgentBranchSandbox.h"
 #include "engine_agent/AgentDiffSummary.h"
 #include "engine_agent/AgentTrace.h"
+#include "engine_agent/AgentBatchTools.h"
 #include "Engine/Core/Content/ProjectPaths.h"
 
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace engine_agent {
 
@@ -45,6 +48,9 @@ struct AgentErrorRecord {
 struct AgentBranchableState {
     AgentHandleRegistry entityHandles{ENGINE_AGENT_HANDLE_KIND_ENTITY, 1048576};
     std::unordered_map<uint64_t, std::string> entityNames;
+    std::unordered_map<uint64_t, AgentBatchTransform> entityTransforms;
+    std::unordered_map<uint64_t, std::map<std::string, std::string>>
+        entityProperties;
     uint64_t nextEntitySerial = 1;
     AgentDeterministicStepController stepper;
     AgentDiffSummary diff;
@@ -112,6 +118,22 @@ public:
 
     int32_t CreateEntity(const char* name, uint64_t& outRaw);
     int32_t DestroyEntity(uint64_t raw);
+
+    int32_t BatchCreateEntities(const std::vector<AgentBatchCreateItem>& items,
+                                std::vector<uint64_t>& outRawHandles);
+    int32_t BatchSetTransforms(
+        const std::vector<AgentBatchTransformUpdate>& updates);
+    int32_t BatchSetProperties(
+        const std::vector<AgentBatchPropertyUpdate>& updates);
+    int32_t BatchAlignEntities(const std::vector<uint64_t>& rawHandles,
+                               int32_t axis, float targetValue);
+    int32_t BatchScatterEntities(const std::vector<uint64_t>& rawHandles,
+                                 const Vec3& origin, const Vec3& spacing,
+                                 int32_t columns);
+    int32_t GetEntityTransform(uint64_t raw,
+                               AgentBatchTransform& outTransform) const;
+    int32_t GetEntityProperty(uint64_t raw, const char* key,
+                              std::string& outValue) const;
     bool IsEntityValid(uint64_t raw) const {
         return m_Branch.Working().entityHandles.Validate(raw);
     }

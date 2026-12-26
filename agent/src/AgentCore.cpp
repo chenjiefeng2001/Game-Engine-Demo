@@ -5,6 +5,7 @@
 #include "Engine/Editor/UndoSystem.h"
 
 #include <memory>
+#include <unordered_set>
 #include <utility>
 
 namespace engine_agent {
@@ -313,10 +314,12 @@ int32_t AgentSession::CreateEntity(const char* name, uint64_t& outRaw) {
         return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
     }
     state.entityNames.emplace(raw, std::move(resolvedName));
+    state.entityTransforms.emplace(raw, AgentBatchTransform{});
     if (budgeted && !m_Budget.RecordModifiedEntities(1)) {
         // Roll back the slot if the budget changed between check and commit.
         (void)state.entityHandles.Release(raw);
         state.entityNames.erase(raw);
+        state.entityTransforms.erase(raw);
         return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
     }
     (void)AddAgentEntityDiff(state.diff, raw, state.entityNames[raw],
@@ -346,10 +349,273 @@ int32_t AgentSession::DestroyEntity(uint64_t raw) {
         return ENGINE_AGENT_ERR_INVALID_HANDLE;
     }
     state.entityNames.erase(raw);
+    state.entityTransforms.erase(raw);
+    state.entityProperties.erase(raw);
     if (budgeted) (void)m_Budget.RecordModifiedEntities(1);
     (void)AddAgentEntityDiff(state.diff, raw, destroyedName,
                              AgentEntityChangeKind::Destroyed);
     m_Branch.NoteModification();
+    return ENGINE_AGENT_OK;
+}
+
+namespace {
+constexpr uint32_t kAgentBatchMaxItems = 100000;
+
+bool ValidateUniqueLiveHandles(const AgentBranchableState& state,
+                               const std::vector<uint64_t>& handles,
+                               size_t& outCount) {
+    outCount = handles.size();
+    if (handles.empty() || handles.size() > kAgentBatchMaxItems)
+        return false;
+    std::unordered_set<uint64_t> seen;
+    seen.reserve(handles.size());
+    for (uint64_t raw : handles) {
+        if (!state.entityHandles.Validate(raw)) return false;
+        if (!seen.insert(raw).second) return false;
+    }
+    return true;
+}
+}  // namespace
+
+int32_t AgentSession::BatchCreateEntities(
+    const std::vector<AgentBatchCreateItem>& items,
+    std::vector<uint64_t>& outRawHandles) {
+    outRawHandles.clear();
+    if (!HasAgentPermission(m_PermissionMask,
+                            ENGINE_AGENT_PERMISSION_SCENE_AUTHORING)) {
+        return ENGINE_AGENT_ERR_PERMISSION_DENIED;
+    }
+    if (m_Preemption.IsPreempted()) return ENGINE_AGENT_ERR_PREEMPTED;
+    if (items.empty() || items.size() > kAgentBatchMaxItems)
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentBranchableState& state = m_Branch.Working();
+    for (const AgentBatchCreateItem& item : items) {
+        if (item.name.size() > kAgentMaxEntityNameLength)
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        if (!IsValidAgentBatchTransform(item.transform))
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    }
+    const size_t count = items.size();
+    if (state.entityHandles.LiveCount() + count >
+        state.entityHandles.MaxSlots()) {
+        return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    }
+    const bool budgeted = m_Budget.IsTransactionActive();
+    if (budgeted && !m_Budget.CanModifyEntities(
+                        static_cast<uint32_t>(count))) {
+        return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    }
+
+    std::vector<uint64_t> created;
+    created.reserve(count);
+    auto rollback = [&]() {
+        for (uint64_t raw : created) {
+            (void)state.entityHandles.Release(raw);
+            state.entityNames.erase(raw);
+            state.entityTransforms.erase(raw);
+            state.entityProperties.erase(raw);
+        }
+    };
+    for (const AgentBatchCreateItem& item : items) {
+        uint64_t raw = 0;
+        if (!state.entityHandles.Create(raw)) {
+            rollback();
+            return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+        }
+        created.push_back(raw);
+        std::string name = item.name;
+        if (name.empty()) {
+            name = "Entity_" + std::to_string(state.nextEntitySerial++);
+        }
+        state.entityNames.emplace(raw, name);
+        state.entityTransforms.emplace(raw, item.transform);
+    }
+    if (budgeted &&
+        !m_Budget.RecordModifiedEntities(static_cast<uint32_t>(count))) {
+        rollback();
+        return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    }
+    for (size_t i = 0; i < created.size(); ++i) {
+        (void)AddAgentEntityDiff(state.diff, created[i],
+                                 state.entityNames[created[i]],
+                                 AgentEntityChangeKind::Created);
+    }
+    m_Branch.NoteModification();
+    outRawHandles = std::move(created);
+    return ENGINE_AGENT_OK;
+}
+
+int32_t AgentSession::BatchSetTransforms(
+    const std::vector<AgentBatchTransformUpdate>& updates) {
+    if (!HasAgentPermission(m_PermissionMask,
+                            ENGINE_AGENT_PERMISSION_SCENE_AUTHORING)) {
+        return ENGINE_AGENT_ERR_PERMISSION_DENIED;
+    }
+    if (m_Preemption.IsPreempted()) return ENGINE_AGENT_ERR_PREEMPTED;
+    if (updates.empty() || updates.size() > kAgentBatchMaxItems)
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentBranchableState& state = m_Branch.Working();
+    std::unordered_set<uint64_t> seen;
+    seen.reserve(updates.size());
+    for (const AgentBatchTransformUpdate& update : updates) {
+        if (!state.entityHandles.Validate(update.handle) ||
+            !seen.insert(update.handle).second) {
+            return ENGINE_AGENT_ERR_INVALID_HANDLE;
+        }
+        if (!IsValidAgentBatchTransform(update.transform))
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    }
+    const bool budgeted = m_Budget.IsTransactionActive();
+    if (budgeted && !m_Budget.CanModifyEntities(
+                        static_cast<uint32_t>(updates.size()))) {
+        return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    }
+    if (budgeted &&
+        !m_Budget.RecordModifiedEntities(
+            static_cast<uint32_t>(updates.size()))) {
+        return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    }
+    for (const AgentBatchTransformUpdate& update : updates) {
+        state.entityTransforms[update.handle] = update.transform;
+    }
+    m_Branch.NoteModification();
+    return ENGINE_AGENT_OK;
+}
+
+int32_t AgentSession::BatchSetProperties(
+    const std::vector<AgentBatchPropertyUpdate>& updates) {
+    if (!HasAgentPermission(m_PermissionMask,
+                            ENGINE_AGENT_PERMISSION_SCENE_AUTHORING)) {
+        return ENGINE_AGENT_ERR_PERMISSION_DENIED;
+    }
+    if (m_Preemption.IsPreempted()) return ENGINE_AGENT_ERR_PREEMPTED;
+    if (updates.empty() || updates.size() > kAgentBatchMaxItems)
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentBranchableState& state = m_Branch.Working();
+    std::unordered_set<std::string> seenPairs;
+    std::unordered_set<uint64_t> uniqueEntities;
+    seenPairs.reserve(updates.size());
+    for (const AgentBatchPropertyUpdate& update : updates) {
+        if (!state.entityHandles.Validate(update.handle))
+            return ENGINE_AGENT_ERR_INVALID_HANDLE;
+        if (update.key.empty() ||
+            update.key.size() > kAgentBatchPropertyKeyMaxLength ||
+            update.value.size() > kAgentBatchPropertyValueMaxLength) {
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        }
+        std::string pair = std::to_string(update.handle);
+        pair.push_back('\0');
+        pair += update.key;
+        if (!seenPairs.insert(std::move(pair)).second)
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        uniqueEntities.insert(update.handle);
+    }
+    const uint32_t entityCount =
+        static_cast<uint32_t>(uniqueEntities.size());
+    const bool budgeted = m_Budget.IsTransactionActive();
+    if (budgeted && !m_Budget.CanModifyEntities(entityCount))
+        return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    if (budgeted && !m_Budget.RecordModifiedEntities(entityCount))
+        return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    for (const AgentBatchPropertyUpdate& update : updates) {
+        state.entityProperties[update.handle][update.key] = update.value;
+    }
+    m_Branch.NoteModification();
+    return ENGINE_AGENT_OK;
+}
+
+int32_t AgentSession::BatchAlignEntities(
+    const std::vector<uint64_t>& rawHandles, int32_t axis,
+    float targetValue) {
+    if (!HasAgentPermission(m_PermissionMask,
+                            ENGINE_AGENT_PERMISSION_SCENE_AUTHORING)) {
+        return ENGINE_AGENT_ERR_PERMISSION_DENIED;
+    }
+    if (m_Preemption.IsPreempted()) return ENGINE_AGENT_ERR_PREEMPTED;
+    AgentBranchableState& state = m_Branch.Working();
+    size_t count = 0;
+    if (!ValidateUniqueLiveHandles(state, rawHandles, count))
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    if (axis < 0 || axis > 2 || !std::isfinite(targetValue))
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    const bool budgeted = m_Budget.IsTransactionActive();
+    if (budgeted &&
+        !m_Budget.CanModifyEntities(static_cast<uint32_t>(count))) {
+        return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    }
+    if (budgeted &&
+        !m_Budget.RecordModifiedEntities(static_cast<uint32_t>(count))) {
+        return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    }
+    for (uint64_t raw : rawHandles) {
+        AgentBatchTransform& transform = state.entityTransforms[raw];
+        if (axis == 0) transform.position.x = targetValue;
+        else if (axis == 1) transform.position.y = targetValue;
+        else transform.position.z = targetValue;
+    }
+    m_Branch.NoteModification();
+    return ENGINE_AGENT_OK;
+}
+
+int32_t AgentSession::BatchScatterEntities(
+    const std::vector<uint64_t>& rawHandles, const Vec3& origin,
+    const Vec3& spacing, int32_t columns) {
+    if (!HasAgentPermission(m_PermissionMask,
+                            ENGINE_AGENT_PERMISSION_SCENE_AUTHORING)) {
+        return ENGINE_AGENT_ERR_PERMISSION_DENIED;
+    }
+    if (m_Preemption.IsPreempted()) return ENGINE_AGENT_ERR_PREEMPTED;
+    AgentBranchableState& state = m_Branch.Working();
+    size_t count = 0;
+    if (!ValidateUniqueLiveHandles(state, rawHandles, count))
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    if (!engine_agent::IsFiniteVec3(origin) ||
+        !engine_agent::IsFiniteVec3(spacing) || columns <= 0)
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    const bool budgeted = m_Budget.IsTransactionActive();
+    if (budgeted &&
+        !m_Budget.CanModifyEntities(static_cast<uint32_t>(count))) {
+        return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    }
+    if (budgeted &&
+        !m_Budget.RecordModifiedEntities(static_cast<uint32_t>(count))) {
+        return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    }
+    for (size_t i = 0; i < rawHandles.size(); ++i) {
+        AgentBatchTransform& transform =
+            state.entityTransforms[rawHandles[i]];
+        transform.position = ComputeAgentScatterPosition(
+            static_cast<uint32_t>(i), origin, spacing, columns);
+    }
+    m_Branch.NoteModification();
+    return ENGINE_AGENT_OK;
+}
+
+int32_t AgentSession::GetEntityTransform(
+    uint64_t raw, AgentBatchTransform& outTransform) const {
+    const AgentBranchableState& state = m_Branch.Working();
+    if (!state.entityHandles.Validate(raw))
+        return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    const auto it = state.entityTransforms.find(raw);
+    outTransform = it != state.entityTransforms.end()
+                       ? it->second
+                       : AgentBatchTransform{};
+    return ENGINE_AGENT_OK;
+}
+
+int32_t AgentSession::GetEntityProperty(uint64_t raw, const char* key,
+                                        std::string& outValue) const {
+    const AgentBranchableState& state = m_Branch.Working();
+    if (!state.entityHandles.Validate(raw))
+        return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    if (!key || key[0] == '\0')
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    const auto entityIt = state.entityProperties.find(raw);
+    if (entityIt == state.entityProperties.end())
+        return ENGINE_AGENT_ERR_NOT_FOUND;
+    const auto valueIt = entityIt->second.find(key);
+    if (valueIt == entityIt->second.end()) return ENGINE_AGENT_ERR_NOT_FOUND;
+    outValue = valueIt->second;
     return ENGINE_AGENT_OK;
 }
 
