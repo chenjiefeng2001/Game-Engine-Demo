@@ -2721,8 +2721,14 @@ TEST(EngineAgentCapi, BatchPrimitivesAtomicBudgetAnd1000Entities) {
         std::snprintf(p.key, sizeof(p.key), "mass");
         std::snprintf(p.value, sizeof(p.value), "1.5");
     }
+    const auto propertiesStart = std::chrono::steady_clock::now();
     ASSERT_EQ(EngineAgent_BatchSetProperties(session, props.data(), count),
               ENGINE_AGENT_OK);
+    const double propertiesMs =
+        std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - propertiesStart)
+            .count();
+    EXPECT_LT(propertiesMs, 250.0);
     char propOut[128]{};
     ASSERT_EQ(EngineAgent_GetEntityProperty(session, handles[500], "mass",
                                             propOut, sizeof(propOut)),
@@ -2750,9 +2756,15 @@ TEST(EngineAgentCapi, BatchPrimitivesAtomicBudgetAnd1000Entities) {
     std::vector<uint64_t> rawHandles(count);
     for (uint32_t i = 0; i < count; ++i)
         rawHandles[i] = handles[i].value;
+    const auto alignStart = std::chrono::steady_clock::now();
     ASSERT_EQ(EngineAgent_BatchAlignEntities(session, rawHandles.data(),
                                              count, 1, 5.0f),
               ENGINE_AGENT_OK);
+    const double alignMs =
+        std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - alignStart)
+            .count();
+    EXPECT_LT(alignMs, 250.0);
     ASSERT_EQ(EngineAgent_GetEntityTransform(session, handles[777],
                                              &outTransform),
               ENGINE_AGENT_OK);
@@ -2766,9 +2778,27 @@ TEST(EngineAgentCapi, BatchPrimitivesAtomicBudgetAnd1000Entities) {
     EXPECT_FLOAT_EQ(outTransform.position[1], 5.0f);
     const float origin[3] = {0.0f, 0.0f, 0.0f};
     const float spacing[3] = {2.0f, 0.0f, 3.0f};
+    const auto scatterStart = std::chrono::steady_clock::now();
     ASSERT_EQ(EngineAgent_BatchScatterEntities(
                   session, rawHandles.data(), count, origin, spacing, 10),
               ENGINE_AGENT_OK);
+    const double scatterMs =
+        std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - scatterStart)
+            .count();
+    EXPECT_LT(scatterMs, 250.0);
+    std::printf(
+        "[BENCH] 1000-entity batch: create=%.3f ms transforms=%.3f ms "
+        "properties=%.3f ms align=%.3f ms scatter=%.3f ms\n",
+        createMs, transformMs, propertiesMs, alignMs, scatterMs);
+#ifdef NDEBUG
+    // Release target: every 1000-entity batch primitive stays under 5 ms.
+    EXPECT_LT(createMs, 5.0);
+    EXPECT_LT(transformMs, 5.0);
+    EXPECT_LT(propertiesMs, 5.0);
+    EXPECT_LT(alignMs, 5.0);
+    EXPECT_LT(scatterMs, 5.0);
+#endif
     ASSERT_EQ(EngineAgent_GetEntityTransform(session, handles[0],
                                              &outTransform),
               ENGINE_AGENT_OK);
