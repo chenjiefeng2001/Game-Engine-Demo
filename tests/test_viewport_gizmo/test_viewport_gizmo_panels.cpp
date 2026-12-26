@@ -7,6 +7,7 @@
 #include "Engine/Editor/AssetBrowserPanel.h"
 #include "Engine/Editor/AssetDatabase.h"
 #include "Engine/Editor/EditorCamera.h"
+#include "Engine/Editor/Animation/CurveEditor.h"
 #include "Engine/Editor/EditorAssetBrowserTools.h"
 #include "Engine/Editor/EditorSceneGroupTools.h"
 #include "Engine/Editor/EditorSceneViewerTools.h"
@@ -3356,6 +3357,137 @@ TEST(EditorCamera, SnapsGridAngleAndRespectsRotationLock) {
     camera.ProcessInput(0.1f);
     EXPECT_NE(camera.GetYaw(), yaw);
     EXPECT_NE(camera.GetPitch(), pitch);
+}
+
+TEST(CurveEditor, EvaluatesModesPersistsFixturesAndRejectsMalformed) {
+    using namespace Engine;
+    namespace A = Engine::Animation;
+    A::AnimTrack track;
+    track.keyframes = {
+        A::Keyframe{1.0f, 2.0f, 0.0f, 0.0f,
+                    A::Keyframe::TangentMode::Linear,
+                    A::Keyframe::TangentMode::Linear},
+        A::Keyframe{0.0f, 0.0f, 0.0f, 0.0f,
+                    A::Keyframe::TangentMode::Linear,
+                    A::Keyframe::TangentMode::Linear},
+        A::Keyframe{2.0f, 4.0f, 0.0f, 0.0f,
+                    A::Keyframe::TangentMode::Auto,
+                    A::Keyframe::TangentMode::Auto}};
+    EXPECT_NEAR(track.Evaluate(0.5f), 1.0f, 1e-5f);
+    EXPECT_NEAR(track.Evaluate(2.0f), 4.0f, 1e-5f);
+    EXPECT_FLOAT_EQ(track.Evaluate(-1.0f), 0.0f);
+    EXPECT_FLOAT_EQ(track.Evaluate(5.0f), 4.0f);
+    EXPECT_FLOAT_EQ(track.Evaluate(std::numeric_limits<float>::quiet_NaN()),
+                    0.0f);
+
+    A::AnimTrack stepped;
+    stepped.keyframes = {
+        A::Keyframe{0.0f, 1.0f, 0.0f, 0.0f,
+                    A::Keyframe::TangentMode::Stepped,
+                    A::Keyframe::TangentMode::Stepped},
+        A::Keyframe{1.0f, 5.0f, 0.0f, 0.0f,
+                    A::Keyframe::TangentMode::Auto,
+                    A::Keyframe::TangentMode::Auto}};
+    EXPECT_FLOAT_EQ(stepped.Evaluate(0.99f), 1.0f);
+    EXPECT_FLOAT_EQ(stepped.Evaluate(1.0f), 5.0f);
+
+    A::AnimTrack cubic;
+    cubic.keyframes = {
+        A::Keyframe{0.0f, 0.0f, 0.0f, 2.0f,
+                    A::Keyframe::TangentMode::Auto,
+                    A::Keyframe::TangentMode::Auto},
+        A::Keyframe{1.0f, 0.0f, 0.0f, 0.0f,
+                    A::Keyframe::TangentMode::Auto,
+                    A::Keyframe::TangentMode::Auto}};
+    EXPECT_NEAR(cubic.Evaluate(0.5f), 0.25f, 1e-5f);
+
+    A::AnimTrack duplicate;
+    duplicate.keyframes = {A::Keyframe{0.0f, 1.0f}, A::Keyframe{0.0f, 3.0f},
+                           A::Keyframe{1.0f, 5.0f}};
+    EXPECT_TRUE(std::isfinite(duplicate.Evaluate(0.5f)));
+    EXPECT_NEAR(duplicate.Evaluate(0.5f), 4.0f, 1e-5f);
+
+    A::CurveEditor editor;
+    editor.SetDuration(3.0f);
+    editor.SetPlayhead(1.25f);
+    auto& move = editor.AddTrack("Move");
+    move.path = "Root/Player";
+    move.property = "position.x";
+    move.minValue = -1.0f;
+    move.maxValue = 5.0f;
+    move.expanded = false;
+    move.color = ImColor(0.2f, 0.3f, 0.4f, 1.0f);
+    A::Keyframe key;
+    key.time = 0.5f;
+    key.value = 2.5f;
+    key.inTangent = 0.4f;
+    key.outTangent = -0.8f;
+    key.inMode = A::Keyframe::TangentMode::Linear;
+    key.outMode = A::Keyframe::TangentMode::Stepped;
+    key.selected = true;
+    move.keyframes.push_back(key);
+    auto& scale = editor.AddTrack("Scale");
+    scale.keyframes.push_back(A::Keyframe{0.0f, 1.0f});
+    editor.AddEvent("Footstep", 1.5f);
+    ASSERT_NE(editor.GetEvent(0), nullptr);
+    editor.GetEvent(0)->parameter = "loud";
+
+    std::error_code ec;
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path(ec) /
+        ("curve_editor_" + GUID::Generate().ToString() + ".json");
+    ASSERT_FALSE(ec);
+    ASSERT_TRUE(editor.SaveToFile(path.string()));
+    A::CurveEditor loaded;
+    ASSERT_TRUE(loaded.LoadFromFile(path.string()));
+    EXPECT_FLOAT_EQ(loaded.GetDuration(), 3.0f);
+    EXPECT_FLOAT_EQ(loaded.GetPlayhead(), 1.25f);
+    ASSERT_EQ(loaded.GetTrackCount(), 2);
+    A::AnimTrack* loadedMove = loaded.GetTrack(0);
+    ASSERT_NE(loadedMove, nullptr);
+    EXPECT_EQ(loadedMove->name, "Move");
+    EXPECT_EQ(loadedMove->path, "Root/Player");
+    EXPECT_EQ(loadedMove->property, "position.x");
+    EXPECT_FLOAT_EQ(loadedMove->minValue, -1.0f);
+    EXPECT_FLOAT_EQ(loadedMove->maxValue, 5.0f);
+    EXPECT_FALSE(loadedMove->expanded);
+    EXPECT_NEAR(loadedMove->color.Value.x, 0.2f, 1e-4f);
+    EXPECT_NEAR(loadedMove->color.Value.y, 0.3f, 1e-4f);
+    EXPECT_NEAR(loadedMove->color.Value.z, 0.4f, 1e-4f);
+    ASSERT_EQ(loadedMove->keyframes.size(), 1u);
+    EXPECT_FLOAT_EQ(loadedMove->keyframes[0].time, 0.5f);
+    EXPECT_FLOAT_EQ(loadedMove->keyframes[0].value, 2.5f);
+    EXPECT_FLOAT_EQ(loadedMove->keyframes[0].inTangent, 0.4f);
+    EXPECT_FLOAT_EQ(loadedMove->keyframes[0].outTangent, -0.8f);
+    EXPECT_EQ(loadedMove->keyframes[0].inMode,
+              A::Keyframe::TangentMode::Linear);
+    EXPECT_EQ(loadedMove->keyframes[0].outMode,
+              A::Keyframe::TangentMode::Stepped);
+    EXPECT_TRUE(loadedMove->keyframes[0].selected);
+    ASSERT_EQ(loaded.GetEventCount(), 1);
+    ASSERT_NE(loaded.GetEvent(0), nullptr);
+    EXPECT_FLOAT_EQ(loaded.GetEvent(0)->time, 1.5f);
+    EXPECT_EQ(loaded.GetEvent(0)->name, "Footstep");
+    EXPECT_EQ(loaded.GetEvent(0)->parameter, "loud");
+
+    const std::filesystem::path badPath =
+        std::filesystem::temp_directory_path(ec) /
+        ("curve_editor_bad_" + GUID::Generate().ToString() + ".json");
+    ASSERT_FALSE(ec);
+    {
+        std::ofstream bad(badPath);
+        bad << R"({"version":1,"duration":-4.0,"tracks":[]})";
+    }
+    EXPECT_FALSE(loaded.LoadFromFile(badPath.string()));
+    EXPECT_EQ(loaded.GetTrackCount(), 2);
+    EXPECT_FLOAT_EQ(loaded.GetDuration(), 3.0f);
+
+    loadedMove->keyframes[0].value =
+        std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(loaded.SaveToFile(path.string()));
+    std::filesystem::remove(path, ec);
+    std::filesystem::remove(badPath, ec);
+    EXPECT_FALSE(ec);
 }
 
 } // namespace
