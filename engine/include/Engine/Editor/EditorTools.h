@@ -19,6 +19,7 @@
 #include "Engine/Editor/EditorDefs.h"
 #include "Engine/Editor/EditorCamera.h"
 #include "Engine/Core/RHI/MathTypes.h"
+#include <string>
 
 namespace Engine {
 
@@ -51,6 +52,14 @@ namespace Engine {
     bool SaveCameraBookmark(int index, const EditorCamera& camera);
     bool LoadCameraBookmark(int index, EditorCamera& camera);
     bool HasCameraBookmark(int index);
+
+    /// Bookmark file persistence (9.599). When a non-empty storage path is
+    /// configured the manager lazily loads it on first access and writes it
+    /// after every successful save. Empty path keeps bookmarks in memory only.
+    bool SaveCameraBookmarksToFile(const std::string& path);
+    bool LoadCameraBookmarksFromFile(const std::string& path);
+    void SetCameraBookmarkStoragePath(const std::string& path);
+    const std::string& GetCameraBookmarkStoragePath();
 
     // ═══════════════════════════════════════════════════════════════
     // 2. 选择过滤（视口拾取门控）

@@ -2,6 +2,7 @@
 #include "Engine/Editor/SelectionAlignment.h"
 #include "Engine/Editor/EditorDefs.h"
 #include "Engine/Editor/EditorCamera.h"
+#include "Engine/Editor/EditorCameraBookmarkTools.h"
 #include "Engine/Core/Input.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Core/IRenderContext.h"
@@ -22,6 +23,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -38,32 +40,6 @@ namespace Engine {
     // ═══════════════════════════════════════════════════════════════
     // 2. 相机书签管理
     // ═══════════════════════════════════════════════════════════════
-
-    namespace CameraBookmarkDetail {
-        inline bool IsValidBookmark(const CameraBookmark& b) {
-            auto finite3 = [](const Vec3& v) {
-                return std::isfinite(v.x) && std::isfinite(v.y) &&
-                       std::isfinite(v.z);
-            };
-            if (!b.valid || !finite3(b.position) || !finite3(b.focusPoint))
-                return false;
-            if (!std::isfinite(b.distance) || b.distance <= 0.0f) return false;
-            if (!std::isfinite(b.yaw) || !std::isfinite(b.pitch) ||
-                !std::isfinite(b.roll))
-                return false;
-            if (b.pitch < -90.0f || b.pitch > 90.0f) return false;
-            if (!std::isfinite(b.fieldOfView) || b.fieldOfView <= 0.0f ||
-                b.fieldOfView >= 180.0f)
-                return false;
-            if (!std::isfinite(b.orthographicSize) ||
-                b.orthographicSize <= 0.0f)
-                return false;
-            if (!std::isfinite(b.nearPlane) || !std::isfinite(b.farPlane) ||
-                b.nearPlane <= 0.0f || b.farPlane <= b.nearPlane)
-                return false;
-            return true;
-        }
-    }
 
     bool CaptureCameraBookmark(const EditorCamera& camera,
                                CameraBookmark& outBookmark) {
@@ -82,14 +58,14 @@ namespace Engine {
         bm.orthographic =
             camera.GetProjectionType() == CameraProjectionType::Orthographic;
         bm.valid = true;
-        if (!CameraBookmarkDetail::IsValidBookmark(bm)) return false;
+        if (!IsValidCameraBookmark(bm)) return false;
         outBookmark = std::move(bm);
         return true;
     }
 
     bool ApplyCameraBookmark(const CameraBookmark& bookmark,
                              EditorCamera& camera) {
-        if (!CameraBookmarkDetail::IsValidBookmark(bookmark)) return false;
+        if (!IsValidCameraBookmark(bookmark)) return false;
         camera.SetProjectionType(bookmark.orthographic
                                      ? CameraProjectionType::Orthographic
                                      : CameraProjectionType::Perspective);
@@ -106,20 +82,42 @@ namespace Engine {
 
     class CameraBookmarkManager {
     public:
-        static constexpr int kMaxBookmarks = 10;
+        static constexpr int kMaxBookmarks = kCameraBookmarkSlotCount;
 
-        CameraBookmarkManager() {
-            for (int i = 0; i < kMaxBookmarks; ++i) {
-                m_Bookmarks[i].name = "Bookmark " + std::to_string(i + 1);
-            }
+        CameraBookmarkManager()
+            : m_Bookmarks(MakeDefaultCameraBookmarkTable()) {}
+
+        void SetStoragePath(const std::string& path) {
+            m_StoragePath = path;
+            m_Bookmarks = MakeDefaultCameraBookmarkTable();
+            // 非空路径下次访问时惰性装载；空路径保持纯内存模式。
+            m_Loaded = m_StoragePath.empty();
+        }
+
+        const std::string& StoragePath() const { return m_StoragePath; }
+
+        bool SaveToFile(const std::string& path) {
+            if (path.empty()) return false;
+            EnsureLoaded();
+            return SaveCameraBookmarkTableToFile(m_Bookmarks, path);
+        }
+
+        bool LoadFromFile(const std::string& path) {
+            CameraBookmarkTable loaded;
+            if (!LoadCameraBookmarkTableFromFile(path, loaded)) return false;
+            m_Bookmarks = std::move(loaded);
+            m_Loaded = true;
+            return true;
         }
 
         bool SaveBookmark(int index, const EditorCamera& camera) {
             if (index < 0 || index >= kMaxBookmarks) return false;
+            EnsureLoaded();
             CameraBookmark captured;
             captured.name = m_Bookmarks[index].name;
             if (!CaptureCameraBookmark(camera, captured)) return false;
             m_Bookmarks[index] = std::move(captured);
+            Persist();
             ENGINE_LOG_INFO("CameraBookmark", "Saved bookmark {}: '{}'",
                             index + 1, m_Bookmarks[index].name);
             return true;
@@ -127,6 +125,7 @@ namespace Engine {
 
         bool LoadBookmark(int index, EditorCamera& camera) {
             if (index < 0 || index >= kMaxBookmarks) return false;
+            EnsureLoaded();
             const auto& bm = m_Bookmarks[index];
             if (!ApplyCameraBookmark(bm, camera)) return false;
             ENGINE_LOG_INFO("CameraBookmark", "Loaded bookmark {}: '{}'",
@@ -134,14 +133,16 @@ namespace Engine {
             return true;
         }
 
-        bool HasBookmark(int index) const {
-            return index >= 0 && index < kMaxBookmarks &&
-                   m_Bookmarks[index].valid;
+        bool HasBookmark(int index) {
+            if (index < 0 || index >= kMaxBookmarks) return false;
+            EnsureLoaded();
+            return m_Bookmarks[index].valid;
         }
 
         bool HandleShortcuts(EditorCamera& camera) {
             IInput* input = Input::Get();
             if (!input) return false;
+            EnsureLoaded();
 
             bool ctrl = input->IsKeyDown(KeyCode::LeftCtrl) ||
                         input->IsKeyDown(KeyCode::RightCtrl);
@@ -161,7 +162,32 @@ namespace Engine {
         }
 
     private:
-        CameraBookmark m_Bookmarks[kMaxBookmarks];
+        void EnsureLoaded() {
+            if (m_Loaded) return;
+            m_Loaded = true;
+            if (m_StoragePath.empty()) return;
+            CameraBookmarkTable loaded;
+            if (LoadCameraBookmarkTableFromFile(m_StoragePath, loaded))
+                m_Bookmarks = std::move(loaded);
+        }
+
+        void Persist() {
+            if (m_StoragePath.empty()) return;
+            std::error_code ec;
+            const std::filesystem::path storagePath(m_StoragePath);
+            const std::filesystem::path parent = storagePath.parent_path();
+            if (!parent.empty())
+                std::filesystem::create_directories(parent, ec);
+            if (!SaveCameraBookmarkTableToFile(m_Bookmarks, m_StoragePath)) {
+                ENGINE_LOG_WARN("CameraBookmark",
+                                "Failed to persist bookmarks: {}",
+                                m_StoragePath);
+            }
+        }
+
+        CameraBookmarkTable m_Bookmarks;
+        std::string m_StoragePath;
+        bool m_Loaded = true;
     };
 
     // 全局书签管理器实例
@@ -304,6 +330,22 @@ namespace Engine {
 
     bool HasCameraBookmark(int index) {
         return s_BookmarkManager.HasBookmark(index);
+    }
+
+    bool SaveCameraBookmarksToFile(const std::string& path) {
+        return s_BookmarkManager.SaveToFile(path);
+    }
+
+    bool LoadCameraBookmarksFromFile(const std::string& path) {
+        return s_BookmarkManager.LoadFromFile(path);
+    }
+
+    void SetCameraBookmarkStoragePath(const std::string& path) {
+        s_BookmarkManager.SetStoragePath(path);
+    }
+
+    const std::string& GetCameraBookmarkStoragePath() {
+        return s_BookmarkManager.StoragePath();
     }
 
 

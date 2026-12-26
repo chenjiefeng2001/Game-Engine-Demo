@@ -349,6 +349,10 @@ namespace Engine {
             app->LoadEngineSettingsFile(kEditorPreferencesPath);
         });
 
+        // ── 相机书签持久化（9.599）──
+        // 书签此前只存在进程内，重启即丢失；默认落盘到 Library 下。
+        SetCameraBookmarkStoragePath("Library/camera_bookmarks.json");
+
         // ── 资产浏览器生产接线（9.597）──
         // 此前 m_AssetBrowser 从未 Init、EditorAssetDatabase 在生产代码中
         // 从未 Initialize，AssetBrowser 面板一直绑定空数据库；这里初始化
