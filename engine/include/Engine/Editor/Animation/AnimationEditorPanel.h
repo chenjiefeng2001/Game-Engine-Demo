@@ -14,6 +14,7 @@
 #include "Engine/Types.h"
 #include "Engine/Core/RHI/MathTypes.h"
 #include "Engine/Editor/Animation/CurveEditor.h"
+#include "Engine/Editor/Animation/EditorAnimationEditorTools.h"
 #include "Engine/Editor/AssetTypes.h"  // GUID, AssetType
 #include "Engine/Core/EventBus.h"
 
@@ -75,12 +76,7 @@ namespace Engine {
         bool        isAnyState     = false;
     };
 
-    struct SMTransitionData {
-        uint32_t    fromNodeId;
-        uint32_t    toNodeId;
-        float       blendDuration = 0.1f;
-        std::string conditionDesc;
-    };
+    using SMTransitionData = AnimStateMachineTransition;
 
     // ============================================================
     // 动画剪辑数据（与 AnimationClip 资源对应）
@@ -121,8 +117,43 @@ namespace Engine {
         void SetPlayhead(float time) { m_Playhead = time; }
         float GetPlayhead() const { return m_Playhead; }
         bool IsPlaying() const { return m_IsPlaying; }
+        void SetPlaying(bool playing) { m_IsPlaying = playing; }
+        void SetLooping(bool looping) { m_Looping = looping; }
+        bool IsLooping() const { return m_Looping; }
+        void SetPlaybackSpeed(float speed);
+        float GetPlaybackSpeed() const { return m_PlaybackSpeed; }
+        /** Pure-logic playback tick shared with OnImGui's per-frame update. */
+        void AdvancePlayback(float dt);
 
         CurveEditor& GetCurveEditor() { return m_CurveEditor; }
+
+        // ── 状态机参数编辑（9.595）──
+        int AddStateMachineParameter(AnimParameterType type);
+        bool RemoveStateMachineParameter(int index);
+        const std::vector<AnimStateMachineParameter>& GetStateMachineParameters() const {
+            return m_SMParameters;
+        }
+
+        // ── 状态机图操作（失败关闭，9.595）──
+        bool DeleteStateMachineNode(int index);
+        bool SetDefaultStateMachineNode(int index);
+        bool AddStateMachineTransition(int fromNode, int toNode,
+                                       float blendDuration = 0.15f);
+        int GetStateMachineNodeCount() const { return static_cast<int>(m_SMNodes.size()); }
+        const SMNodeData* GetStateMachineNode(int index) const {
+            return (index >= 0 && index < static_cast<int>(m_SMNodes.size()))
+                       ? &m_SMNodes[index]
+                       : nullptr;
+        }
+        int GetStateMachineTransitionCount() const {
+            return static_cast<int>(m_SMTransitions.size());
+        }
+        const SMTransitionData* GetStateMachineTransition(int index) const {
+            return (index >= 0 && index < static_cast<int>(m_SMTransitions.size()))
+                       ? &m_SMTransitions[index]
+                       : nullptr;
+        }
+        int GetSelectedStateMachineNode() const { return m_SelectedSMNode; }
 
     private:
         // ── 内部子面板 ──
@@ -160,6 +191,7 @@ namespace Engine {
         // ── 状态机数据 ──
         std::vector<SMNodeData>       m_SMNodes;
         std::vector<SMTransitionData> m_SMTransitions;
+        std::vector<AnimStateMachineParameter> m_SMParameters;
         int  m_SelectedSMNode     = -1;
         int  m_SelectedSMTrans    = -1;
 
