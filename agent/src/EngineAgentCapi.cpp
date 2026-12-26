@@ -13,6 +13,7 @@
 
 namespace {
 
+using engine_agent::AgentActionBudget;
 using engine_agent::AgentAuditRecord;
 using engine_agent::AgentSession;
 
@@ -81,6 +82,47 @@ bool ParseActorTag(const char (&tag)[ENGINE_AGENT_ACTOR_TAG_CAP],
     }
     outTag.assign(tag, length);
     return true;
+}
+
+const char* DefaultMessageFor(int32_t status) {
+    switch (status) {
+        case ENGINE_AGENT_ERR_INVALID_ARGUMENT: return "invalid argument";
+        case ENGINE_AGENT_ERR_INVALID_STRUCT_SIZE: return "invalid struct_size";
+        case ENGINE_AGENT_ERR_INVALID_HANDLE: return "invalid or stale handle";
+        case ENGINE_AGENT_ERR_NOT_FOUND: return "not found";
+        case ENGINE_AGENT_ERR_PERMISSION_DENIED: return "permission denied";
+        case ENGINE_AGENT_ERR_BUDGET_EXCEEDED: return "action budget exceeded";
+        case ENGINE_AGENT_ERR_PREEMPTED: return "preempted by human input";
+        case ENGINE_AGENT_ERR_PATH_REJECTED: return "path rejected by sandbox";
+        case ENGINE_AGENT_ERR_NOT_SUPPORTED: return "not supported";
+        case ENGINE_AGENT_ERR_RUNTIME_EXCEPTION:
+            return "native runtime exception";
+        default: return "operation rejected";
+    }
+}
+
+template <typename Function>
+int32_t GuardWithAudit(AgentSession* session, const char* action,
+                       Function&& function) noexcept {
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        const int32_t status = function(session);
+        session->RecordAudit(action, status);
+        if (status != ENGINE_AGENT_OK) {
+            session->SetError(status, DefaultMessageFor(status));
+        }
+        return status;
+    } catch (const std::exception& exception) {
+        session->RecordAudit(action, ENGINE_AGENT_ERR_RUNTIME_EXCEPTION);
+        session->SetError(ENGINE_AGENT_ERR_RUNTIME_EXCEPTION,
+                          exception.what());
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    } catch (...) {
+        session->RecordAudit(action, ENGINE_AGENT_ERR_RUNTIME_EXCEPTION);
+        session->SetError(ENGINE_AGENT_ERR_RUNTIME_EXCEPTION,
+                          "unknown native exception");
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
 }
 
 }  // namespace
@@ -200,9 +242,7 @@ ENGINE_AGENT_API EngineAgentEntityHandle EngineAgent_CreateEntity(
         const int32_t status = session->CreateEntity(name, raw);
         session->RecordAudit("create_entity", status);
         if (status != ENGINE_AGENT_OK) {
-            session->SetError(status, status == ENGINE_AGENT_ERR_INVALID_ARGUMENT
-                                          ? "invalid entity name"
-                                          : "entity creation rejected");
+            session->SetError(status, DefaultMessageFor(status));
             return EngineAgentEntityHandle{0};
         }
         return EngineAgentEntityHandle{raw};
@@ -229,7 +269,7 @@ ENGINE_AGENT_API int32_t EngineAgent_DestroyEntity(
         const int32_t status = session->DestroyEntity(entity.value);
         session->RecordAudit("destroy_entity", status);
         if (status != ENGINE_AGENT_OK) {
-            session->SetError(status, "invalid or stale handle");
+            session->SetError(status, DefaultMessageFor(status));
         }
         return status;
     } catch (const std::exception& exception) {
@@ -298,6 +338,168 @@ ENGINE_AGENT_API int32_t EngineAgent_GetAuditEntry(
         CopyFixedString(out->actor_tag, record.actorTag);
         CopyFixedString(out->action, record.action);
         return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_CheckPermission(
+    EngineAgentSessionHandle handle, uint32_t required_mask) {
+    AgentSession* session = FindSession(handle);
+    return GuardWithAudit(session, "check_permission",
+                          [required_mask](AgentSession* s) {
+                              return s->CheckPermission(required_mask);
+                          });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_GetPermissionMask(
+    EngineAgentSessionHandle handle, uint32_t* out_mask) {
+    if (!out_mask) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    *out_mask = session->PermissionMask();
+    return ENGINE_AGENT_OK;
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_SetProjectRoot(
+    EngineAgentSessionHandle handle, const char* absolute_root) {
+    AgentSession* session = FindSession(handle);
+    return GuardWithAudit(session, "set_project_root",
+                          [absolute_root](AgentSession* s) {
+                              return s->SetProjectRoot(absolute_root);
+                          });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_ValidatePath(
+    EngineAgentSessionHandle handle, const char* path, char* out,
+    int32_t cap) {
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        std::string resolved;
+        int32_t status = session->ValidatePath(path, resolved);
+        if (status == ENGINE_AGENT_OK) {
+            if (!out || cap <= 0 ||
+                resolved.size() >= static_cast<size_t>(cap)) {
+                status = ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+            } else {
+                std::memcpy(out, resolved.data(), resolved.size());
+                out[resolved.size()] = '\0';
+            }
+        }
+        session->RecordAudit("validate_path", status);
+        if (status != ENGINE_AGENT_OK) {
+            session->SetError(status, DefaultMessageFor(status));
+        }
+        return status;
+    } catch (const std::exception& exception) {
+        session->RecordAudit("validate_path",
+                             ENGINE_AGENT_ERR_RUNTIME_EXCEPTION);
+        session->SetError(ENGINE_AGENT_ERR_RUNTIME_EXCEPTION,
+                          exception.what());
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    } catch (...) {
+        session->RecordAudit("validate_path",
+                             ENGINE_AGENT_ERR_RUNTIME_EXCEPTION);
+        session->SetError(ENGINE_AGENT_ERR_RUNTIME_EXCEPTION,
+                          "unknown native exception");
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_BeginTransaction(
+    EngineAgentSessionHandle handle) {
+    AgentSession* session = FindSession(handle);
+    return GuardWithAudit(session, "begin_transaction",
+                          [](AgentSession* s) {
+                              return s->BeginTransaction();
+                          });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_CommitTransaction(
+    EngineAgentSessionHandle handle) {
+    AgentSession* session = FindSession(handle);
+    return GuardWithAudit(session, "commit_transaction",
+                          [](AgentSession* s) {
+                              return s->CommitTransaction();
+                          });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_CancelTransaction(
+    EngineAgentSessionHandle handle) {
+    AgentSession* session = FindSession(handle);
+    return GuardWithAudit(session, "cancel_transaction",
+                          [](AgentSession* s) {
+                              return s->CancelTransaction();
+                          });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_RecordEntityModifications(
+    EngineAgentSessionHandle handle, uint32_t count) {
+    AgentSession* session = FindSession(handle);
+    return GuardWithAudit(session, "record_entity_modifications",
+                          [count](AgentSession* s) {
+                              return s->RecordEntityModifications(count);
+                          });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_RecordStepTime(
+    EngineAgentSessionHandle handle, uint32_t milliseconds) {
+    AgentSession* session = FindSession(handle);
+    return GuardWithAudit(session, "record_step_time",
+                          [milliseconds](AgentSession* s) {
+                              return s->RecordStepMilliseconds(milliseconds);
+                          });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_GetBudgetInfo(
+    EngineAgentSessionHandle handle, EngineAgentBudgetInfo* out) {
+    if (!out) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        std::memset(out, 0, sizeof(*out));
+        const AgentActionBudget& budget = session->Budget();
+        out->struct_size = static_cast<uint32_t>(sizeof(*out));
+        out->transaction_active = budget.IsTransactionActive() ? 1 : 0;
+        out->modified_entities = budget.ModifiedEntitiesInTransaction();
+        out->max_entities_per_transaction =
+            budget.MaxEntitiesPerTransaction();
+        out->last_step_milliseconds = budget.LastStepMilliseconds();
+        out->max_step_milliseconds = budget.MaxStepMilliseconds();
+        out->step_violations = budget.StepViolationCount();
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_NotifyHumanInput(
+    EngineAgentSessionHandle handle) {
+    AgentSession* session = FindSession(handle);
+    return GuardWithAudit(session, "human_preempt",
+                          [](AgentSession* s) -> int32_t {
+                              s->NoteHumanInput();
+                              return ENGINE_AGENT_OK;
+                          });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_ClearPreemption(
+    EngineAgentSessionHandle handle) {
+    AgentSession* session = FindSession(handle);
+    return GuardWithAudit(session, "clear_preemption",
+                          [](AgentSession* s) -> int32_t {
+                              s->ClearPreemption();
+                              return ENGINE_AGENT_OK;
+                          });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_IsPreempted(
+    EngineAgentSessionHandle handle) {
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        return session->IsPreempted() ? 1 : 0;
     } catch (...) {
         return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
     }
