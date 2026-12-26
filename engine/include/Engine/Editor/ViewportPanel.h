@@ -662,6 +662,15 @@ namespace Engine {
         using SceneCopyPasteCallback = std::function<void()>; // Ctrl+C / Ctrl+V
         using ScenePasteAvailableCallback = std::function<bool()>;
         using DropAssetCallback = std::function<void(const std::string&, const float*)>;
+        /// Drops @p physicalPath at viewport-local pixel (@p localX, @p localY)
+        /// inside a @p viewportWidth x @p viewportHeight area: casts a camera
+        /// ray to the y=0 ground plane (or along the ray at camera distance)
+        /// and invokes the registered DropAssetCallback. Invalid coordinates,
+        /// paths or missing camera/callback fail closed with false.
+        bool DropAssetAtScreenPosition(const std::string& physicalPath,
+                                       float localX, float localY,
+                                       float viewportWidth,
+                                       float viewportHeight);
         void SetSceneCreateCallback(SceneCreateCallback cb) { m_SceneCreateCallback = std::move(cb); }
         void SetSceneDeleteCallback(SceneDeleteCallback cb) { m_SceneDeleteCallback = std::move(cb); }
         void SetSceneDuplicateCallback(SceneDuplicateCallback cb) { m_SceneDuplicateCallback = std::move(cb); }

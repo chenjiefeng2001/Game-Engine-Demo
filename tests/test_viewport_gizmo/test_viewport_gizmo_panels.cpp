@@ -13,6 +13,7 @@
 #include "Engine/Editor/EditorInspectorTools.h"
 #include "Engine/Editor/EditorConsoleTools.h"
 #include "Engine/Editor/EditorHierarchyTools.h"
+#include "Engine/Editor/EditorViewportDropTools.h"
 #include "Engine/ConsolePanel.h"
 #include "Engine/InspectorPanel.h"
 #include "Engine/Editor/ProfilerPanel.h"
@@ -4708,6 +4709,110 @@ TEST(SceneHierarchyPanel, ColorTagsUniqueSelectionAndInitSubscriptionLifetime) {
     EventBus::Publish(EntitySelectedEvent{ root.get() });
     EXPECT_EQ(temporaryCalls, callsAfterDestroy);
     EXPECT_EQ(selectionCalls, 3);
+}
+
+TEST(EditorViewportDropTools, ExtractsPathsDerivesNamesAndComputesDropPositions) {
+    using namespace Engine;
+    const char path[] = "C:/Assets/tower.mesh";
+    EXPECT_EQ(ExtractViewportDropAssetPath(path, sizeof(path)),
+              "C:/Assets/tower.mesh");
+    const char spaced[] = "  C:/Assets/hero.png  ";
+    EXPECT_EQ(ExtractViewportDropAssetPath(spaced, sizeof(spaced)),
+              "C:/Assets/hero.png");
+    EXPECT_TRUE(ExtractViewportDropAssetPath(nullptr, 10).empty());
+    EXPECT_TRUE(ExtractViewportDropAssetPath("", 0).empty());
+    EXPECT_TRUE(ExtractViewportDropAssetPath("abc", 3).empty());
+    const char blanks[] = "   ";
+    EXPECT_TRUE(ExtractViewportDropAssetPath(blanks, sizeof(blanks)).empty());
+
+    EXPECT_EQ(DeriveViewportDropEntityName("C:/Assets/tower.mesh"), "tower");
+    EXPECT_EQ(DeriveViewportDropEntityName("C:\\Assets\\hero.character.png"),
+              "hero.character");
+    EXPECT_EQ(DeriveViewportDropEntityName("C:/Assets/"), "Dropped Asset");
+    EXPECT_EQ(DeriveViewportDropEntityName(""), "Dropped Asset");
+
+    const auto hit = ComputeEditorViewportDropPosition(
+        Vec3(2.0f, 5.0f, 3.0f), Vec3(0.0f, -1.0f, 0.0f), 0.0f, 7.0f);
+    EXPECT_TRUE(hit.valid);
+    EXPECT_TRUE(hit.hitGroundPlane);
+    EXPECT_NEAR(hit.position.x, 2.0f, 1e-5);
+    EXPECT_NEAR(hit.position.y, 0.0f, 1e-5);
+    EXPECT_NEAR(hit.position.z, 3.0f, 1e-5);
+
+    const auto fallback = ComputeEditorViewportDropPosition(
+        Vec3(0.0f, 5.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f), 0.0f, 4.0f);
+    EXPECT_TRUE(fallback.valid);
+    EXPECT_FALSE(fallback.hitGroundPlane);
+    EXPECT_NEAR(fallback.position.x, 4.0f, 1e-5);
+    EXPECT_NEAR(fallback.position.y, 5.0f, 1e-5);
+    EXPECT_NEAR(fallback.position.z, 0.0f, 1e-5);
+
+    const auto upward = ComputeEditorViewportDropPosition(
+        Vec3(0.0f, 5.0f, 0.0f), Vec3(0.0f, 2.0f, 0.0f), 0.0f, 3.0f);
+    EXPECT_TRUE(upward.valid);
+    EXPECT_FALSE(upward.hitGroundPlane);
+    EXPECT_NEAR(upward.position.y, 8.0f, 1e-5);
+
+    EXPECT_FALSE(ComputeEditorViewportDropPosition(
+                     Vec3(0.0f, 5.0f, 0.0f), Vec3(0.0f, 0.0f, 0.0f), 0.0f,
+                     5.0f)
+                     .valid);
+    EXPECT_FALSE(ComputeEditorViewportDropPosition(
+                     Vec3(0.0f, 5.0f, 0.0f), Vec3(0.0f, -1.0f, 0.0f), 0.0f,
+                     -1.0f)
+                     .valid);
+    EXPECT_FALSE(ComputeEditorViewportDropPosition(
+                     Vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f),
+                     Vec3(0.0f, -1.0f, 0.0f), 0.0f, 5.0f)
+                     .valid);
+}
+
+TEST(ViewportPanel, DropAssetAtScreenPositionInvokesCallbackAndFailsClosed) {
+    using namespace Engine;
+    ViewportPanel panel("Viewport");
+    EditorCamera& camera = panel.GetCamera();
+    camera.SetFocusPoint(Vec3(1.0f, 0.0f, 2.0f));
+    camera.SetDistance(10.0f);
+    camera.SetYaw(35.0f);
+    camera.SetPitch(-30.0f);
+    camera.SetViewportSize(800.0f, 600.0f);
+    camera.OnUpdate(0.0f);
+
+    int calls = 0;
+    std::string receivedPath;
+    Vec3 receivedPosition(99.0f, 99.0f, 99.0f);
+    panel.SetDropAssetCallback([&](const std::string& path,
+                                   const float* position) {
+        ++calls;
+        receivedPath = path;
+        receivedPosition =
+            Vec3(position[0], position[1], position[2]);
+    });
+    EXPECT_TRUE(panel.DropAssetAtScreenPosition(
+        "  C:/Assets/tower.mesh  ", 400.0f, 300.0f, 800.0f, 600.0f));
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(receivedPath, "C:/Assets/tower.mesh");
+    EXPECT_NEAR(receivedPosition.x, 1.0f, 1e-2);
+    EXPECT_NEAR(receivedPosition.y, 0.0f, 1e-2);
+    EXPECT_NEAR(receivedPosition.z, 2.0f, 1e-2);
+
+    EXPECT_FALSE(panel.DropAssetAtScreenPosition(
+        "C:/Assets/hero.png", -1.0f, 300.0f, 800.0f, 600.0f));
+    EXPECT_FALSE(panel.DropAssetAtScreenPosition(
+        "", 400.0f, 300.0f, 800.0f, 600.0f));
+    EXPECT_FALSE(panel.DropAssetAtScreenPosition(
+        "   ", 400.0f, 300.0f, 800.0f, 600.0f));
+    EXPECT_FALSE(panel.DropAssetAtScreenPosition(
+        "C:/Assets/hero.png", 400.0f, 300.0f, 0.0f, 600.0f));
+    EXPECT_FALSE(panel.DropAssetAtScreenPosition(
+        "C:/Assets/hero.png", std::numeric_limits<float>::quiet_NaN(),
+        300.0f, 800.0f, 600.0f));
+    EXPECT_EQ(calls, 1);
+
+    panel.SetDropAssetCallback(nullptr);
+    EXPECT_FALSE(panel.DropAssetAtScreenPosition(
+        "C:/Assets/hero.png", 400.0f, 300.0f, 800.0f, 600.0f));
+    EXPECT_EQ(calls, 1);
 }
 
 } // namespace

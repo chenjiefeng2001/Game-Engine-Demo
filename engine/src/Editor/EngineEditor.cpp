@@ -30,6 +30,7 @@
     #include "Engine/Editor/EditorTools.h"
     #include "Engine/Editor/EditorDefs.h"
     #include "Engine/Editor/EditorMeshAsset.h"
+#include "Engine/Editor/EditorViewportDropTools.h"
     #include "Engine/Core/FileSystem.h"
     #include "Engine/Editor/ShaderGraph/ShaderNodes.h"
 
@@ -377,6 +378,30 @@ namespace Engine {
             scene->AddObject(obj);
             OnSelectionChanged(obj.get()); // 自动选中新建的物体
         });
+
+        // Asset browser drag/drop: spawn an undoable entity named after the
+        // dropped asset at the computed world-space drop point.
+        m_Impl->m_Viewport.SetDropAssetCallback(
+            [this](const std::string& assetPath, const float* position) {
+                Scene* scene = m_Impl->m_SceneManager.GetScene();
+                if (!scene || !position) return;
+                const std::string base =
+                    DeriveViewportDropEntityName(assetPath);
+                std::string name = base;
+                int suffix = 2;
+                while (scene->FindObject(name) != nullptr)
+                    name = base + " (" + std::to_string(suffix++) + ")";
+                auto obj = std::make_shared<GameObject>(name);
+                obj->GetTransform().SetPosition(position[0], position[1],
+                                                position[2]);
+                scene->AddObject(obj);
+                UndoManager::Get().GetGlobalStack().PushCommand(
+                    std::make_unique<CreateGameObjectCommand>(scene, obj));
+                OnSelectionChanged(obj.get());
+                ENGINE_LOG_INFO("Editor",
+                                "Dropped asset '{}' -> entity '{}'",
+                                assetPath, name);
+            });
 
         m_Impl->m_Viewport.SetSceneDeleteCallback([this]() {
             Scene* scene = m_Impl->m_SceneManager.GetScene();
