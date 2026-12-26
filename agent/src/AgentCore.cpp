@@ -12,7 +12,9 @@ AgentSession::AgentSession(uint32_t permissionMask,
       m_MaxEntitiesPerTransaction(maxEntitiesPerTransaction),
       m_MaxStepMilliseconds(maxStepMilliseconds),
       m_ActorTag(std::move(actorTag)),
-      m_Budget(maxEntitiesPerTransaction, maxStepMilliseconds) {}
+      m_Budget(maxEntitiesPerTransaction, maxStepMilliseconds) {
+    RegisterBuiltInAgentCatalog(m_SchemaCatalog, m_ActionRegistry);
+}
 
 uint64_t AgentSession::RecordAudit(const char* action, int32_t status) {
     AgentAuditRecord record;

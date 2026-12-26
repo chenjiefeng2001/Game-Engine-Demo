@@ -7,6 +7,7 @@
 
 #include "engine_agent/AgentHandles.h"
 #include "engine_agent/AgentPolicy.h"
+#include "engine_agent/AgentSchema.h"
 #include "Engine/Core/Content/ProjectPaths.h"
 
 #include <cstdint>
@@ -70,6 +71,9 @@ public:
     int32_t RecordStepMilliseconds(uint32_t milliseconds);
     const AgentActionBudget& Budget() const { return m_Budget; }
 
+    const AgentSchemaCatalog& Schemas() const { return m_SchemaCatalog; }
+    const AgentActionRegistry& Actions() const { return m_ActionRegistry; }
+
     int32_t CreateEntity(const char* name, uint64_t& outRaw);
     int32_t DestroyEntity(uint64_t raw);
     bool IsEntityValid(uint64_t raw) const {
@@ -87,6 +91,8 @@ private:
     AgentActionBudget m_Budget;
     AgentPreemptionGate m_Preemption;
     std::optional<Engine::Content::ProjectRoot> m_ProjectRoot;
+    AgentSchemaCatalog m_SchemaCatalog;
+    AgentActionRegistry m_ActionRegistry;
 
     AgentHandleRegistry m_EntityHandles{ENGINE_AGENT_HANDLE_KIND_ENTITY,
                                          1048576};

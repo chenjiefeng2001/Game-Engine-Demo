@@ -23,7 +23,7 @@ C++20/C#/Python 一等 SDK），不做 MCP/HTTP/JSON-RPC 浅包装层。
 |---|---|---|---|
 | `9.440` EngineAgentABI C 契约与强类型句柄 | 完成 | `agent/include/engine_agent/capi.h`、`AgentHandles.h`、`agent/src/AgentCore.*`、`EngineAgentCapi.cpp`、独立 `EngineAgent` 静态库 + `test_engine_agent` | `test_engine_agent` 3/3 通过（ABI v1.0、结构尺寸/偏移静态断言、C TU 编译兼容、强类型句柄 kind/generation 注册表失败关闭、RuntimeGuard 异常边界、CreateDesc/KillSession 失败关闭、ActorTag 审计与 LastError） |
 | `9.441` 权限域/动作预算/路径沙箱/抢占令牌 | 完成 | `agent/include/engine_agent/AgentPolicy.h`、`AgentCore.*`、`EngineAgentCapi.cpp`、ABI v1.1 增量函数（CheckPermission/GetPermissionMask/SetProjectRoot/ValidatePath/Begin/Commit/CancelTransaction/RecordEntityModifications/RecordStepTime/GetBudgetInfo/NotifyHumanInput/ClearPreemption/IsPreempted、`EngineAgentBudgetInfo`） | `test_engine_agent` 5/5 通过（权限域拒绝、ProjectRoot 沙箱相对/绝对/越界/越权校验、事务实体上限 3 回滚不变、步进耗时 10ms 上限与违规计数、人类抢占阻断全部变更且 Clear 后恢复） |
-| `9.442` 反射驱动 SchemaCatalog & ActionRegistry | 待开始 | — | — |
+| `9.442` 反射驱动 SchemaCatalog & ActionRegistry | 完成 | `agent/include/engine_agent/AgentSchema.h`、`AgentCore.*` 内建 Transform Schema + 9 个动作描述、`capi.h` ABI v1.2 自省查询（GetSchemaCount/GetSchemaInfo/GetSchemaFieldInfo/GetActionCount/GetActionInfo 与 SchemaInfo/FieldInfo/ActionInfo 布局） | `test_engine_agent` 7/7 通过（字段/组件/动作失败关闭校验、Reflect::MetaClass 范围/类型导入、重复注册拒绝、C ABI 查询 Transform 字段与动作权限/副作用/前置条件、销毁会话后失效关闭） |
 | `9.443` 确定性 Headless 步进控制器 | 待开始 | — | — |
 | `9.444` SpeculativeBranchSandbox | 待开始 | — | — |
 | `9.445` DiffSummary 与诊断反馈聚合 | 待开始 | — | — |
