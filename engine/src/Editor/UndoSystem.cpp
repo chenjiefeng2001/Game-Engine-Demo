@@ -545,6 +545,52 @@ namespace Engine {
             m_ApplyCallback(m_BeforeSnapshot);
     }
 
+    namespace {
+        /// Executes grouped child commands in order and undoes them in
+        /// reverse order as a single undo step.
+        class CompoundUndoCommand : public UndoCommand {
+        public:
+            CompoundUndoCommand(std::string description,
+                                std::vector<std::unique_ptr<UndoCommand>> children)
+                : m_Description(std::move(description)),
+                  m_Children(std::move(children)) {}
+
+            const char* GetDescription() const override {
+                return m_Description.c_str();
+            }
+
+            void Execute() override {
+                for (auto& child : m_Children) {
+                    if (child) child->Execute();
+                }
+            }
+
+            void Undo() override {
+                for (size_t i = m_Children.size(); i-- > 0;) {
+                    if (m_Children[i]) m_Children[i]->Undo();
+                }
+            }
+
+            std::vector<uint64> GetAffectedObjectIDs() const override {
+                std::vector<uint64> result;
+                for (const auto& child : m_Children) {
+                    if (!child) continue;
+                    const auto ids = child->GetAffectedObjectIDs();
+                    for (uint64 id : ids) {
+                        if (std::find(result.begin(), result.end(), id) ==
+                            result.end())
+                            result.push_back(id);
+                    }
+                }
+                return result;
+            }
+
+        private:
+            std::string m_Description;
+            std::vector<std::unique_ptr<UndoCommand>> m_Children;
+        };
+    } // namespace
+
     // ============================================================
     // UndoStack
     // ============================================================
@@ -644,11 +690,14 @@ namespace Engine {
         if (m_GroupLevel <= 0) return;
 
         m_GroupLevel--;
-        if (m_GroupLevel == 0 && !m_GroupCommands.empty()) {
-            // 将组内所有命令打包成一个 UndoCommand 组
-            // 简化实现：只推送第一个命令（实际应创建 CompoundCommand）
-            PushInternal(std::move(m_GroupCommands.front()));
-            m_GroupCommands.clear();
+        if (m_GroupLevel == 0) {
+            if (!m_GroupCommands.empty()) {
+                auto compound = std::make_unique<CompoundUndoCommand>(
+                    m_GroupLabel, std::move(m_GroupCommands));
+                m_GroupCommands.clear();
+                PushInternal(std::move(compound));
+            }
+            m_GroupLabel.clear();
         }
     }
 

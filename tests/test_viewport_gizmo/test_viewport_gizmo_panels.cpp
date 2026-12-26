@@ -3587,4 +3587,115 @@ TEST(DependencyTracker, NotifiesOutsideLockSerializesFailClosedAndCyclesSafe) {
     EXPECT_FALSE(edge.IsUsed(a));
 }
 
+class TestIntUndoCommand : public Engine::UndoCommand {
+public:
+    TestIntUndoCommand(int* target, int before, int after, const char* desc,
+                       std::vector<uint64> ids)
+        : m_Target(target), m_Before(before), m_After(after), m_Desc(desc),
+          m_Ids(std::move(ids)) {}
+
+    const char* GetDescription() const override { return m_Desc.c_str(); }
+    void Execute() override { *m_Target = m_After; }
+    void Undo() override { *m_Target = m_Before; }
+    std::vector<uint64> GetAffectedObjectIDs() const override { return m_Ids; }
+
+private:
+    int* m_Target;
+    int m_Before;
+    int m_After;
+    std::string m_Desc;
+    std::vector<uint64> m_Ids;
+};
+
+TEST(UndoStack, GroupClosesIntoCompoundUndoRedoAndAffectedIds) {
+    using namespace Engine;
+    int value = 0;
+    UndoStack stack;
+    std::vector<std::vector<uint64>> dirtyEvents;
+    stack.SetDirtyCallback([&](const std::vector<uint64>& ids) {
+        dirtyEvents.push_back(ids);
+    });
+    value = 1;
+    stack.PushCommand(std::make_unique<TestIntUndoCommand>(
+        &value, 0, 1, "one", std::vector<uint64>{10}));
+    value = 2;
+    stack.PushCommand(std::make_unique<TestIntUndoCommand>(
+        &value, 1, 2, "two", std::vector<uint64>{20}));
+    EXPECT_EQ(stack.GetUndoCount(), 2u);
+
+    value = 3;
+    stack.OpenGroup("Batch");
+    stack.PushCommand(std::make_unique<TestIntUndoCommand>(
+        &value, 2, 3, "three", std::vector<uint64>{20}));
+    value = 4;
+    stack.PushCommand(std::make_unique<TestIntUndoCommand>(
+        &value, 3, 4, "four", std::vector<uint64>{30}));
+    stack.CloseGroup();
+    EXPECT_EQ(stack.GetUndoCount(), 3u);
+    EXPECT_EQ(stack.GetUndoDescription(), "Batch");
+    ASSERT_FALSE(dirtyEvents.empty());
+    EXPECT_EQ(dirtyEvents.back(), (std::vector<uint64>{20, 30}));
+    EXPECT_TRUE(stack.Undo());
+    EXPECT_EQ(value, 2);
+    EXPECT_EQ(stack.GetUndoDescription(), "two");
+    EXPECT_TRUE(stack.Undo());
+    EXPECT_EQ(value, 1);
+    EXPECT_TRUE(stack.Undo());
+    EXPECT_EQ(value, 0);
+    EXPECT_FALSE(stack.Undo());
+    EXPECT_TRUE(stack.Redo());
+    EXPECT_EQ(value, 1);
+    EXPECT_TRUE(stack.Redo());
+    EXPECT_EQ(value, 2);
+    EXPECT_TRUE(stack.Redo());
+    EXPECT_EQ(value, 4);
+    EXPECT_EQ(stack.GetUndoDescription(), "Batch");
+
+    EXPECT_TRUE(stack.Undo());
+    EXPECT_EQ(value, 2);
+    value = 5;
+    stack.PushCommand(std::make_unique<TestIntUndoCommand>(
+        &value, 2, 5, "five", std::vector<uint64>{}));
+    EXPECT_EQ(stack.GetRedoCount(), 0u);
+    EXPECT_EQ(stack.GetUndoCount(), 3u);
+
+    int nestedValue = 0;
+    UndoStack nested;
+    nested.OpenGroup("Outer");
+    nestedValue = 1;
+    nested.PushCommand(std::make_unique<TestIntUndoCommand>(
+        &nestedValue, 0, 1, "a", std::vector<uint64>{1}));
+    nested.OpenGroup("Inner");
+    nestedValue = 2;
+    nested.PushCommand(std::make_unique<TestIntUndoCommand>(
+        &nestedValue, 1, 2, "b", std::vector<uint64>{2}));
+    EXPECT_EQ(nested.GetUndoCount(), 0u);
+    nested.CloseGroup();
+    EXPECT_EQ(nested.GetUndoCount(), 0u);
+    EXPECT_TRUE(nested.IsInGroup());
+    nested.CloseGroup();
+    EXPECT_EQ(nested.GetUndoCount(), 1u);
+    EXPECT_EQ(nested.GetUndoDescription(), "Outer");
+    EXPECT_TRUE(nested.Undo());
+    EXPECT_EQ(nestedValue, 0);
+    EXPECT_TRUE(nested.Redo());
+    EXPECT_EQ(nestedValue, 2);
+
+    UndoStack empty;
+    empty.OpenGroup("Empty");
+    empty.CloseGroup();
+    EXPECT_EQ(empty.GetUndoCount(), 0u);
+    empty.CloseGroup();
+
+    UndoStack clearing;
+    int clearValue = 0;
+    clearing.OpenGroup("Cleared");
+    clearing.PushCommand(std::make_unique<TestIntUndoCommand>(
+        &clearValue, 0, 1, "c", std::vector<uint64>{}));
+    clearing.Clear();
+    EXPECT_FALSE(clearing.IsInGroup());
+    EXPECT_EQ(clearing.GetUndoCount(), 0u);
+    clearing.CloseGroup();
+}
+
 } // namespace
