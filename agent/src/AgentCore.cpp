@@ -202,10 +202,80 @@ int32_t AgentSession::StepFrames(uint32_t frames) {
     if (frames == 0) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
     if (frames > stepper.MaxFramesPerCall())
         return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    if (m_Pie.IsPaused()) {
+        if (!m_Pie.IsStepRequested()) return ENGINE_AGENT_ERR_INVALID_STATE;
+        if (frames != 1) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    }
     if (!stepper.AdvanceFrames(frames))
         return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    if (m_Pie.IsPlaying()) {
+        (void)m_Pie.AdvanceFrames(frames);
+    } else if (m_Pie.IsPaused()) {
+        (void)m_Pie.AdvanceFrame();
+    }
     CaptureLogRingWarnings();
     m_Branch.NoteModification();
+    return ENGINE_AGENT_OK;
+}
+
+int32_t AgentSession::PiePlay() {
+    if (!HasAgentPermission(m_PermissionMask,
+                            ENGINE_AGENT_PERMISSION_RUNTIME_PLAY)) {
+        return ENGINE_AGENT_ERR_PERMISSION_DENIED;
+    }
+    if (m_Preemption.IsPreempted()) return ENGINE_AGENT_ERR_PREEMPTED;
+    if (m_Branch.IsActive() || !m_Pie.IsStopped())
+        return ENGINE_AGENT_ERR_INVALID_STATE;
+    auto snapshot =
+        std::make_shared<AgentBranchableState>(m_Branch.Working());
+    if (!m_Pie.Play()) return ENGINE_AGENT_ERR_INVALID_STATE;
+    m_PieEditSnapshot = std::move(snapshot);
+    return ENGINE_AGENT_OK;
+}
+
+int32_t AgentSession::PiePause() {
+    if (!HasAgentPermission(m_PermissionMask,
+                            ENGINE_AGENT_PERMISSION_RUNTIME_PLAY)) {
+        return ENGINE_AGENT_ERR_PERMISSION_DENIED;
+    }
+    if (m_Preemption.IsPreempted()) return ENGINE_AGENT_ERR_PREEMPTED;
+    if (!m_Pie.TogglePause()) return ENGINE_AGENT_ERR_INVALID_STATE;
+    return ENGINE_AGENT_OK;
+}
+
+int32_t AgentSession::PieStep() {
+    if (!HasAgentPermission(m_PermissionMask,
+                            ENGINE_AGENT_PERMISSION_RUNTIME_PLAY)) {
+        return ENGINE_AGENT_ERR_PERMISSION_DENIED;
+    }
+    if (m_Preemption.IsPreempted()) return ENGINE_AGENT_ERR_PREEMPTED;
+    if (!m_Pie.RequestStep()) return ENGINE_AGENT_ERR_INVALID_STATE;
+    return ENGINE_AGENT_OK;
+}
+
+int32_t AgentSession::PieStop() {
+    if (!HasAgentPermission(m_PermissionMask,
+                            ENGINE_AGENT_PERMISSION_RUNTIME_PLAY)) {
+        return ENGINE_AGENT_ERR_PERMISSION_DENIED;
+    }
+    if (m_Pie.IsStopped()) return ENGINE_AGENT_OK;
+    (void)m_Pie.Stop();
+    if (m_PieEditSnapshot) {
+        m_Branch.Working() = std::move(*m_PieEditSnapshot);
+        m_PieEditSnapshot.reset();
+    }
+    return ENGINE_AGENT_OK;
+}
+
+int32_t AgentSession::PieInjectInput(const AgentInputEvent& event) {
+    if (!HasAgentPermission(m_PermissionMask,
+                            ENGINE_AGENT_PERMISSION_RUNTIME_PLAY)) {
+        return ENGINE_AGENT_ERR_PERMISSION_DENIED;
+    }
+    if (m_Preemption.IsPreempted()) return ENGINE_AGENT_ERR_PREEMPTED;
+    if (!ValidateAgentInputEvent(event))
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    if (!m_Pie.EnqueueInput(event)) return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
     return ENGINE_AGENT_OK;
 }
 

@@ -13,6 +13,7 @@
 #include "engine_agent/AgentDiffSummary.h"
 #include "engine_agent/AgentTrace.h"
 #include "engine_agent/AgentBatchTools.h"
+#include "engine_agent/AgentPieControl.h"
 #include "Engine/Core/Content/ProjectPaths.h"
 
 #include <cstdint>
@@ -134,6 +135,13 @@ public:
                                AgentBatchTransform& outTransform) const;
     int32_t GetEntityProperty(uint64_t raw, const char* key,
                               std::string& outValue) const;
+
+    int32_t PiePlay();
+    int32_t PiePause();
+    int32_t PieStep();
+    int32_t PieStop();
+    int32_t PieInjectInput(const AgentInputEvent& event);
+    const AgentPieController& Pie() const { return m_Pie; }
     bool IsEntityValid(uint64_t raw) const {
         return m_Branch.Working().entityHandles.Validate(raw);
     }
@@ -154,6 +162,8 @@ private:
     AgentActionRegistry m_ActionRegistry;
 
     AgentSpeculativeBranchSandbox<AgentBranchableState> m_Branch;
+    AgentPieController m_Pie;
+    std::shared_ptr<AgentBranchableState> m_PieEditSnapshot;
 
     std::deque<AgentAuditRecord> m_Audit;
     uint64_t m_NextAuditSequence = 1;

@@ -31,7 +31,7 @@
 #endif
 
 #define ENGINE_AGENT_ABI_VERSION_MAJOR 1
-#define ENGINE_AGENT_ABI_VERSION_MINOR 7
+#define ENGINE_AGENT_ABI_VERSION_MINOR 8
 #define ENGINE_AGENT_ABI_VERSION \
     ((ENGINE_AGENT_ABI_VERSION_MAJOR << 16) | ENGINE_AGENT_ABI_VERSION_MINOR)
 
@@ -55,7 +55,8 @@ enum {
     ENGINE_AGENT_ERR_PATH_REJECTED = -8,
     ENGINE_AGENT_ERR_NOT_SUPPORTED = -9,
     ENGINE_AGENT_ERR_RUNTIME_EXCEPTION = -10,
-    ENGINE_AGENT_ERR_REPLAY_MISMATCH = -11
+    ENGINE_AGENT_ERR_REPLAY_MISMATCH = -11,
+    ENGINE_AGENT_ERR_INVALID_STATE = -12
 };
 
 /* 权限域位掩码（9.441 起强制执行，9.440 固化 ABI 常量与校验）。 */
@@ -255,6 +256,26 @@ typedef struct EngineAgentBatchPropertyItem {
     char value[ENGINE_AGENT_PRECONDITION_CAP];
 } EngineAgentBatchPropertyItem;
 
+typedef struct EngineAgentInputEventDesc {
+    int32_t code;
+    float value;
+    uint8_t device;
+    uint8_t action;
+    uint8_t reserved[2];
+} EngineAgentInputEventDesc;
+
+typedef struct EngineAgentPieInfo {
+    uint32_t struct_size;
+    int32_t state;
+    uint32_t step_requested;
+    uint32_t reserved;
+    uint64_t frame_index;
+    uint64_t play_count;
+    uint64_t stop_count;
+    uint64_t input_pending;
+    uint64_t input_consumed;
+} EngineAgentPieInfo;
+
 /* ── 生命周期与自省 ────────────────────────────────────────────── */
 
 ENGINE_AGENT_API int32_t EngineAgent_GetAbiVersion(void);
@@ -445,3 +466,19 @@ ENGINE_AGENT_API int32_t EngineAgent_GetEntityTransform(
 ENGINE_AGENT_API int32_t EngineAgent_GetEntityProperty(
     EngineAgentSessionHandle session, EngineAgentEntityHandle entity,
     const char* key, char* out, int32_t cap);
+
+/* ── PIE 权威控制与模拟输入注入（9.452） ──────────────────────── */
+
+ENGINE_AGENT_API int32_t EngineAgent_PiePlay(
+    EngineAgentSessionHandle session);
+ENGINE_AGENT_API int32_t EngineAgent_PiePause(
+    EngineAgentSessionHandle session);
+ENGINE_AGENT_API int32_t EngineAgent_PieStep(
+    EngineAgentSessionHandle session);
+ENGINE_AGENT_API int32_t EngineAgent_PieStop(
+    EngineAgentSessionHandle session);
+ENGINE_AGENT_API int32_t EngineAgent_PieInjectInput(
+    EngineAgentSessionHandle session,
+    const EngineAgentInputEventDesc* events, uint32_t count);
+ENGINE_AGENT_API int32_t EngineAgent_GetPieInfo(
+    EngineAgentSessionHandle session, EngineAgentPieInfo* out);
