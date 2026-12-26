@@ -14,7 +14,10 @@
 namespace {
 
 using engine_agent::AgentActionBudget;
+using engine_agent::AgentActionDescriptor;
 using engine_agent::AgentAuditRecord;
+using engine_agent::AgentComponentSchema;
+using engine_agent::AgentSchemaField;
 using engine_agent::AgentSession;
 
 std::mutex g_SessionMutex;
@@ -500,6 +503,117 @@ ENGINE_AGENT_API int32_t EngineAgent_IsPreempted(
     if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
     try {
         return session->IsPreempted() ? 1 : 0;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_GetSchemaCount(
+    EngineAgentSessionHandle handle) {
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        return static_cast<int32_t>(session->Schemas().ComponentCount());
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_GetSchemaInfo(
+    EngineAgentSessionHandle handle, int32_t schema_index,
+    EngineAgentSchemaInfo* out) {
+    if (!out) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        const auto& catalog = session->Schemas();
+        if (schema_index < 0 ||
+            static_cast<size_t>(schema_index) >= catalog.ComponentCount()) {
+            return ENGINE_AGENT_ERR_NOT_FOUND;
+        }
+        const AgentComponentSchema* schema =
+            catalog.GetComponent(static_cast<size_t>(schema_index));
+        if (!schema) return ENGINE_AGENT_ERR_NOT_FOUND;
+        std::memset(out, 0, sizeof(*out));
+        out->struct_size = static_cast<uint32_t>(sizeof(*out));
+        out->field_count = static_cast<int32_t>(schema->fields.size());
+        CopyFixedString(out->name, schema->name);
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_GetSchemaFieldInfo(
+    EngineAgentSessionHandle handle, int32_t schema_index,
+    int32_t field_index, EngineAgentFieldInfo* out) {
+    if (!out) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        const auto& catalog = session->Schemas();
+        if (schema_index < 0 ||
+            static_cast<size_t>(schema_index) >= catalog.ComponentCount()) {
+            return ENGINE_AGENT_ERR_NOT_FOUND;
+        }
+        const AgentComponentSchema* schema =
+            catalog.GetComponent(static_cast<size_t>(schema_index));
+        if (!schema || field_index < 0 ||
+            static_cast<size_t>(field_index) >= schema->fields.size()) {
+            return ENGINE_AGENT_ERR_NOT_FOUND;
+        }
+        const AgentSchemaField& field =
+            schema->fields[static_cast<size_t>(field_index)];
+        std::memset(out, 0, sizeof(*out));
+        out->struct_size = static_cast<uint32_t>(sizeof(*out));
+        out->type = static_cast<uint8_t>(field.type);
+        out->has_range = field.hasRange ? 1 : 0;
+        out->required = field.required ? 1 : 0;
+        out->reserved = 0;
+        out->min_value = field.minValue;
+        out->max_value = field.maxValue;
+        CopyFixedString(out->name, field.name);
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_GetActionCount(
+    EngineAgentSessionHandle handle) {
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        return static_cast<int32_t>(session->Actions().ActionCount());
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_GetActionInfo(
+    EngineAgentSessionHandle handle, int32_t action_index,
+    EngineAgentActionInfo* out) {
+    if (!out) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        const auto& registry = session->Actions();
+        if (action_index < 0 ||
+            static_cast<size_t>(action_index) >= registry.ActionCount()) {
+            return ENGINE_AGENT_ERR_NOT_FOUND;
+        }
+        const AgentActionDescriptor* action =
+            registry.GetAction(static_cast<size_t>(action_index));
+        if (!action) return ENGINE_AGENT_ERR_NOT_FOUND;
+        std::memset(out, 0, sizeof(*out));
+        out->struct_size = static_cast<uint32_t>(sizeof(*out));
+        out->permission_mask = action->permissionMask;
+        out->side_effects = action->sideEffects;
+        out->reserved = 0;
+        CopyFixedString(out->name, action->name);
+        CopyFixedString(out->precondition, action->precondition);
+        CopyFixedString(out->description, action->description);
+        return ENGINE_AGENT_OK;
     } catch (...) {
         return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
     }

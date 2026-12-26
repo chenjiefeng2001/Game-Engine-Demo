@@ -2,6 +2,7 @@
 
 #include "engine_agent/AgentHandles.h"
 #include "engine_agent/AgentPolicy.h"
+#include "engine_agent/AgentSchema.h"
 #include "engine_agent/capi.h"
 
 #include <cstddef>
@@ -66,9 +67,31 @@ static_assert(offsetof(EngineAgentAuditEntry, permission_mask) == 12);
 static_assert(offsetof(EngineAgentAuditEntry, actor_tag) == 16);
 static_assert(offsetof(EngineAgentAuditEntry, action) == 80);
 
+static_assert(sizeof(EngineAgentSchemaInfo) == 72, "frozen ABI layout");
+static_assert(offsetof(EngineAgentSchemaInfo, struct_size) == 0);
+static_assert(offsetof(EngineAgentSchemaInfo, field_count) == 4);
+static_assert(offsetof(EngineAgentSchemaInfo, name) == 8);
+static_assert(sizeof(EngineAgentFieldInfo) == 88, "frozen ABI layout");
+static_assert(offsetof(EngineAgentFieldInfo, struct_size) == 0);
+static_assert(offsetof(EngineAgentFieldInfo, type) == 4);
+static_assert(offsetof(EngineAgentFieldInfo, has_range) == 5);
+static_assert(offsetof(EngineAgentFieldInfo, required) == 6);
+static_assert(offsetof(EngineAgentFieldInfo, reserved) == 7);
+static_assert(offsetof(EngineAgentFieldInfo, min_value) == 8);
+static_assert(offsetof(EngineAgentFieldInfo, max_value) == 16);
+static_assert(offsetof(EngineAgentFieldInfo, name) == 24);
+static_assert(sizeof(EngineAgentActionInfo) == 464, "frozen ABI layout");
+static_assert(offsetof(EngineAgentActionInfo, struct_size) == 0);
+static_assert(offsetof(EngineAgentActionInfo, permission_mask) == 4);
+static_assert(offsetof(EngineAgentActionInfo, side_effects) == 8);
+static_assert(offsetof(EngineAgentActionInfo, reserved) == 12);
+static_assert(offsetof(EngineAgentActionInfo, name) == 16);
+static_assert(offsetof(EngineAgentActionInfo, precondition) == 80);
+static_assert(offsetof(EngineAgentActionInfo, description) == 208);
+
 TEST(EngineAgentAbi, VersionLayoutAndCreateDescFailClosed) {
     EXPECT_EQ(EngineAgent_GetAbiVersion(), ENGINE_AGENT_ABI_VERSION);
-    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 1);
+    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 2);
     EXPECT_EQ(engine_agent_c_abi_error_info_size(), 336);
     EXPECT_EQ(engine_agent_c_abi_create_desc_size(), 80);
     EXPECT_EQ(engine_agent_c_abi_entity_handle_size(), 8);
@@ -567,6 +590,251 @@ TEST(EngineAgentCapi, PermissionsPathBudgetAndPreemption) {
               ENGINE_AGENT_ERR_INVALID_HANDLE);
 
     fs::remove_all(root, ec);
+}
+
+TEST(EngineAgentSchema, CatalogAndActionsValidateFailClosed) {
+    using namespace Engine::Reflect;
+
+    AgentSchemaField bad;
+    std::string error;
+    EXPECT_FALSE(ValidateAgentSchemaField(bad, &error));
+    EXPECT_FALSE(error.empty());
+    bad.name = "value";
+    bad.type = AgentFieldType::Float;
+    bad.hasRange = true;
+    bad.minValue = 2.0;
+    bad.maxValue = 1.0;
+    EXPECT_FALSE(ValidateAgentSchemaField(bad));
+    bad.minValue = 0.0;
+    bad.maxValue = 1.0;
+    EXPECT_TRUE(ValidateAgentSchemaField(bad));
+    bad.name.clear();
+    for (size_t i = 0; i < 64; ++i) bad.name.push_back('a');
+    bad.hasRange = false;
+    EXPECT_FALSE(ValidateAgentSchemaField(bad));
+
+    AgentSchemaField boolWithRange;
+    boolWithRange.name = "flag";
+    boolWithRange.type = AgentFieldType::Bool;
+    boolWithRange.hasRange = true;
+    EXPECT_FALSE(ValidateAgentSchemaField(boolWithRange));
+    AgentSchemaField enumField;
+    enumField.name = "mode";
+    enumField.type = AgentFieldType::Enum;
+    EXPECT_FALSE(ValidateAgentSchemaField(enumField));
+    enumField.enumValues = {"A", "B"};
+    EXPECT_TRUE(ValidateAgentSchemaField(enumField));
+    enumField.enumValues = {"A", "A"};
+    EXPECT_FALSE(ValidateAgentSchemaField(enumField));
+    enumField.enumValues = {"A", "B"};
+    AgentSchemaField nonEnumWithEnumValues;
+    nonEnumWithEnumValues.name = "x";
+    nonEnumWithEnumValues.type = AgentFieldType::Float;
+    nonEnumWithEnumValues.enumValues = {"A"};
+    EXPECT_FALSE(ValidateAgentSchemaField(nonEnumWithEnumValues));
+
+    AgentSchemaCatalog catalog;
+    AgentComponentSchema component;
+    component.name = "Health";
+    AgentSchemaField current = bad;
+    current.name = "current";
+    current.type = AgentFieldType::Float;
+    current.hasRange = true;
+    current.minValue = 0.0;
+    current.maxValue = 100.0;
+    component.fields.push_back(current);
+    component.fields.push_back(enumField);
+    EXPECT_TRUE(catalog.RegisterComponent(component, &error));
+    EXPECT_EQ(catalog.ComponentCount(), 1u);
+    const AgentComponentSchema* found = catalog.FindComponent("Health");
+    ASSERT_NE(found, nullptr);
+    ASSERT_EQ(found->fields.size(), 2u);
+    EXPECT_EQ(found->fields[0].name, "current");
+    EXPECT_EQ(found->fields[1].type, AgentFieldType::Enum);
+    EXPECT_FALSE(catalog.RegisterComponent(component, &error));
+    EXPECT_EQ(catalog.ComponentCount(), 1u);
+    EXPECT_EQ(catalog.GetComponent(1), nullptr);
+
+    AgentComponentSchema duplicateFields;
+    duplicateFields.name = "Dup";
+    duplicateFields.fields = {current, current};
+    EXPECT_FALSE(catalog.RegisterComponent(duplicateFields, &error));
+    EXPECT_EQ(catalog.FindComponent("Dup"), nullptr);
+
+    // Reflect::MetaClass 导入：字段类型/范围映射 + 非法元数据拒绝。
+    struct SampleComponent {
+        float speed = 1.0f;
+        int count = 0;
+        bool enabled = true;
+        Engine::Vec3 offset{0.0f, 0.0f, 0.0f};
+    };
+    MetaClass meta("SampleComponent");
+    meta.Field("Speed", &SampleComponent::speed, Range(0.5f, 4.0f));
+    meta.Field("Count", &SampleComponent::count);
+    meta.Field("Enabled", &SampleComponent::enabled);
+    meta.Field("Offset", &SampleComponent::offset);
+
+    AgentSchemaCatalog reflectCatalog;
+    ASSERT_TRUE(reflectCatalog.ImportReflectClass("SampleComponent", meta, &error));
+    const AgentComponentSchema* reflected =
+        reflectCatalog.FindComponent("SampleComponent");
+    ASSERT_NE(reflected, nullptr);
+    ASSERT_EQ(reflected->fields.size(), 4u);
+    EXPECT_EQ(reflected->fields[0].name, "Speed");
+    EXPECT_EQ(reflected->fields[0].type, AgentFieldType::Float);
+    EXPECT_TRUE(reflected->fields[0].hasRange);
+    EXPECT_DOUBLE_EQ(reflected->fields[0].minValue, 0.5);
+    EXPECT_DOUBLE_EQ(reflected->fields[0].maxValue, 4.0);
+    EXPECT_EQ(reflected->fields[1].name, "Count");
+    EXPECT_EQ(reflected->fields[1].type, AgentFieldType::Int);
+    EXPECT_FALSE(reflected->fields[1].hasRange);
+    EXPECT_EQ(reflected->fields[2].type, AgentFieldType::Bool);
+    EXPECT_EQ(reflected->fields[3].type, AgentFieldType::Vec3);
+    EXPECT_FALSE(reflectCatalog.ImportReflectClass("SampleComponent", meta, &error));
+
+    MetaClass badMeta("BadMeta");
+    badMeta.Field("", &SampleComponent::speed);
+    EXPECT_FALSE(reflectCatalog.ImportReflectClass("BadMeta", badMeta, &error));
+    EXPECT_EQ(reflectCatalog.FindComponent("BadMeta"), nullptr);
+
+    AgentActionRegistry actions;
+    AgentActionDescriptor action;
+    EXPECT_FALSE(ValidateAgentActionDescriptor(action));
+    action.name = "rotate_entity";
+    action.permissionMask = ENGINE_AGENT_PERMISSION_SCENE_AUTHORING;
+    action.sideEffects = AGENT_SIDE_EFFECT_SCENE_MUTATION;
+    action.precondition = "entity alive";
+    action.description = "Rotate an entity.";
+    EXPECT_TRUE(actions.RegisterAction(action, &error));
+    EXPECT_EQ(actions.ActionCount(), 1u);
+    ASSERT_NE(actions.FindAction("rotate_entity"), nullptr);
+    EXPECT_FALSE(actions.RegisterAction(action, &error));
+    EXPECT_EQ(actions.ActionCount(), 1u);
+    AgentActionDescriptor invalid = action;
+    invalid.name = "zero_perm";
+    invalid.permissionMask = 0;
+    EXPECT_FALSE(actions.RegisterAction(invalid));
+    invalid = action;
+    invalid.name = "unknown_perm";
+    invalid.permissionMask = 0x80000000u;
+    EXPECT_FALSE(actions.RegisterAction(invalid));
+    invalid = action;
+    invalid.name = "unknown_effect";
+    invalid.sideEffects = 1u << 31;
+    EXPECT_FALSE(actions.RegisterAction(invalid));
+    invalid = action;
+    invalid.name = "long_pre";
+    invalid.precondition.assign(128, 'p');
+    EXPECT_FALSE(actions.RegisterAction(invalid));
+    invalid = action;
+    invalid.name = "long_desc";
+    invalid.description.assign(256, 'd');
+    EXPECT_FALSE(actions.RegisterAction(invalid));
+    EXPECT_EQ(actions.GetAction(1), nullptr);
+}
+
+TEST(EngineAgentCapi, SchemaCatalogAndActionRegistryIntrospection) {
+    EngineAgentCreateDesc desc{};
+    ASSERT_EQ(EngineAgent_InitCreateDesc(&desc), ENGINE_AGENT_OK);
+    EngineAgentSessionHandle session = EngineAgent_Create(&desc);
+    ASSERT_NE(session, nullptr);
+
+    EXPECT_EQ(EngineAgent_GetSchemaCount(session), 1);
+    EngineAgentSchemaInfo schemaInfo{};
+    ASSERT_EQ(EngineAgent_GetSchemaInfo(session, 0, &schemaInfo),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(schemaInfo.struct_size, sizeof(EngineAgentSchemaInfo));
+    EXPECT_EQ(schemaInfo.field_count, 3);
+    EXPECT_STREQ(schemaInfo.name, "Transform");
+    EXPECT_EQ(EngineAgent_GetSchemaInfo(session, -1, &schemaInfo),
+              ENGINE_AGENT_ERR_NOT_FOUND);
+    EXPECT_EQ(EngineAgent_GetSchemaInfo(session, 1, &schemaInfo),
+              ENGINE_AGENT_ERR_NOT_FOUND);
+    EXPECT_EQ(EngineAgent_GetSchemaInfo(session, 0, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    EngineAgentFieldInfo fieldInfo{};
+    ASSERT_EQ(EngineAgent_GetSchemaFieldInfo(session, 0, 0, &fieldInfo),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(fieldInfo.struct_size, sizeof(EngineAgentFieldInfo));
+    EXPECT_STREQ(fieldInfo.name, "position");
+    EXPECT_EQ(fieldInfo.type, static_cast<uint8_t>(AgentFieldType::Vec3));
+    EXPECT_EQ(fieldInfo.has_range, 0);
+    EXPECT_EQ(fieldInfo.required, 1);
+    ASSERT_EQ(EngineAgent_GetSchemaFieldInfo(session, 0, 1, &fieldInfo),
+              ENGINE_AGENT_OK);
+    EXPECT_STREQ(fieldInfo.name, "rotation");
+    EXPECT_EQ(fieldInfo.required, 0);
+    ASSERT_EQ(EngineAgent_GetSchemaFieldInfo(session, 0, 2, &fieldInfo),
+              ENGINE_AGENT_OK);
+    EXPECT_STREQ(fieldInfo.name, "scale");
+    EXPECT_EQ(fieldInfo.required, 1);
+    EXPECT_EQ(EngineAgent_GetSchemaFieldInfo(session, 0, 3, &fieldInfo),
+              ENGINE_AGENT_ERR_NOT_FOUND);
+    EXPECT_EQ(EngineAgent_GetSchemaFieldInfo(session, 1, 0, &fieldInfo),
+              ENGINE_AGENT_ERR_NOT_FOUND);
+    EXPECT_EQ(EngineAgent_GetSchemaFieldInfo(session, 0, 0, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    const int32_t actionCount = EngineAgent_GetActionCount(session);
+    ASSERT_GE(actionCount, 9);
+    bool sawCreate = false;
+    bool sawValidatePath = false;
+    bool sawRecordStep = false;
+    for (int32_t i = 0; i < actionCount; ++i) {
+        EngineAgentActionInfo info{};
+        ASSERT_EQ(EngineAgent_GetActionInfo(session, i, &info), ENGINE_AGENT_OK);
+        EXPECT_EQ(info.struct_size, sizeof(EngineAgentActionInfo));
+        EXPECT_NE(info.name[0], '\0');
+        EXPECT_NE(info.precondition[0], '\0');
+        EXPECT_NE(info.description[0], '\0');
+        EXPECT_NE(info.permission_mask, 0u);
+        EXPECT_EQ(info.permission_mask & ~ENGINE_AGENT_PERMISSION_ALL, 0u);
+        EXPECT_EQ(info.side_effects & ~static_cast<uint32_t>(AGENT_SIDE_EFFECT_ALL),
+                  0u);
+        const std::string name(info.name);
+        if (name == "create_entity") {
+            sawCreate = true;
+            EXPECT_EQ(info.permission_mask,
+                      static_cast<uint32_t>(ENGINE_AGENT_PERMISSION_SCENE_AUTHORING));
+            EXPECT_EQ(info.side_effects,
+                      static_cast<uint32_t>(AGENT_SIDE_EFFECT_SCENE_MUTATION));
+        }
+        if (name == "validate_path") {
+            sawValidatePath = true;
+            EXPECT_EQ(info.permission_mask,
+                      static_cast<uint32_t>(ENGINE_AGENT_PERMISSION_FILE_IO));
+            EXPECT_EQ(info.side_effects,
+                      static_cast<uint32_t>(AGENT_SIDE_EFFECT_EXTERNAL_IO));
+        }
+        if (name == "record_step_time") {
+            sawRecordStep = true;
+            EXPECT_EQ(info.permission_mask,
+                      static_cast<uint32_t>(ENGINE_AGENT_PERMISSION_RUNTIME_PLAY));
+            EXPECT_EQ(info.side_effects,
+                      static_cast<uint32_t>(AGENT_SIDE_EFFECT_RUNTIME_STATE));
+        }
+    }
+    EXPECT_TRUE(sawCreate);
+    EXPECT_TRUE(sawValidatePath);
+    EXPECT_TRUE(sawRecordStep);
+    EngineAgentActionInfo actionInfo{};
+    EXPECT_EQ(EngineAgent_GetActionInfo(session, -1, &actionInfo),
+              ENGINE_AGENT_ERR_NOT_FOUND);
+    EXPECT_EQ(EngineAgent_GetActionInfo(session, actionCount, &actionInfo),
+              ENGINE_AGENT_ERR_NOT_FOUND);
+    EXPECT_EQ(EngineAgent_GetActionInfo(session, 0, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    EngineAgent_Destroy(session);
+    EXPECT_EQ(EngineAgent_GetSchemaCount(session),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_GetActionCount(session),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_GetSchemaInfo(session, 0, &schemaInfo),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_GetActionInfo(session, 0, &actionInfo),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
 }
 
 }  // namespace

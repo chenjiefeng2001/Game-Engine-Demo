@@ -31,12 +31,15 @@
 #endif
 
 #define ENGINE_AGENT_ABI_VERSION_MAJOR 1
-#define ENGINE_AGENT_ABI_VERSION_MINOR 1
+#define ENGINE_AGENT_ABI_VERSION_MINOR 2
 #define ENGINE_AGENT_ABI_VERSION \
     ((ENGINE_AGENT_ABI_VERSION_MAJOR << 16) | ENGINE_AGENT_ABI_VERSION_MINOR)
 
 #define ENGINE_AGENT_ACTOR_TAG_CAP 64
 #define ENGINE_AGENT_ACTION_NAME_CAP 64
+#define ENGINE_AGENT_SCHEMA_NAME_CAP 64
+#define ENGINE_AGENT_PRECONDITION_CAP 128
+#define ENGINE_AGENT_DESCRIPTION_CAP 256
 #define ENGINE_AGENT_ERROR_MESSAGE_CAP 256
 
 /* 稳定错误码（0 成功，负值失败关闭）。数值只追加、不复用。 */
@@ -137,6 +140,33 @@ typedef struct EngineAgentBudgetInfo {
     uint32_t step_violations;
 } EngineAgentBudgetInfo;
 
+typedef struct EngineAgentSchemaInfo {
+    uint32_t struct_size;
+    int32_t field_count;
+    char name[ENGINE_AGENT_SCHEMA_NAME_CAP];
+} EngineAgentSchemaInfo;
+
+typedef struct EngineAgentFieldInfo {
+    uint32_t struct_size;
+    uint8_t type;
+    uint8_t has_range;
+    uint8_t required;
+    uint8_t reserved;
+    double min_value;
+    double max_value;
+    char name[ENGINE_AGENT_SCHEMA_NAME_CAP];
+} EngineAgentFieldInfo;
+
+typedef struct EngineAgentActionInfo {
+    uint32_t struct_size;
+    uint32_t permission_mask;
+    uint32_t side_effects;
+    uint32_t reserved;
+    char name[ENGINE_AGENT_ACTION_NAME_CAP];
+    char precondition[ENGINE_AGENT_PRECONDITION_CAP];
+    char description[ENGINE_AGENT_DESCRIPTION_CAP];
+} EngineAgentActionInfo;
+
 /* ── 生命周期与自省 ────────────────────────────────────────────── */
 
 ENGINE_AGENT_API int32_t EngineAgent_GetAbiVersion(void);
@@ -226,3 +256,20 @@ ENGINE_AGENT_API int32_t EngineAgent_ClearPreemption(
 /** 返回 1=已被人类抢占，0=未抢占，负值=会话句柄非法。 */
 ENGINE_AGENT_API int32_t EngineAgent_IsPreempted(
     EngineAgentSessionHandle session);
+
+/* ── 自描述 SchemaCatalog / ActionRegistry 查询（9.442） ────────── */
+
+ENGINE_AGENT_API int32_t EngineAgent_GetSchemaCount(
+    EngineAgentSessionHandle session);
+ENGINE_AGENT_API int32_t EngineAgent_GetSchemaInfo(
+    EngineAgentSessionHandle session, int32_t schema_index,
+    EngineAgentSchemaInfo* out);
+ENGINE_AGENT_API int32_t EngineAgent_GetSchemaFieldInfo(
+    EngineAgentSessionHandle session, int32_t schema_index,
+    int32_t field_index, EngineAgentFieldInfo* out);
+
+ENGINE_AGENT_API int32_t EngineAgent_GetActionCount(
+    EngineAgentSessionHandle session);
+ENGINE_AGENT_API int32_t EngineAgent_GetActionInfo(
+    EngineAgentSessionHandle session, int32_t action_index,
+    EngineAgentActionInfo* out);
