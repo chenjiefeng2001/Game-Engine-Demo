@@ -9,7 +9,9 @@
 #include "Engine/Editor/ContentBrowserPanel.h"
 #include "Engine/Editor/EditorContentBrowserTools.h"
 #include "Engine/Editor/EditorProfilerTools.h"
+#include "Engine/Editor/EditorStatusBarTools.h"
 #include "Engine/Editor/ProfilerPanel.h"
+#include "Engine/Editor/StatusBar.h"
 #include "Engine/Editor/DependencyTracker.h"
 #include "Engine/Editor/EditorCamera.h"
 #include "Engine/Editor/EditorSceneManager.h"
@@ -4331,6 +4333,105 @@ TEST(UndoStack, AddAndRemoveComponentCommandsRestoreRegisteredComponents) {
     AddComponentCommand unresolved(&rig, "Light", nlohmann::json::object());
     unresolved.Execute();
     EXPECT_EQ(rig.GetComponentByName("Light"), nullptr);
+}
+
+TEST(EditorStatusBarTools, NotificationsSanitizeAdvanceAndProgressClamps) {
+    using namespace Engine;
+    std::vector<StatusBarNotification> notes;
+    EXPECT_FALSE(PushEditorStatusBarNotification(notes, "", 3.0f));
+    EXPECT_FALSE(PushEditorStatusBarNotification(notes, " \t\n", 3.0f));
+    EXPECT_FALSE(PushEditorStatusBarNotification(notes, "ignored", 3.0f, 0));
+    EXPECT_TRUE(notes.empty());
+
+    EXPECT_TRUE(PushEditorStatusBarNotification(notes, "Hello", 0.5f, 2));
+    EXPECT_TRUE(PushEditorStatusBarNotification(notes, "World", 1.0f, 2));
+    ASSERT_EQ(notes.size(), 2u);
+    EXPECT_EQ(notes[0].message, "Hello");
+    EXPECT_TRUE(PushEditorStatusBarNotification(
+        notes, "Third", std::numeric_limits<float>::quiet_NaN(), 2));
+    ASSERT_EQ(notes.size(), 2u);
+    EXPECT_EQ(notes[0].message, "World");
+    EXPECT_FLOAT_EQ(notes[0].duration, 1.0f);
+    EXPECT_EQ(notes[1].message, "Third");
+    EXPECT_FLOAT_EQ(notes[1].duration, 3.0f);
+    EXPECT_FLOAT_EQ(notes[0].timer, 0.0f);
+
+    EXPECT_EQ(UpdateEditorStatusBarNotifications(notes, 0.0f), 0u);
+    EXPECT_EQ(UpdateEditorStatusBarNotifications(notes, -1.0f), 0u);
+    EXPECT_EQ(UpdateEditorStatusBarNotifications(
+                  notes, std::numeric_limits<float>::quiet_NaN()),
+              0u);
+    EXPECT_EQ(UpdateEditorStatusBarNotifications(
+                  notes, std::numeric_limits<float>::infinity()),
+              0u);
+    EXPECT_FLOAT_EQ(notes[0].timer, 0.0f);
+
+    EXPECT_EQ(UpdateEditorStatusBarNotifications(notes, 0.75f), 0u);
+    EXPECT_NEAR(notes[0].timer, 0.75f, 1e-6);
+    EXPECT_NEAR(notes[1].timer, 0.75f, 1e-6);
+    EXPECT_EQ(UpdateEditorStatusBarNotifications(notes, 0.30f), 1u);
+    ASSERT_EQ(notes.size(), 1u);
+    EXPECT_EQ(notes[0].message, "Third");
+
+    notes.push_back({"Bad", 0.0f, -1.0f});
+    notes.push_back({"BadTimer",
+                     std::numeric_limits<float>::quiet_NaN(), 5.0f});
+    EXPECT_EQ(UpdateEditorStatusBarNotifications(notes, 0.0f), 1u);
+    ASSERT_EQ(notes.size(), 2u);
+    EXPECT_EQ(notes[0].message, "Third");
+    EXPECT_EQ(notes[1].message, "BadTimer");
+    EXPECT_FLOAT_EQ(notes[1].timer, 0.0f);
+    EXPECT_EQ(UpdateEditorStatusBarNotifications(notes, 4.0f), 1u);
+    ASSERT_EQ(notes.size(), 1u);
+    EXPECT_EQ(notes[0].message, "BadTimer");
+    EXPECT_NEAR(notes[0].timer, 4.0f, 1e-6);
+    EXPECT_EQ(UpdateEditorStatusBarNotifications(notes, 2.0f), 1u);
+    EXPECT_TRUE(notes.empty());
+
+    EXPECT_FLOAT_EQ(ClampEditorStatusBarProgress(-0.5f), 0.0f);
+    EXPECT_FLOAT_EQ(ClampEditorStatusBarProgress(
+                        std::numeric_limits<float>::quiet_NaN()),
+                    0.0f);
+    EXPECT_FLOAT_EQ(ClampEditorStatusBarProgress(
+                        std::numeric_limits<float>::infinity()),
+                    0.0f);
+    EXPECT_FLOAT_EQ(ClampEditorStatusBarProgress(0.25f), 0.25f);
+    EXPECT_FLOAT_EQ(ClampEditorStatusBarProgress(1.0f), 1.0f);
+    EXPECT_FLOAT_EQ(ClampEditorStatusBarProgress(2.5f), 1.0f);
+    EXPECT_FLOAT_EQ(SanitizeStatusBarDuration(-2.0f), 3.0f);
+    EXPECT_FLOAT_EQ(SanitizeStatusBarDuration(
+                        std::numeric_limits<float>::quiet_NaN()),
+                    3.0f);
+    EXPECT_FLOAT_EQ(SanitizeStatusBarDuration(1.5f), 1.5f);
+}
+
+TEST(StatusBar, RejectsInvalidTasksAndDeduplicatesByName) {
+    using namespace Engine;
+    StatusBar bar;
+    EXPECT_FALSE(bar.HasActiveTasks());
+
+    bar.PushTask(BackgroundTask{});
+    EXPECT_FALSE(bar.HasActiveTasks());
+
+    BackgroundTask cook;
+    cook.name = "Cook";
+    cook.description = "Cooking assets";
+    cook.progress = 2.0f;
+    bar.PushTask(cook);
+    EXPECT_TRUE(bar.HasActiveTasks());
+    bar.PushTask(cook);
+    EXPECT_TRUE(bar.HasActiveTasks());
+    bar.UpdateTask("", 0.5f);
+    bar.UpdateTask("Missing", 0.5f);
+    EXPECT_TRUE(bar.HasActiveTasks());
+    bar.PopTask("");
+    EXPECT_TRUE(bar.HasActiveTasks());
+    bar.PopTask("Cook");
+    EXPECT_FALSE(bar.HasActiveTasks());
+
+    bar.ShowNotification("");
+    bar.ShowNotification("   ");
+    bar.UpdateNotifications(0.016f);
 }
 
 } // namespace
