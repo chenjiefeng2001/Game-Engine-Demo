@@ -2963,4 +2963,223 @@ TEST(VFXGraphPanel, GeneratesCodeRunsPreviewAndResetsOnGraphChange) {
     EXPECT_TRUE(panel.GetEditorState().generatedCode.empty());
 }
 
+TEST(EditorAssetDatabase, PersistsAllImportSettingsAndSaveAllMetaFiles) {
+    using namespace Engine;
+    auto& db = EditorAssetDatabase::Get();
+    std::error_code ec;
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path(ec) /
+        ("asset_db_settings_" + GUID::Generate().ToString());
+    ASSERT_FALSE(ec);
+    const std::filesystem::path assets = root / "Assets";
+    const std::filesystem::path library = root / "Library";
+    std::filesystem::create_directories(assets, ec);
+    ASSERT_FALSE(ec);
+    const std::filesystem::path sourcePath = assets / "hero.png";
+    {
+        std::ofstream out(sourcePath, std::ios::binary);
+        out << "PNGDATA";
+    }
+    db.Initialize(assets.string(), library.string());
+    db.ScanSync();
+    const GUID guid = db.GetGUID(sourcePath.string());
+    ASSERT_TRUE(guid.IsValid());
+    AssetMeta* meta = db.GetMetaMutable(guid);
+    ASSERT_NE(meta, nullptr);
+    meta->md5Hash = "abc123";
+    meta->importError = true;
+    meta->errorMessage = "warning";
+    meta->textureSettings.format = TextureImportSettings::Format::BC5;
+    meta->textureSettings.wrapU = TextureImportSettings::WrapMode::Mirror;
+    meta->textureSettings.wrapV =
+        TextureImportSettings::WrapMode::MirrorOnce;
+    meta->textureSettings.filter = TextureImportSettings::FilterMode::Trilinear;
+    meta->textureSettings.mipGen = TextureImportSettings::MipGen::Lanczos;
+    meta->textureSettings.maxResolution = 1024;
+    meta->textureSettings.compressionQuality = 0.55f;
+    meta->textureSettings.sRGB = false;
+    meta->textureSettings.generateMipMaps = false;
+    meta->textureSettings.isNormalMap = true;
+    meta->textureSettings.isSprite = true;
+    meta->textureSettings.spritePixelsPerUnit = 32.0f;
+    meta->modelSettings.scaleFactor = 2.5f;
+    meta->modelSettings.importMaterials = false;
+    meta->modelSettings.importAnimations = false;
+    meta->modelSettings.optimizeMeshes = false;
+    meta->modelSettings.generateColliders = true;
+    meta->modelSettings.meshCompression = 0.4f;
+    meta->modelSettings.maxBonesPerVertex = 8;
+    meta->audioSettings.compression =
+        AudioImportSettings::Compression::ADPCM;
+    meta->audioSettings.quality = 0.3f;
+    meta->audioSettings.streamFromDisk = true;
+    meta->audioSettings.normalize = false;
+    meta->audioSettings.loopable = true;
+
+    ASSERT_TRUE(db.SaveAllMetaFiles());
+    AssetMeta loaded;
+    ASSERT_TRUE(db.ReadMetaFile(sourcePath.string() + ".meta", loaded));
+    EXPECT_EQ(loaded.guid, guid);
+    EXPECT_EQ(loaded.md5Hash, "abc123");
+    EXPECT_TRUE(loaded.importError);
+    EXPECT_EQ(loaded.errorMessage, "warning");
+    EXPECT_EQ(loaded.textureSettings.format,
+              TextureImportSettings::Format::BC5);
+    EXPECT_EQ(loaded.textureSettings.wrapU,
+              TextureImportSettings::WrapMode::Mirror);
+    EXPECT_EQ(loaded.textureSettings.wrapV,
+              TextureImportSettings::WrapMode::MirrorOnce);
+    EXPECT_EQ(loaded.textureSettings.filter,
+              TextureImportSettings::FilterMode::Trilinear);
+    EXPECT_EQ(loaded.textureSettings.mipGen,
+              TextureImportSettings::MipGen::Lanczos);
+    EXPECT_EQ(loaded.textureSettings.maxResolution, 1024);
+    EXPECT_FLOAT_EQ(loaded.textureSettings.compressionQuality, 0.55f);
+    EXPECT_FALSE(loaded.textureSettings.sRGB);
+    EXPECT_FALSE(loaded.textureSettings.generateMipMaps);
+    EXPECT_TRUE(loaded.textureSettings.isNormalMap);
+    EXPECT_TRUE(loaded.textureSettings.isSprite);
+    EXPECT_FLOAT_EQ(loaded.textureSettings.spritePixelsPerUnit, 32.0f);
+    EXPECT_FLOAT_EQ(loaded.modelSettings.scaleFactor, 2.5f);
+    EXPECT_FALSE(loaded.modelSettings.importMaterials);
+    EXPECT_FALSE(loaded.modelSettings.importAnimations);
+    EXPECT_FALSE(loaded.modelSettings.optimizeMeshes);
+    EXPECT_TRUE(loaded.modelSettings.generateColliders);
+    EXPECT_FLOAT_EQ(loaded.modelSettings.meshCompression, 0.4f);
+    EXPECT_EQ(loaded.modelSettings.maxBonesPerVertex, 8);
+    EXPECT_EQ(loaded.audioSettings.compression,
+              AudioImportSettings::Compression::ADPCM);
+    EXPECT_FLOAT_EQ(loaded.audioSettings.quality, 0.3f);
+    EXPECT_TRUE(loaded.audioSettings.streamFromDisk);
+    EXPECT_FALSE(loaded.audioSettings.normalize);
+    EXPECT_TRUE(loaded.audioSettings.loopable);
+
+    db.SetCallbacks({});
+    std::filesystem::remove_all(root, ec);
+    EXPECT_FALSE(ec);
+}
+
+TEST(EditorAssetDatabase, FileWatchingUpdateHandlesModifyNewMoveDelete) {
+    using namespace Engine;
+    auto& db = EditorAssetDatabase::Get();
+    std::error_code ec;
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path(ec) /
+        ("asset_db_watch_" + GUID::Generate().ToString());
+    ASSERT_FALSE(ec);
+    const std::filesystem::path assets = root / "Assets";
+    const std::filesystem::path library = root / "Library";
+    std::filesystem::create_directories(assets, ec);
+    ASSERT_FALSE(ec);
+    const std::filesystem::path heroPath = assets / "hero.mat";
+    {
+        std::ofstream out(heroPath, std::ios::binary);
+        out << "one";
+    }
+    db.Initialize(assets.string(), library.string());
+    db.ScanSync();
+    const GUID heroGuid = db.GetGUID(heroPath.string());
+    ASSERT_TRUE(heroGuid.IsValid());
+    db.EnableFileWatching(true);
+    EXPECT_TRUE(db.IsFileWatchingEnabled());
+
+    struct Recorded {
+        std::vector<std::pair<GUID, std::string>> imported;
+        std::vector<std::pair<GUID, std::string>> deleted;
+        std::vector<std::tuple<GUID, std::string, std::string>> moved;
+    } events;
+    AssetDatabaseCallbacks callbacks;
+    callbacks.onAssetImported = [&](const GUID& guid, const std::string& path) {
+        events.imported.emplace_back(guid, path);
+    };
+    callbacks.onAssetDeleted = [&](const GUID& guid, const std::string& path) {
+        events.deleted.emplace_back(guid, path);
+    };
+    callbacks.onAssetMoved = [&](const GUID& guid, const std::string& oldPath,
+                                 const std::string& newPath) {
+        events.moved.emplace_back(guid, oldPath, newPath);
+    };
+    db.SetCallbacks(callbacks);
+
+    // Modified content (size changed) triggers reimport and persists size.
+    {
+        std::ofstream out(heroPath, std::ios::binary | std::ios::trunc);
+        out << "one-two-three";
+    }
+    db.Update();
+    ASSERT_EQ(events.imported.size(), 1u);
+    EXPECT_EQ(events.imported[0].first, heroGuid);
+    EXPECT_EQ(events.imported[0].second, heroPath.string());
+    EXPECT_EQ(db.GetMeta(heroGuid)->fileSize, 13);
+    AssetMeta modifiedMeta;
+    ASSERT_TRUE(db.ReadMetaFile(heroPath.string() + ".meta", modifiedMeta));
+    EXPECT_EQ(modifiedMeta.fileSize, 13);
+    events = {};
+
+    // New file creates a fresh guid and .meta.
+    const std::filesystem::path newPath = assets / "fresh.mat";
+    {
+        std::ofstream out(newPath, std::ios::binary);
+        out << "new";
+    }
+    db.Update();
+    ASSERT_EQ(events.imported.size(), 1u);
+    const GUID freshGuid = db.GetGUID(newPath.string());
+    ASSERT_TRUE(freshGuid.IsValid());
+    EXPECT_NE(freshGuid, heroGuid);
+    EXPECT_EQ(events.imported[0].first, freshGuid);
+    EXPECT_TRUE(std::filesystem::exists(newPath.string() + ".meta"));
+    events = {};
+
+    // Moving file + .meta keeps the GUID and updates path/meta mappings.
+    const std::filesystem::path movedPath = assets / "moved.mat";
+    std::filesystem::rename(heroPath, movedPath, ec);
+    ASSERT_FALSE(ec);
+    std::filesystem::rename(heroPath.string() + ".meta",
+                            movedPath.string() + ".meta", ec);
+    ASSERT_FALSE(ec);
+    db.Update();
+    ASSERT_EQ(events.moved.size(), 1u);
+    EXPECT_EQ(std::get<0>(events.moved[0]), heroGuid);
+    EXPECT_EQ(std::get<1>(events.moved[0]), heroPath.string());
+    EXPECT_EQ(std::get<2>(events.moved[0]), movedPath.string());
+    EXPECT_TRUE(events.imported.empty());
+    EXPECT_EQ(db.GetGUID(movedPath.string()), heroGuid);
+    EXPECT_FALSE(db.GetGUID(heroPath.string()).IsValid());
+    EXPECT_EQ(db.GetMeta(heroGuid)->originalPath, movedPath.string());
+    AssetMeta movedMeta;
+    ASSERT_TRUE(db.ReadMetaFile(movedPath.string() + ".meta", movedMeta));
+    EXPECT_EQ(movedMeta.originalPath, movedPath.string());
+    events = {};
+
+    // Deleting file + .meta removes the asset and fires onAssetDeleted.
+    std::filesystem::remove(movedPath, ec);
+    ASSERT_FALSE(ec);
+    std::filesystem::remove(movedPath.string() + ".meta", ec);
+    ASSERT_FALSE(ec);
+    db.Update();
+    ASSERT_EQ(events.deleted.size(), 1u);
+    EXPECT_EQ(events.deleted[0].first, heroGuid);
+    EXPECT_EQ(events.deleted[0].second, movedPath.string());
+    EXPECT_FALSE(db.GetGUID(movedPath.string()).IsValid());
+    EXPECT_FALSE(db.HasGUID(heroGuid));
+    events = {};
+
+    // Disabled watching ignores modifications without touching metadata.
+    db.EnableFileWatching(false);
+    const int64_t sizeBefore = db.GetMeta(freshGuid)->fileSize;
+    {
+        std::ofstream out(newPath, std::ios::binary | std::ios::trunc);
+        out << "modified-while-disabled";
+    }
+    db.Update();
+    EXPECT_TRUE(events.imported.empty());
+    EXPECT_EQ(db.GetMeta(freshGuid)->fileSize, sizeBefore);
+
+    db.SetCallbacks({});
+    db.EnableFileWatching(false);
+    std::filesystem::remove_all(root, ec);
+    EXPECT_FALSE(ec);
+}
+
 } // namespace
