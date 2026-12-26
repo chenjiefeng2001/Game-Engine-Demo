@@ -4882,4 +4882,111 @@ TEST(AssetBrowserPanel, NotifiesDragCallbackAndRejectsReadOnlyOrInvalidEntries) 
     EXPECT_EQ(calls, 1);
 }
 
+TEST(UndoSystem, DeleteCommandRestoresFullSubtreeTransformComponentsAndOrder) {
+    using namespace Engine;
+    Scene scene;
+    auto parent = std::make_shared<GameObject>("Parent");
+    auto first = std::make_shared<GameObject>("First");
+    auto target = std::make_shared<GameObject>("Target");
+    auto targetChild = std::make_shared<GameObject>("TargetChild");
+    auto targetGrand = std::make_shared<GameObject>("TargetGrand");
+    auto last = std::make_shared<GameObject>("Last");
+    targetChild->AddChild(targetGrand);
+    target->AddChild(targetChild);
+    parent->AddChild(first);
+    parent->AddChild(target);
+    parent->AddChild(last);
+    scene.AddObject(parent);
+
+    target->SetActive(false);
+    target->SetLayer(7);
+    target->GetTransform().SetPosition(1.0f, 2.0f, 3.0f);
+    target->GetTransform().SetScale(Vec3(2.0f, 3.0f, 4.0f));
+    targetChild->GetTransform().SetPosition(4.0f, 5.0f, 6.0f);
+    auto* childCamera = targetChild->AddComponent<CameraComponent>();
+    ASSERT_NE(childCamera, nullptr);
+    childCamera->SetZoom(2.5f);
+    childCamera->SetViewport("child-view");
+    childCamera->SetEnabled(false);
+    targetGrand->SetLayer(9);
+    auto* grandCamera = targetGrand->AddComponent<CameraComponent>();
+    ASSERT_NE(grandCamera, nullptr);
+    grandCamera->SetZoom(3.5f);
+    grandCamera->SetViewport("grand-view");
+    grandCamera->SetEnabled(true);
+
+    const uint64 targetId = target->GetSceneEntityId();
+    const uint64 childId = targetChild->GetSceneEntityId();
+    const uint64 grandId = targetGrand->GetSceneEntityId();
+    ASSERT_NE(targetId, 0u);
+    ASSERT_NE(childId, 0u);
+    ASSERT_NE(grandId, 0u);
+    ASSERT_EQ(scene.GetTotalObjectCount(), 6u);
+
+    DeleteGameObjectCommand command(&scene, target.get());
+    command.Execute();
+    EXPECT_EQ(scene.GetTotalObjectCount(), 3u);
+    EXPECT_EQ(parent->GetChildren().size(), 2u);
+    EXPECT_EQ(scene.FindByEntityId(targetId), nullptr);
+    EXPECT_EQ(scene.FindByEntityId(childId), nullptr);
+    EXPECT_EQ(scene.FindByEntityId(grandId), nullptr);
+
+    command.Undo();
+    EXPECT_EQ(scene.GetTotalObjectCount(), 6u);
+    GameObject* restored = scene.FindByEntityId(targetId);
+    ASSERT_NE(restored, nullptr);
+    EXPECT_EQ(restored->GetName(), "Target");
+    EXPECT_FALSE(restored->IsActive());
+    EXPECT_EQ(restored->GetLayer(), 7u);
+    EXPECT_FLOAT_EQ(restored->GetTransform().GetPosition().x, 1.0f);
+    EXPECT_FLOAT_EQ(restored->GetTransform().GetPosition().y, 2.0f);
+    EXPECT_FLOAT_EQ(restored->GetTransform().GetPosition().z, 3.0f);
+    EXPECT_FLOAT_EQ(restored->GetTransform().GetScale().x, 2.0f);
+    EXPECT_FLOAT_EQ(restored->GetTransform().GetScale().y, 3.0f);
+    EXPECT_FLOAT_EQ(restored->GetTransform().GetScale().z, 4.0f);
+    ASSERT_EQ(parent->GetChildren().size(), 3u);
+    EXPECT_EQ(parent->GetChildren()[0]->GetName(), "First");
+    EXPECT_EQ(parent->GetChildren()[1].get(), restored);
+    EXPECT_EQ(parent->GetChildren()[2]->GetName(), "Last");
+
+    ASSERT_EQ(restored->GetChildren().size(), 1u);
+    GameObject* restoredChild = restored->GetChildren()[0].get();
+    EXPECT_EQ(restoredChild->GetName(), "TargetChild");
+    EXPECT_EQ(restoredChild->GetSceneEntityId(), childId);
+    EXPECT_FLOAT_EQ(restoredChild->GetTransform().GetPosition().x, 4.0f);
+    EXPECT_FLOAT_EQ(restoredChild->GetTransform().GetPosition().y, 5.0f);
+    EXPECT_FLOAT_EQ(restoredChild->GetTransform().GetPosition().z, 6.0f);
+    auto* restoredChildCamera =
+        restoredChild->GetComponent<CameraComponent>();
+    ASSERT_NE(restoredChildCamera, nullptr);
+    EXPECT_FLOAT_EQ(restoredChildCamera->GetZoom(), 2.5f);
+    EXPECT_EQ(restoredChildCamera->GetViewport(), "child-view");
+    EXPECT_FALSE(restoredChildCamera->IsEnabled());
+
+    ASSERT_EQ(restoredChild->GetChildren().size(), 1u);
+    GameObject* restoredGrand = restoredChild->GetChildren()[0].get();
+    EXPECT_EQ(restoredGrand->GetName(), "TargetGrand");
+    EXPECT_EQ(restoredGrand->GetSceneEntityId(), grandId);
+    EXPECT_EQ(restoredGrand->GetLayer(), 9u);
+    auto* restoredGrandCamera =
+        restoredGrand->GetComponent<CameraComponent>();
+    ASSERT_NE(restoredGrandCamera, nullptr);
+    EXPECT_FLOAT_EQ(restoredGrandCamera->GetZoom(), 3.5f);
+    EXPECT_EQ(restoredGrandCamera->GetViewport(), "grand-view");
+    EXPECT_TRUE(restoredGrandCamera->IsEnabled());
+
+    command.Execute();
+    EXPECT_EQ(scene.GetTotalObjectCount(), 3u);
+    EXPECT_EQ(parent->GetChildren().size(), 2u);
+    EXPECT_EQ(scene.FindByEntityId(targetId), nullptr);
+
+    command.Undo();
+    EXPECT_EQ(scene.GetTotalObjectCount(), 6u);
+    ASSERT_EQ(parent->GetChildren().size(), 3u);
+    EXPECT_EQ(parent->GetChildren()[1]->GetName(), "Target");
+    ASSERT_EQ(parent->GetChildren()[1]->GetChildren().size(), 1u);
+    EXPECT_EQ(parent->GetChildren()[1]->GetChildren()[0]->GetName(),
+              "TargetChild");
+}
+
 } // namespace
