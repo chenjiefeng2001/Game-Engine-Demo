@@ -111,6 +111,11 @@ namespace Engine {
         bool LoadGroupConfig(const std::string& filePath);
         bool LoadGroupConfigFromString(const std::string& jsonContent);
         const std::vector<SceneGroup>& GetSceneGroups() const noexcept { return m_SceneGroups; }
+        bool UpsertSceneGroup(const SceneGroup& group, std::string* outError);
+        bool ReplaceSceneGroup(const std::string& originalName,
+                               const SceneGroup& group,
+                               std::string* outError);
+        bool DeleteSceneGroup(const std::string& groupName);
 
         // ── 核心 API ──
         SceneManagerError LoadScene(const std::string& sceneName, SceneContext context);
@@ -340,15 +345,71 @@ namespace Engine {
     }
 
     bool SceneManagerImpl::LoadGroupConfigFromString(const std::string& jsonContent) {
-        try {
-            auto config = SceneGroupConfig::LoadFromJson(jsonContent);
-            m_SceneGroups = config.groups;
-            ENGINE_LOG_INFO("SceneManager", "Loaded {} scene groups", m_SceneGroups.size());
-            return true;
-        } catch (const std::exception& e) {
-            ENGINE_LOG_ERROR("SceneManager", "Failed to parse group config: {}", e.what());
+        SceneGroupConfig config;
+        std::string error;
+        if (!SceneGroupConfig::TryLoadFromJson(jsonContent, config, &error)) {
+            ENGINE_LOG_ERROR("SceneManager", "Failed to parse group config: {}",
+                             error);
             return false;
         }
+        m_SceneGroups = std::move(config.groups);
+        ENGINE_LOG_INFO("SceneManager", "Loaded {} scene groups",
+                        m_SceneGroups.size());
+        return true;
+    }
+
+    bool SceneManagerImpl::UpsertSceneGroup(const SceneGroup& group,
+                                            std::string* outError) {
+        if (!ValidateSceneGroup(group, outError)) return false;
+        for (auto& existing : m_SceneGroups) {
+            if (existing.groupName == group.groupName) {
+                existing = group;
+                return true;
+            }
+        }
+        m_SceneGroups.push_back(group);
+        return true;
+    }
+
+    bool SceneManagerImpl::ReplaceSceneGroup(const std::string& originalName,
+                                             const SceneGroup& group,
+                                             std::string* outError) {
+        if (!ValidateSceneGroup(group, outError)) return false;
+        auto it = std::find_if(
+            m_SceneGroups.begin(), m_SceneGroups.end(),
+            [&](const SceneGroup& existing) {
+                return existing.groupName == originalName;
+            });
+        if (it == m_SceneGroups.end()) {
+            if (outError)
+                *outError = "scene group not found: " + originalName;
+            return false;
+        }
+        if (group.groupName != originalName) {
+            for (const auto& existing : m_SceneGroups) {
+                if (&existing != &*it &&
+                    existing.groupName == group.groupName) {
+                    if (outError)
+                        *outError = "scene group already exists: " +
+                                    group.groupName;
+                    return false;
+                }
+            }
+        }
+        *it = group;
+        return true;
+    }
+
+    bool SceneManagerImpl::DeleteSceneGroup(const std::string& groupName) {
+        if (groupName.empty()) return false;
+        auto it = std::find_if(
+            m_SceneGroups.begin(), m_SceneGroups.end(),
+            [&](const SceneGroup& existing) {
+                return existing.groupName == groupName;
+            });
+        if (it == m_SceneGroups.end()) return false;
+        m_SceneGroups.erase(it);
+        return true;
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -1150,28 +1211,14 @@ namespace Engine {
         if (!s_Impl) return false;
         const auto& groups = s_Impl->GetSceneGroups();
         try {
-            nlohmann::json j;
-            j["groups"] = nlohmann::json::array();
-            for (const auto& group : groups) {
-                nlohmann::json g;
-                g["groupName"] = group.groupName;
-                g["masterScene"] = group.masterScene;
-                g["subScenes"] = nlohmann::json::array();
-                for (const auto& sub : group.subScenes) {
-                    nlohmann::json s;
-                    s["sceneName"] = sub.sceneName;
-                    s["loadPriority"] = sub.loadPriority;
-                    s["required"] = sub.required;
-                    g["subScenes"].push_back(std::move(s));
-                }
-                j["groups"].push_back(std::move(g));
-            }
+            SceneGroupConfig config;
+            config.groups = groups;
             std::ofstream file(filePath);
             if (!file.is_open()) {
                 ENGINE_LOG_ERROR("SceneManager", "Failed to open file for writing: {}", filePath);
                 return false;
             }
-            file << j.dump(4);
+            file << config.ToJson();
             ENGINE_LOG_INFO("SceneManager", "Saved group config to '{}' ({} groups)", filePath, groups.size());
             return true;
         } catch (const std::exception& e) {
@@ -1183,6 +1230,29 @@ namespace Engine {
     const std::vector<SceneGroup>& SceneManager::GetSceneGroups() noexcept {
         static const std::vector<SceneGroup> empty;
         return s_Impl ? s_Impl->GetSceneGroups() : empty;
+    }
+
+    bool SceneManager::UpsertSceneGroup(const SceneGroup& group,
+                                        std::string* outError) {
+        if (!s_Impl) {
+            if (outError) *outError = "SceneManager is not initialized";
+            return false;
+        }
+        return s_Impl->UpsertSceneGroup(group, outError);
+    }
+
+    bool SceneManager::ReplaceSceneGroup(const std::string& originalName,
+                                         const SceneGroup& group,
+                                         std::string* outError) {
+        if (!s_Impl) {
+            if (outError) *outError = "SceneManager is not initialized";
+            return false;
+        }
+        return s_Impl->ReplaceSceneGroup(originalName, group, outError);
+    }
+
+    bool SceneManager::DeleteSceneGroup(const std::string& groupName) {
+        return s_Impl && s_Impl->DeleteSceneGroup(groupName);
     }
 
     SceneManagerError SceneManager::LoadScene(const std::string& sceneName,

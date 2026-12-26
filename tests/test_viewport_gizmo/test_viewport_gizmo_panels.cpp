@@ -3,8 +3,11 @@
 #include "Engine/Editor/VFXGraph/VFXCompiler.h"
 #include "Engine/SceneHierarchyPanel.h"
 #include "Engine/Editor/AssetDatabase.h"
+#include "Engine/Editor/EditorSceneGroupTools.h"
+#include "Engine/Editor/SceneManagerPanel.h"
 #include "Engine/Editor/UndoSystem.h"
 #include "Engine/Core/GameObject/LightComponent.h"
+#include "Engine/Core/Scene/SceneManager.h"
 
 namespace {
 
@@ -2114,6 +2117,353 @@ TEST(EditorAssetDatabase, DuplicatesAssetWithFreshGuidMetaAndFailClosed) {
 
     db.SetCallbacks({});
     std::filesystem::remove_all(root, ec);
+    EXPECT_FALSE(ec);
+}
+
+struct SceneManagerTestGuard {
+    SceneManagerTestGuard() {
+        if (!Engine::SceneManager::IsInitialized()) Engine::SceneManager::Init();
+    }
+    ~SceneManagerTestGuard() { Engine::SceneManager::Shutdown(); }
+};
+
+TEST(EditorSceneGroupTools, BuildsValidatesFiltersAndCollectsIssues) {
+    using namespace Engine;
+    SceneGroupEditState edit;
+    edit.groupName = "  Arena  ";
+    edit.masterScene = " Arena_Main ";
+    edit.description = "  Main arena description  ";
+    edit.isStreaming = true;
+    edit.boundingRadius = 42.5f;
+    edit.entries.push_back(SceneGroupEntry{" Arena_Env ", true, false, 75});
+    edit.entries.push_back(SceneGroupEntry{"Arena_NPCs", false, true, 10});
+    SceneGroup built;
+    ASSERT_TRUE(BuildSceneGroupFromEditState(edit, built));
+    EXPECT_EQ(built.groupName, "Arena");
+    EXPECT_EQ(built.masterScene, "Arena_Main");
+    EXPECT_EQ(built.description, "Main arena description");
+    EXPECT_TRUE(built.isStreaming);
+    EXPECT_FLOAT_EQ(built.boundingRadius, 42.5f);
+    ASSERT_EQ(built.subScenes.size(), 2u);
+    EXPECT_EQ(built.subScenes[0].sceneName, "Arena_Env");
+    EXPECT_FALSE(built.subScenes[0].loadAsync);
+    EXPECT_EQ(built.subScenes[1].loadPriority, 10);
+
+    const SceneGroupEditState state = MakeSceneGroupEditState(built);
+    EXPECT_EQ(state.groupName, "Arena");
+    EXPECT_EQ(state.description, "Main arena description");
+    EXPECT_FLOAT_EQ(state.boundingRadius, 42.5f);
+    EXPECT_EQ(state.entries.size(), 2u);
+
+    SceneGroup unchanged;
+    unchanged.groupName = "Sentinel";
+    std::string error;
+    SceneGroupEditState bad = edit;
+    bad.entries.push_back(SceneGroupEntry{"Arena_Env", true, true, 5});
+    EXPECT_FALSE(BuildSceneGroupFromEditState(bad, unchanged, &error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_EQ(unchanged.groupName, "Sentinel");
+    bad = edit;
+    bad.entries.push_back(SceneGroupEntry{"Arena_Main", true, true, 5});
+    EXPECT_FALSE(BuildSceneGroupFromEditState(bad, unchanged, &error));
+    bad = edit;
+    bad.groupName = "Bad/Name";
+    EXPECT_FALSE(BuildSceneGroupFromEditState(bad, unchanged, &error));
+    bad = edit;
+    bad.masterScene = "Bad\nName";
+    EXPECT_FALSE(BuildSceneGroupFromEditState(bad, unchanged, &error));
+    bad = edit;
+    bad.entries[0].loadPriority = 101;
+    EXPECT_FALSE(BuildSceneGroupFromEditState(bad, unchanged, &error));
+    bad = edit;
+    bad.boundingRadius = -1.0f;
+    EXPECT_FALSE(BuildSceneGroupFromEditState(bad, unchanged, &error));
+    bad = edit;
+    bad.boundingRadius = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(BuildSceneGroupFromEditState(bad, unchanged, &error));
+    bad = edit;
+    bad.groupName = "   ";
+    EXPECT_FALSE(BuildSceneGroupFromEditState(bad, unchanged, &error));
+    EXPECT_EQ(unchanged.groupName, "Sentinel");
+
+    EXPECT_TRUE(SceneGroupMatchesSearch(built, ""));
+    EXPECT_TRUE(SceneGroupMatchesSearch(built, "  "));
+    EXPECT_TRUE(SceneGroupMatchesSearch(built, "ARENA_MAIN"));
+    EXPECT_TRUE(SceneGroupMatchesSearch(built, "npc"));
+    EXPECT_TRUE(SceneGroupMatchesSearch(built, "arena description"));
+    EXPECT_FALSE(SceneGroupMatchesSearch(built, "missing"));
+    SceneGroup other;
+    other.groupName = "Beta";
+    other.masterScene = "Beta_Main";
+    EXPECT_TRUE(CollectSceneGroupIssues({built, other}).empty());
+    const auto duplicateIssues = CollectSceneGroupIssues({built, built});
+    ASSERT_FALSE(duplicateIssues.empty());
+    bool hasDuplicate = false;
+    for (const auto& issue : duplicateIssues)
+        if (issue.message.find("duplicate group name") != std::string::npos)
+            hasDuplicate = true;
+    EXPECT_TRUE(hasDuplicate);
+
+    // Strict parser leaves caller output untouched on malformed input.
+    SceneGroupConfig parsed;
+    parsed.groups.resize(1);
+    parsed.groups[0].groupName = "Keep";
+    EXPECT_FALSE(SceneGroupConfig::TryLoadFromJson("{bad", parsed, &error));
+    EXPECT_EQ(parsed.groups.size(), 1u);
+    EXPECT_EQ(parsed.groups[0].groupName, "Keep");
+    EXPECT_TRUE(SceneGroupConfig::TryLoadFromJson(R"({"groups":[]})", parsed,
+                                                  &error));
+    EXPECT_TRUE(parsed.groups.empty());
+}
+
+TEST(SceneManager, LoadsValidatesUpsertsReplacesDeletesAndSavesFullFields) {
+    using namespace Engine;
+    SceneManagerTestGuard guard;
+    ASSERT_TRUE(SceneManager::IsInitialized());
+    const std::string json = R"({
+        "groups": [
+            {
+                "groupName": "Alpha",
+                "masterScene": "Alpha_Main",
+                "description": "first group",
+                "boundingRadius": 12.5,
+                "isStreaming": true,
+                "subScenes": [
+                    {"sceneName": "Alpha_Sub", "required": false,
+                     "loadAsync": false, "loadPriority": 40}
+                ]
+            },
+            {
+                "groupName": "Beta",
+                "masterScene": "Beta_Main",
+                "subScenes": []
+            }
+        ]
+    })";
+    ASSERT_TRUE(SceneManager::LoadGroupConfigFromString(json));
+    const auto& groups = SceneManager::GetSceneGroups();
+    ASSERT_EQ(groups.size(), 2u);
+    EXPECT_EQ(groups[0].groupName, "Alpha");
+    EXPECT_EQ(groups[0].description, "first group");
+    EXPECT_FLOAT_EQ(groups[0].boundingRadius, 12.5f);
+    EXPECT_TRUE(groups[0].isStreaming);
+    ASSERT_EQ(groups[0].subScenes.size(), 1u);
+    EXPECT_FALSE(groups[0].subScenes[0].required);
+    EXPECT_FALSE(groups[0].subScenes[0].loadAsync);
+    EXPECT_EQ(groups[0].subScenes[0].loadPriority, 40);
+
+    // Invalid configs fail closed and keep existing groups intact.
+    EXPECT_FALSE(SceneManager::LoadGroupConfigFromString("{not json"));
+    EXPECT_FALSE(SceneManager::LoadGroupConfigFromString(
+        R"({"groups":[{"groupName":"","masterScene":"M"}]})"));
+    EXPECT_FALSE(SceneManager::LoadGroupConfigFromString(
+        R"({"groups":[{"groupName":"Dup","masterScene":"M"},
+                      {"groupName":"Dup","masterScene":"M2"}]})"));
+    EXPECT_FALSE(SceneManager::LoadGroupConfigFromString(R"({"foo":[]})"));
+    ASSERT_EQ(SceneManager::GetSceneGroups().size(), 2u);
+    EXPECT_EQ(SceneManager::GetSceneGroups()[0].groupName, "Alpha");
+
+    std::string error;
+    SceneGroup gamma;
+    gamma.groupName = "Gamma";
+    gamma.masterScene = "Gamma_Main";
+    gamma.description = "third";
+    ASSERT_TRUE(SceneManager::UpsertSceneGroup(gamma, &error));
+    ASSERT_EQ(SceneManager::GetSceneGroups().size(), 3u);
+    gamma.description = "third-updated";
+    ASSERT_TRUE(SceneManager::UpsertSceneGroup(gamma, &error));
+    ASSERT_EQ(SceneManager::GetSceneGroups().size(), 3u);
+    EXPECT_EQ(SceneManager::GetSceneGroups()[2].description,
+              "third-updated");
+    SceneGroup invalid = gamma;
+    invalid.masterScene = "";
+    EXPECT_FALSE(SceneManager::UpsertSceneGroup(invalid, &error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_EQ(SceneManager::GetSceneGroups().size(), 3u);
+
+    SceneGroup collision = gamma;
+    collision.groupName = "Alpha";
+    EXPECT_FALSE(SceneManager::ReplaceSceneGroup("Gamma", collision, &error));
+    EXPECT_EQ(SceneManager::GetSceneGroups()[2].groupName, "Gamma");
+    SceneGroup renamed = gamma;
+    renamed.groupName = "Delta";
+    ASSERT_TRUE(SceneManager::ReplaceSceneGroup("Gamma", renamed, &error));
+    EXPECT_EQ(SceneManager::GetSceneGroups()[2].groupName, "Delta");
+    EXPECT_FALSE(SceneManager::ReplaceSceneGroup("Missing", renamed, &error));
+
+    EXPECT_FALSE(SceneManager::DeleteSceneGroup("Missing"));
+    EXPECT_TRUE(SceneManager::DeleteSceneGroup("Beta"));
+    ASSERT_EQ(SceneManager::GetSceneGroups().size(), 2u);
+
+    std::error_code ec;
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path(ec) /
+        ("scene_groups_" + GUID::Generate().ToString() + ".json");
+    ASSERT_FALSE(ec);
+    ASSERT_TRUE(SceneManager::SaveGroupConfig(path.string()));
+    const SceneGroupConfig loaded =
+        SceneGroupConfig::LoadFromFile(path.string());
+    ASSERT_EQ(loaded.groups.size(), 2u);
+    EXPECT_EQ(loaded.groups[0].groupName, "Alpha");
+    EXPECT_EQ(loaded.groups[0].description, "first group");
+    EXPECT_FLOAT_EQ(loaded.groups[0].boundingRadius, 12.5f);
+    EXPECT_TRUE(loaded.groups[0].isStreaming);
+    ASSERT_EQ(loaded.groups[0].subScenes.size(), 1u);
+    EXPECT_FALSE(loaded.groups[0].subScenes[0].required);
+    EXPECT_FALSE(loaded.groups[0].subScenes[0].loadAsync);
+    EXPECT_EQ(loaded.groups[0].subScenes[0].loadPriority, 40);
+
+    ASSERT_TRUE(SceneManager::LoadGroupConfigFromString(R"({"groups":[]})"));
+    EXPECT_TRUE(SceneManager::GetSceneGroups().empty());
+    ASSERT_TRUE(SceneManager::LoadGroupConfig(path.string()));
+    ASSERT_EQ(SceneManager::GetSceneGroups().size(), 2u);
+    EXPECT_EQ(SceneManager::GetSceneGroups()[0].description, "first group");
+    EXPECT_FLOAT_EQ(SceneManager::GetSceneGroups()[0].boundingRadius, 12.5f);
+    EXPECT_TRUE(SceneManager::GetSceneGroups()[0].isStreaming);
+    EXPECT_FALSE(SceneManager::GetSceneGroups()[0].subScenes[0].loadAsync);
+    std::filesystem::remove(path, ec);
+    EXPECT_FALSE(ec);
+}
+
+TEST(SceneManagerPanel, EditsSavesDeletesFiltersCreatesAndSwitches) {
+    using namespace Engine;
+    SceneManagerTestGuard guard;
+    std::error_code ec;
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path(ec) /
+        ("scene_manager_panel_" + GUID::Generate().ToString() + ".json");
+    ASSERT_FALSE(ec);
+    const std::string configJson = R"({
+        "groups": [
+            {
+                "groupName": "Alpha",
+                "masterScene": "Alpha_Main",
+                "description": "first group",
+                "boundingRadius": 12.5,
+                "isStreaming": true,
+                "subScenes": [
+                    {"sceneName": "Alpha_Sub", "required": true,
+                     "loadAsync": true, "loadPriority": 40}
+                ]
+            },
+            {
+                "groupName": "Beta",
+                "masterScene": "Beta_Main",
+                "description": "second group",
+                "boundingRadius": 0.0,
+                "isStreaming": false,
+                "subScenes": []
+            }
+        ]
+    })";
+    ASSERT_TRUE(SceneManager::LoadGroupConfigFromString(configJson));
+
+    SceneManagerPanel panel;
+    panel.SetConfigPath(path.string());
+    EXPECT_FALSE(panel.LoadSceneGroupToEdit("Missing"));
+    EXPECT_FALSE(panel.IsEditing());
+    ASSERT_TRUE(panel.LoadSceneGroupToEdit("Alpha"));
+    EXPECT_TRUE(panel.IsEditing());
+    EXPECT_FALSE(panel.IsGroupDirty());
+    EXPECT_EQ(panel.GetEditState().groupName, "Alpha");
+
+    panel.EditState().groupName = "  Arena  ";
+    panel.EditState().masterScene = " Arena_Main ";
+    panel.EditState().description = "updated";
+    panel.EditState().isStreaming = true;
+    panel.EditState().boundingRadius = 55.0f;
+    panel.EditState().entries = {
+        SceneGroupEntry{"Arena_Sub", true, false, 33}};
+    ASSERT_TRUE(panel.SaveCurrentGroup());
+    EXPECT_FALSE(panel.IsGroupDirty());
+    EXPECT_TRUE(panel.LastOperationSucceeded());
+    EXPECT_EQ(panel.GetEditState().groupName, "Arena");
+    const auto& groups = SceneManager::GetSceneGroups();
+    ASSERT_EQ(groups.size(), 2u);
+    EXPECT_EQ(groups[0].groupName, "Arena");
+    EXPECT_EQ(groups[0].masterScene, "Arena_Main");
+    EXPECT_EQ(groups[0].description, "updated");
+    EXPECT_FLOAT_EQ(groups[0].boundingRadius, 55.0f);
+    ASSERT_EQ(groups[0].subScenes.size(), 1u);
+    EXPECT_FALSE(groups[0].subScenes[0].loadAsync);
+    EXPECT_EQ(groups[0].subScenes[0].loadPriority, 33);
+
+    SceneGroupConfig persisted;
+    std::string parseError;
+    {
+        std::ifstream file(path);
+        ASSERT_TRUE(file.is_open());
+        const std::string content((std::istreambuf_iterator<char>(file)),
+                                  std::istreambuf_iterator<char>());
+        ASSERT_TRUE(SceneGroupConfig::TryLoadFromJson(content, persisted,
+                                                      &parseError))
+            << parseError;
+    }
+    ASSERT_EQ(persisted.groups.size(), 2u);
+    EXPECT_EQ(persisted.groups[0].description, "updated");
+    EXPECT_FLOAT_EQ(persisted.groups[0].boundingRadius, 55.0f);
+    EXPECT_EQ(persisted.groups[0].subScenes[0].loadPriority, 33);
+
+    // Invalid edit and rename collision fail closed.
+    panel.EditState().entries.push_back(
+        SceneGroupEntry{"Arena_Sub", true, true, 1});
+    EXPECT_FALSE(panel.SaveCurrentGroup());
+    EXPECT_FALSE(panel.LastOperationSucceeded());
+    EXPECT_EQ(SceneManager::GetSceneGroups()[0].description, "updated");
+    ASSERT_EQ(SceneManager::GetSceneGroups()[0].subScenes.size(), 1u);
+    panel.EditState().entries.pop_back();
+    panel.EditState().groupName = "Beta";
+    EXPECT_FALSE(panel.SaveCurrentGroup());
+    EXPECT_EQ(SceneManager::GetSceneGroups().size(), 2u);
+    panel.EditState().groupName = "Arena";
+
+    panel.SetGroupFilterSettings("", true, true);
+    EXPECT_TRUE(panel.PassesFilter("Arena"));
+    EXPECT_TRUE(panel.PassesFilter("Beta"));
+    EXPECT_FALSE(panel.PassesFilter("Missing"));
+    panel.SetGroupFilterSettings("aren", true, true);
+    EXPECT_TRUE(panel.PassesFilter("Arena"));
+    EXPECT_FALSE(panel.PassesFilter("Beta"));
+    panel.SetGroupFilterSettings("", false, true);
+    EXPECT_FALSE(panel.PassesFilter("Arena"));
+    EXPECT_TRUE(panel.PassesFilter("Beta"));
+    panel.SetGroupFilterSettings("", true, false);
+    EXPECT_TRUE(panel.PassesFilter("Arena"));
+    EXPECT_FALSE(panel.PassesFilter("Beta"));
+
+    std::vector<std::string> switched;
+    panel.SetSceneSwitchCallback(
+        [&](const std::string& name) { switched.push_back(name); });
+    panel.QuickSwitchToGroup("Arena");
+    panel.QuickSwitchToGroup("Missing");
+    ASSERT_EQ(switched.size(), 1u);
+    EXPECT_EQ(switched[0], "Arena");
+
+    std::string error;
+    ASSERT_TRUE(panel.CreateSceneLevel("  NewLevel  ", &error));
+    ASSERT_NE(SceneManager::FindLevel("NewLevel"), nullptr);
+    EXPECT_EQ(SceneManager::FindLevel("NewLevel")->GetInfo().filePath,
+              "assets/scenes/NewLevel.scene");
+    EXPECT_FALSE(panel.CreateSceneLevel("NewLevel", &error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_FALSE(panel.CreateSceneLevel("bad/name", &error));
+    EXPECT_FALSE(panel.CreateSceneLevel("", &error));
+    EXPECT_EQ(SceneManager::GetLevelManager().GetLevelCount(), 1u);
+
+    ASSERT_TRUE(panel.DeleteGroup("Arena"));
+    EXPECT_FALSE(panel.IsEditing());
+    ASSERT_EQ(SceneManager::GetSceneGroups().size(), 1u);
+    EXPECT_EQ(SceneManager::GetSceneGroups()[0].groupName, "Beta");
+    EXPECT_FALSE(panel.DeleteGroup("Arena"));
+    {
+        const SceneGroupConfig persistedAfterDelete =
+            SceneGroupConfig::LoadFromFile(path.string());
+        ASSERT_EQ(persistedAfterDelete.groups.size(), 1u);
+        EXPECT_EQ(persistedAfterDelete.groups[0].groupName, "Beta");
+    }
+
+    panel.SetSceneSwitchCallback({});
+    std::filesystem::remove(path, ec);
     EXPECT_FALSE(ec);
 }
 

@@ -14,6 +14,8 @@
  */
 
 #include "Engine/Types.h"
+#include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 #include <chrono>
@@ -157,6 +159,13 @@ namespace Engine {
         /** 从 JSON 字符串加载配置 */
         static SceneGroupConfig LoadFromJson(const std::string& jsonContent);
 
+        /** Strictly parses and validates JSON; leaves @p outConfig untouched
+         *  and returns false with @p outError on malformed schema or invalid
+         *  group data. Valid empty group arrays succeed. */
+        static bool TryLoadFromJson(const std::string& jsonContent,
+                                    SceneGroupConfig& outConfig,
+                                    std::string* outError = nullptr);
+
         /** 从 JSON 文件加载配置 */
         static SceneGroupConfig LoadFromFile(const std::string& filePath);
 
@@ -169,6 +178,106 @@ namespace Engine {
         /** 获取某个场景所属的所有组 */
         std::vector<const SceneGroup*> FindGroupsForScene(const std::string& sceneName) const;
     };
+
+    /// Validates a scene/group identifier: non-empty, at most 128 chars,
+    /// no leading/trailing whitespace, no control characters, no path or
+    /// reserved file-name characters and not "."/"..".
+    inline bool IsValidSceneIdentifier(const std::string& name,
+                                       std::string* outError = nullptr) {
+        auto fail = [&](const char* message) {
+            if (outError) *outError = message;
+            return false;
+        };
+        if (name.empty()) return fail("name is empty");
+        if (name.size() > 128) return fail("name exceeds 128 characters");
+        if (name.front() == ' ' || name.back() == ' ')
+            return fail("name has leading or trailing whitespace");
+        if (name == "." || name == "..")
+            return fail("name uses a reserved path component");
+        for (unsigned char ch : name) {
+            if (ch < 0x20 || ch == 0x7f)
+                return fail("name contains control characters");
+            if (ch == '/' || ch == '\\' || ch == ':' || ch == '*' ||
+                ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|')
+                return fail("name contains characters invalid in scene identifiers");
+        }
+        if (outError) outError->clear();
+        return true;
+    }
+
+    /// Validates one scene group: identifiers, finite non-negative radius,
+    /// priorities in [0, 100] and no duplicate scene names (master included).
+    inline bool ValidateSceneGroup(const SceneGroup& group,
+                                   std::string* outError = nullptr) {
+        std::string error;
+        if (!IsValidSceneIdentifier(group.groupName, &error)) {
+            if (outError) *outError = "groupName: " + error;
+            return false;
+        }
+        if (!IsValidSceneIdentifier(group.masterScene, &error)) {
+            if (outError) *outError = "masterScene: " + error;
+            return false;
+        }
+        if (!std::isfinite(group.boundingRadius) || group.boundingRadius < 0.0f) {
+            if (outError)
+                *outError = "boundingRadius must be finite and non-negative";
+            return false;
+        }
+        std::vector<std::string> seen;
+        seen.push_back(group.masterScene);
+        for (size_t i = 0; i < group.subScenes.size(); ++i) {
+            const SceneGroupEntry& entry = group.subScenes[i];
+            if (!IsValidSceneIdentifier(entry.sceneName, &error)) {
+                if (outError)
+                    *outError = "subScenes[" + std::to_string(i) + "]: " + error;
+                return false;
+            }
+            if (entry.loadPriority < 0 || entry.loadPriority > 100) {
+                if (outError)
+                    *outError = "subScenes[" + std::to_string(i) +
+                                "]: loadPriority must be in [0, 100]";
+                return false;
+            }
+            if (std::find(seen.begin(), seen.end(), entry.sceneName) !=
+                seen.end()) {
+                if (outError)
+                    *outError = "duplicate scene '" + entry.sceneName +
+                                "' in group '" + group.groupName + "'";
+                return false;
+            }
+            seen.push_back(entry.sceneName);
+        }
+        if (outError) outError->clear();
+        return true;
+    }
+
+    /// Validates every group and rejects duplicate group names.
+    inline bool ValidateSceneGroups(const std::vector<SceneGroup>& groups,
+                                    std::string* outError = nullptr) {
+        for (size_t i = 0; i < groups.size(); ++i) {
+            std::string error;
+            if (!ValidateSceneGroup(groups[i], &error)) {
+                if (outError) {
+                    *outError = "groups[" + std::to_string(i) + "] (" +
+                                (groups[i].groupName.empty()
+                                     ? std::string("<unnamed>")
+                                     : groups[i].groupName) +
+                                "): " + error;
+                }
+                return false;
+            }
+            for (size_t j = 0; j < i; ++j) {
+                if (groups[j].groupName == groups[i].groupName) {
+                    if (outError)
+                        *outError = "duplicate group name '" +
+                                    groups[i].groupName + "'";
+                    return false;
+                }
+            }
+        }
+        if (outError) outError->clear();
+        return true;
+    }
 
     // ═══════════════════════════════════════════════════════════════
     // 4. 预加载令牌（PreloadHandle）

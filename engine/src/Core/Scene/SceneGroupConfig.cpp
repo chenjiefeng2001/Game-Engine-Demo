@@ -10,54 +10,128 @@ namespace Engine {
     // SceneGroupConfig 实现
     // ═══════════════════════════════════════════════════════════════
 
-    SceneGroupConfig SceneGroupConfig::LoadFromJson(const std::string& jsonContent) {
-        SceneGroupConfig config;
-
+    bool SceneGroupConfig::TryLoadFromJson(const std::string& jsonContent,
+                                           SceneGroupConfig& outConfig,
+                                           std::string* outError) {
+        auto fail = [&](const std::string& message) {
+            if (outError) *outError = message;
+            return false;
+        };
         try {
             nlohmann::json root = nlohmann::json::parse(jsonContent);
-
-            // 兼容两种格式：{ "groups": [...] } 或直接数组 [...]
-            nlohmann::json groupsArray;
+            const nlohmann::json* groupsArray = nullptr;
             if (root.is_array()) {
-                groupsArray = root;
-            } else if (root.contains("groups")) {
-                groupsArray = root["groups"];
+                groupsArray = &root;
+            } else if (root.is_object() && root.contains("groups") &&
+                       root["groups"].is_array()) {
+                groupsArray = &root["groups"];
             } else {
-                ENGINE_LOG_ERROR("SceneGroupConfig", "Invalid JSON format: expected 'groups' array or root array");
-                return config;
+                return fail("expected a JSON array or an object with a 'groups' array");
             }
 
-            for (const auto& groupJson : groupsArray) {
+            SceneGroupConfig config;
+            size_t index = 0;
+            for (const auto& groupJson : *groupsArray) {
+                const std::string prefix =
+                    "groups[" + std::to_string(index) + "]";
+                if (!groupJson.is_object())
+                    return fail(prefix + " must be an object");
                 SceneGroup group;
-                group.groupName = groupJson.value("groupName", "UnnamedGroup");
-                group.masterScene = groupJson.value("masterScene", "");
-                group.description = groupJson.value("description", "");
-                group.boundingRadius = groupJson.value("boundingRadius", 0.0f);
-                group.isStreaming = groupJson.value("isStreaming", false);
-
-                // 解析子场景列表
-                if (groupJson.contains("subScenes") && groupJson["subScenes"].is_array()) {
-                    for (const auto& subJson : groupJson["subScenes"]) {
+                auto it = groupJson.find("groupName");
+                if (it == groupJson.end() || !it->is_string())
+                    return fail(prefix + ".groupName must be a string");
+                group.groupName = it->get<std::string>();
+                it = groupJson.find("masterScene");
+                if (it == groupJson.end() || !it->is_string())
+                    return fail(prefix + ".masterScene must be a string");
+                group.masterScene = it->get<std::string>();
+                it = groupJson.find("description");
+                if (it != groupJson.end()) {
+                    if (!it->is_string())
+                        return fail(prefix + ".description must be a string");
+                    group.description = it->get<std::string>();
+                }
+                it = groupJson.find("boundingRadius");
+                if (it != groupJson.end()) {
+                    if (!it->is_number())
+                        return fail(prefix + ".boundingRadius must be a number");
+                    group.boundingRadius = it->get<float>();
+                }
+                it = groupJson.find("isStreaming");
+                if (it != groupJson.end()) {
+                    if (!it->is_boolean())
+                        return fail(prefix + ".isStreaming must be a boolean");
+                    group.isStreaming = it->get<bool>();
+                }
+                it = groupJson.find("subScenes");
+                if (it != groupJson.end()) {
+                    if (!it->is_array())
+                        return fail(prefix + ".subScenes must be an array");
+                    size_t subIndex = 0;
+                    for (const auto& subJson : *it) {
+                        const std::string subPrefix =
+                            prefix + ".subScenes[" +
+                            std::to_string(subIndex) + "]";
+                        if (!subJson.is_object())
+                            return fail(subPrefix + " must be an object");
                         SceneGroupEntry entry;
-                        entry.sceneName   = subJson.value("sceneName", "");
-                        entry.required    = subJson.value("required", true);
-                        entry.loadAsync   = subJson.value("loadAsync", true);
-                        entry.loadPriority = subJson.value("loadPriority", 0);
+                        auto sub = subJson.find("sceneName");
+                        if (sub == subJson.end() || !sub->is_string())
+                            return fail(subPrefix +
+                                        ".sceneName must be a string");
+                        entry.sceneName = sub->get<std::string>();
+                        sub = subJson.find("required");
+                        if (sub != subJson.end()) {
+                            if (!sub->is_boolean())
+                                return fail(subPrefix +
+                                            ".required must be a boolean");
+                            entry.required = sub->get<bool>();
+                        }
+                        sub = subJson.find("loadAsync");
+                        if (sub != subJson.end()) {
+                            if (!sub->is_boolean())
+                                return fail(subPrefix +
+                                            ".loadAsync must be a boolean");
+                            entry.loadAsync = sub->get<bool>();
+                        }
+                        sub = subJson.find("loadPriority");
+                        if (sub != subJson.end()) {
+                            if (!sub->is_number_integer())
+                                return fail(subPrefix +
+                                            ".loadPriority must be an integer");
+                            entry.loadPriority = sub->get<int32>();
+                        }
                         group.subScenes.push_back(std::move(entry));
+                        ++subIndex;
                     }
                 }
-
                 config.groups.push_back(std::move(group));
+                ++index;
             }
 
-            ENGINE_LOG_INFO("SceneGroupConfig", "Parsed {} scene groups from JSON", config.groups.size());
-
-        } catch (const nlohmann::json::parse_error& e) {
-            ENGINE_LOG_ERROR("SceneGroupConfig", "JSON parse error: {}", e.what());
+            std::string error;
+            if (!ValidateSceneGroups(config.groups, &error))
+                return fail(error);
+            outConfig = std::move(config);
+            if (outError) outError->clear();
+            return true;
+        } catch (const nlohmann::json::exception& e) {
+            return fail(std::string("JSON error: ") + e.what());
         } catch (const std::exception& e) {
-            ENGINE_LOG_ERROR("SceneGroupConfig", "Unexpected error: {}", e.what());
+            return fail(std::string("Unexpected error: ") + e.what());
         }
+    }
 
+    SceneGroupConfig SceneGroupConfig::LoadFromJson(const std::string& jsonContent) {
+        SceneGroupConfig config;
+        std::string error;
+        if (!TryLoadFromJson(jsonContent, config, &error)) {
+            ENGINE_LOG_ERROR("SceneGroupConfig",
+                             "Failed to parse scene groups: {}", error);
+            return SceneGroupConfig{};
+        }
+        ENGINE_LOG_INFO("SceneGroupConfig", "Parsed {} scene groups from JSON",
+                        config.groups.size());
         return config;
     }
 
