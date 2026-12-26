@@ -20,14 +20,14 @@ namespace Engine {
         m_Mediator.RegisterViewer(viewer);
         m_Mediator.RegisterManager(manager);
 
-        // 设置 SceneViewer 的 Solo 回调 → 通知中介者
+        // SceneViewer 选中场景时通过中介者同步高亮/全局回调
         if (m_Viewer) {
-            // SceneViewerPanel 的 Solo 模式变更通过中介者转发
-        }
-
-        // 设置 SceneManager 的加载回调 → 通知中介者
-        if (m_Manager) {
-            // 加载/卸载场景时通知中介者
+            m_Viewer->SetSceneSelectCallback([this](const std::string& sceneName) {
+                SceneSelectionEvent event;
+                event.sceneName = sceneName;
+                event.source = SceneSelectionSource::Viewer;
+                m_Mediator.OnSceneSelected(event);
+            });
         }
     }
 
