@@ -15,6 +15,12 @@ and exposes:
   and **DLPack** (`__dlpack__` / `__dlpack_device__`; DLPack 1.0 versioned
   read-only capsule with legacy capsule fallback), with ROI and integer
   downsample expressed purely as pointer/strides.
+- Domain adapters over the existing C++ header-only modules:
+  `UvAdapter`, `MaterialGraphAdapter`, `AnimationAdapter`, `RigAdapter`,
+  `SculptAdapter`, `ProceduralMeshAdapter` (UV repair/pin/pack, material DAG
+  compile/auto-repair/preview, animation sampling/retiming, rig auto-bind and
+  pose deformation, sculpt brush/mask/compositing, procedural mesh
+  primitives/cleanup/edits).
 - Stateless spatial / health oracles: `spatial_raycast`,
   `spatial_find_overlaps`, `spatial_find_penetrations`,
   `spatial_find_floating`, `spatial_is_supported`,

@@ -45,7 +45,9 @@ if(Python3_Interpreter_FOUND AND Python3_Development.Module_FOUND)
      AND ENGINE_AGENT_PY_EXT_RESULT EQUAL 0
      AND EXISTS "${ENGINE_AGENT_PYBIND11_INCLUDE}/pybind11/pybind11.h")
     set(ENGINE_AGENT_PY_OUTPUT_DIR "${CMAKE_BINARY_DIR}/python/engine_agent")
-    add_library(engine_agent_py MODULE python/engine_agent_py.cpp)
+    add_library(engine_agent_py MODULE
+      python/engine_agent_py.cpp
+      python/engine_agent_domains.cpp)
     target_include_directories(engine_agent_py PRIVATE
       "${ENGINE_AGENT_PYBIND11_INCLUDE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/python/third_party")
