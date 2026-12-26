@@ -191,10 +191,73 @@ static_assert(offsetof(EngineAgentPieInfo, play_count) == 24);
 static_assert(offsetof(EngineAgentPieInfo, stop_count) == 32);
 static_assert(offsetof(EngineAgentPieInfo, input_pending) == 40);
 static_assert(offsetof(EngineAgentPieInfo, input_consumed) == 48);
+static_assert(sizeof(EngineAgentVec3) == 12, "frozen ABI layout");
+static_assert(offsetof(EngineAgentVec3, x) == 0);
+static_assert(offsetof(EngineAgentVec3, y) == 4);
+static_assert(offsetof(EngineAgentVec3, z) == 8);
+static_assert(sizeof(EngineAgentAabb) == 24, "frozen ABI layout");
+static_assert(offsetof(EngineAgentAabb, min) == 0);
+static_assert(offsetof(EngineAgentAabb, max) == 12);
+static_assert(sizeof(EngineAgentSpatialEntity) == 32, "frozen ABI layout");
+static_assert(offsetof(EngineAgentSpatialEntity, id) == 0);
+static_assert(offsetof(EngineAgentSpatialEntity, bounds) == 8);
+static_assert(sizeof(EngineAgentRaycastHit) == 40, "frozen ABI layout");
+static_assert(offsetof(EngineAgentRaycastHit, id) == 0);
+static_assert(offsetof(EngineAgentRaycastHit, distance) == 8);
+static_assert(offsetof(EngineAgentRaycastHit, point) == 12);
+static_assert(offsetof(EngineAgentRaycastHit, normal) == 24);
+static_assert(offsetof(EngineAgentRaycastHit, reserved) == 36);
+static_assert(sizeof(EngineAgentAabbPair) == 16, "frozen ABI layout");
+static_assert(offsetof(EngineAgentAabbPair, a) == 0);
+static_assert(offsetof(EngineAgentAabbPair, b) == 8);
+static_assert(sizeof(EngineAgentAabbPenetration) == 32, "frozen ABI layout");
+static_assert(offsetof(EngineAgentAabbPenetration, a) == 0);
+static_assert(offsetof(EngineAgentAabbPenetration, b) == 8);
+static_assert(offsetof(EngineAgentAabbPenetration, normal) == 16);
+static_assert(offsetof(EngineAgentAabbPenetration, depth) == 28);
+static_assert(sizeof(EngineAgentSpatialOcclusion) == 32, "frozen ABI layout");
+static_assert(offsetof(EngineAgentSpatialOcclusion, struct_size) == 0);
+static_assert(offsetof(EngineAgentSpatialOcclusion, occluded) == 4);
+static_assert(offsetof(EngineAgentSpatialOcclusion, occluder_id) == 8);
+static_assert(offsetof(EngineAgentSpatialOcclusion, distance) == 16);
+static_assert(offsetof(EngineAgentSpatialOcclusion, reserved) == 20);
+static_assert(sizeof(EngineAgentHealthEntity) == 184, "frozen ABI layout");
+static_assert(offsetof(EngineAgentHealthEntity, entity_id) == 0);
+static_assert(offsetof(EngineAgentHealthEntity, name) == 8);
+static_assert(offsetof(EngineAgentHealthEntity, scale) == 136);
+static_assert(offsetof(EngineAgentHealthEntity, missing_asset_refs) == 148);
+static_assert(offsetof(EngineAgentHealthEntity, broken_asset_refs) == 152);
+static_assert(offsetof(EngineAgentHealthEntity, zero_weight_vertices) == 156);
+static_assert(offsetof(EngineAgentHealthEntity,
+                       non_normalized_weight_vertices) == 160);
+static_assert(offsetof(EngineAgentHealthEntity, uv_overlap_count) == 164);
+static_assert(offsetof(EngineAgentHealthEntity, uv_max_stretch) == 168);
+static_assert(offsetof(EngineAgentHealthEntity, flipped_normals) == 172);
+static_assert(offsetof(EngineAgentHealthEntity, non_manifold_edges) == 176);
+static_assert(offsetof(EngineAgentHealthEntity, reserved) == 180);
+static_assert(sizeof(EngineAgentHealthShaderError) == 264,
+              "frozen ABI layout");
+static_assert(offsetof(EngineAgentHealthShaderError, node_id) == 0);
+static_assert(offsetof(EngineAgentHealthShaderError, reserved) == 4);
+static_assert(offsetof(EngineAgentHealthShaderError, message) == 8);
+static_assert(sizeof(EngineAgentHealthIssueDesc) == 400,
+              "frozen ABI layout");
+static_assert(offsetof(EngineAgentHealthIssueDesc, entity_id) == 0);
+static_assert(offsetof(EngineAgentHealthIssueDesc, severity) == 8);
+static_assert(offsetof(EngineAgentHealthIssueDesc, code) == 9);
+static_assert(offsetof(EngineAgentHealthIssueDesc, reserved) == 10);
+static_assert(offsetof(EngineAgentHealthIssueDesc, subject) == 12);
+static_assert(offsetof(EngineAgentHealthIssueDesc, detail) == 76);
+static_assert(offsetof(EngineAgentHealthIssueDesc, suggested_action_id) == 332);
+static_assert(offsetof(EngineAgentHealthIssueDesc, reserved2) == 396);
+static_assert(std::is_standard_layout_v<EngineAgentVec3>);
+static_assert(std::is_trivially_copyable_v<EngineAgentRaycastHit>);
+static_assert(std::is_trivially_copyable_v<EngineAgentHealthEntity>);
+static_assert(std::is_trivially_copyable_v<EngineAgentHealthIssueDesc>);
 
 TEST(EngineAgentAbi, VersionLayoutAndCreateDescFailClosed) {
     EXPECT_EQ(EngineAgent_GetAbiVersion(), ENGINE_AGENT_ABI_VERSION);
-    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 8);
+    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 9);
     EXPECT_EQ(engine_agent_c_abi_error_info_size(), 336);
     EXPECT_EQ(engine_agent_c_abi_create_desc_size(), 80);
     EXPECT_EQ(engine_agent_c_abi_entity_handle_size(), 8);
@@ -4618,6 +4681,596 @@ TEST(EngineAgentCpp20Sdk, SessionHandlesSpansBranchScopeAndEndToEnd) {
     EXPECT_TRUE(session.IsEntityHandleValid(hero).ok());
 
     fs::remove_all(root, ec);
+}
+
+TEST(EngineAgentOracleCAbi, SpatialAndHealthMatchCoreAndFailClosed) {
+    auto vec = [](float x, float y, float z) {
+        return EngineAgentVec3{x, y, z};
+    };
+    auto box = [&](float ax, float ay, float az, float bx, float by,
+                   float bz) {
+        return EngineAgentAabb{vec(ax, ay, az), vec(bx, by, bz)};
+    };
+
+    EXPECT_EQ(ENGINE_AGENT_RELATIVE_DISJOINT,
+              static_cast<int>(AgentRelativeRelation::Disjoint));
+    EXPECT_EQ(ENGINE_AGENT_RELATIVE_INSIDE,
+              static_cast<int>(AgentRelativeRelation::Inside));
+    EXPECT_EQ(ENGINE_AGENT_RELATIVE_OVERLAPPING,
+              static_cast<int>(AgentRelativeRelation::Overlapping));
+    EXPECT_EQ(ENGINE_AGENT_RELATIVE_ABOVE,
+              static_cast<int>(AgentRelativeRelation::Above));
+    EXPECT_EQ(ENGINE_AGENT_RELATIVE_BELOW,
+              static_cast<int>(AgentRelativeRelation::Below));
+    EXPECT_EQ(ENGINE_AGENT_RELATIVE_LEFT,
+              static_cast<int>(AgentRelativeRelation::Left));
+    EXPECT_EQ(ENGINE_AGENT_RELATIVE_RIGHT,
+              static_cast<int>(AgentRelativeRelation::Right));
+    EXPECT_EQ(ENGINE_AGENT_RELATIVE_IN_FRONT,
+              static_cast<int>(AgentRelativeRelation::InFront));
+    EXPECT_EQ(ENGINE_AGENT_RELATIVE_BEHIND,
+              static_cast<int>(AgentRelativeRelation::Behind));
+    EXPECT_EQ(ENGINE_AGENT_HEALTH_SEVERITY_INFO,
+              static_cast<int>(AgentHealthSeverity::Info));
+    EXPECT_EQ(ENGINE_AGENT_HEALTH_SEVERITY_WARNING,
+              static_cast<int>(AgentHealthSeverity::Warning));
+    EXPECT_EQ(ENGINE_AGENT_HEALTH_SEVERITY_ERROR,
+              static_cast<int>(AgentHealthSeverity::Error));
+    EXPECT_EQ(ENGINE_AGENT_HEALTH_ISSUE_MISSING_ASSET_GUID,
+              static_cast<int>(AgentHealthIssueCode::MissingAssetGuid));
+    EXPECT_EQ(ENGINE_AGENT_HEALTH_ISSUE_BROKEN_ASSET_REFERENCE,
+              static_cast<int>(AgentHealthIssueCode::BrokenAssetReference));
+    EXPECT_EQ(ENGINE_AGENT_HEALTH_ISSUE_ZERO_WEIGHT_VERTEX,
+              static_cast<int>(AgentHealthIssueCode::ZeroWeightVertex));
+    EXPECT_EQ(ENGINE_AGENT_HEALTH_ISSUE_NON_NORMALIZED_WEIGHT,
+              static_cast<int>(AgentHealthIssueCode::NonNormalizedWeight));
+    EXPECT_EQ(ENGINE_AGENT_HEALTH_ISSUE_UV_OVERLAP,
+              static_cast<int>(AgentHealthIssueCode::UvOverlap));
+    EXPECT_EQ(ENGINE_AGENT_HEALTH_ISSUE_UV_STRETCH,
+              static_cast<int>(AgentHealthIssueCode::UvStretch));
+    EXPECT_EQ(ENGINE_AGENT_HEALTH_ISSUE_FLIPPED_NORMAL,
+              static_cast<int>(AgentHealthIssueCode::FlippedNormal));
+    EXPECT_EQ(ENGINE_AGENT_HEALTH_ISSUE_NON_MANIFOLD_EDGE,
+              static_cast<int>(AgentHealthIssueCode::NonManifoldEdge));
+    EXPECT_EQ(ENGINE_AGENT_HEALTH_ISSUE_SHADER_COMPILE_ERROR,
+              static_cast<int>(AgentHealthIssueCode::ShaderCompileError));
+    EXPECT_EQ(ENGINE_AGENT_HEALTH_ISSUE_LARGE_SCALE,
+              static_cast<int>(AgentHealthIssueCode::LargeScale));
+    EXPECT_EQ(ENGINE_AGENT_HEALTH_ISSUE_INVALID_SCALE,
+              static_cast<int>(AgentHealthIssueCode::InvalidScale));
+
+    // ── Spatial: raycast ────────────────────────────────────────────────
+    const EngineAgentVec3 origin = vec(-5.0f, 0.0f, 0.0f);
+    const EngineAgentVec3 direction = vec(1.0f, 0.0f, 0.0f);
+    std::array<EngineAgentSpatialEntity, 3> rayEntities{};
+    rayEntities[0].id = 10;
+    rayEntities[0].bounds = box(-0.5f, -1, -1, 0.5f, 1, 1);
+    rayEntities[1].id = 5;
+    rayEntities[1].bounds = box(-2, -1, -1, -1.5f, 1, 1);
+    rayEntities[2].id = 7;
+    rayEntities[2].bounds = box(-2, 5, -1, 2, 6, 1);
+
+    uint32_t count = 999;
+    ASSERT_EQ(EngineAgent_SpatialRaycast(
+                  &origin, &direction, rayEntities.data(), 3, 100.0f,
+                  nullptr, 0, &count),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(count, 2u);
+    std::array<EngineAgentRaycastHit, 2> hits{};
+    hits[0].id = 777;
+    uint32_t smallCount = 55;
+    EXPECT_EQ(EngineAgent_SpatialRaycast(
+                  &origin, &direction, rayEntities.data(), 3, 100.0f,
+                  hits.data(), 1, &smallCount),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(smallCount, 55u);
+    EXPECT_EQ(hits[0].id, 777u);
+    ASSERT_EQ(EngineAgent_SpatialRaycast(
+                  &origin, &direction, rayEntities.data(), 3, 100.0f,
+                  hits.data(), 2, &count),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(count, 2u);
+    EXPECT_EQ(hits[0].id, 5u);
+    EXPECT_FLOAT_EQ(hits[0].distance, 3.0f);
+    EXPECT_EQ(hits[1].id, 10u);
+    EXPECT_FLOAT_EQ(hits[1].distance, 4.5f);
+    EXPECT_FLOAT_EQ(hits[1].point.x, -0.5f);
+    EXPECT_FLOAT_EQ(hits[1].normal.x, -1.0f);
+    EXPECT_EQ(hits[1].reserved, 0u);
+
+    std::array<EngineAgentSpatialEntity, 4> duplicateEntities{};
+    for (size_t i = 0; i < 3; ++i) duplicateEntities[i] = rayEntities[i];
+    duplicateEntities[3] = rayEntities[0];
+    count = 55;
+    hits[0].id = 777;
+    EXPECT_EQ(EngineAgent_SpatialRaycast(
+                  &origin, &direction, duplicateEntities.data(), 4, 100.0f,
+                  hits.data(), 2, &count),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(count, 55u);
+    EXPECT_EQ(hits[0].id, 777u);
+    EXPECT_EQ(EngineAgent_SpatialRaycast(
+                  &origin, &direction, rayEntities.data(), 100001u, 100.0f,
+                  nullptr, 0, &count),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_SpatialRaycast(
+                  &origin, &direction, rayEntities.data(), 3, 100.0f,
+                  nullptr, 1, &count),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    // ── Spatial: overlaps / penetrations ───────────────────────────────
+    std::array<EngineAgentSpatialEntity, 3> overlapEntities{};
+    overlapEntities[0].id = 1;
+    overlapEntities[0].bounds = box(0, 0, 0, 2, 2, 2);
+    overlapEntities[1].id = 2;
+    overlapEntities[1].bounds = box(1, 1, 1, 3, 3, 3);
+    overlapEntities[2].id = 3;
+    overlapEntities[2].bounds = box(5, 5, 5, 6, 6, 6);
+
+    ASSERT_EQ(EngineAgent_SpatialFindAabbOverlaps(
+                  overlapEntities.data(), 3, nullptr, 0, &count),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(count, 1u);
+    std::array<EngineAgentAabbPair, 1> pairs{};
+    pairs[0].a = 99;
+    ASSERT_EQ(EngineAgent_SpatialFindAabbOverlaps(
+                  overlapEntities.data(), 3, pairs.data(), 1, &count),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(pairs[0].a, 1u);
+    EXPECT_EQ(pairs[0].b, 2u);
+    smallCount = 77;
+    EXPECT_EQ(EngineAgent_SpatialFindAabbOverlaps(
+                  overlapEntities.data(), 3, pairs.data(), 0, &smallCount),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(smallCount, 77u);
+    EXPECT_EQ(EngineAgent_SpatialFindAabbOverlaps(
+                  overlapEntities.data(), 1025u, nullptr, 0, &count),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    ASSERT_EQ(EngineAgent_SpatialFindAabbPenetrations(
+                  overlapEntities.data(), 3, nullptr, 0, &count),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(count, 1u);
+    std::array<EngineAgentAabbPenetration, 1> penetrations{};
+    ASSERT_EQ(EngineAgent_SpatialFindAabbPenetrations(
+                  overlapEntities.data(), 3, penetrations.data(), 1, &count),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(penetrations[0].a, 1u);
+    EXPECT_EQ(penetrations[0].b, 2u);
+    EXPECT_FLOAT_EQ(penetrations[0].depth, 1.0f);
+    EXPECT_FLOAT_EQ(penetrations[0].normal.x, 1.0f);
+
+    // ── Spatial: support / floating ─────────────────────────────────────
+    std::array<EngineAgentSpatialEntity, 4> supportEntities{};
+    supportEntities[0].id = 1;
+    supportEntities[0].bounds = box(0, 0, 0, 1, 1, 1);
+    supportEntities[1].id = 2;
+    supportEntities[1].bounds = box(3, 2, 0, 4, 3, 1);
+    supportEntities[2].id = 3;
+    supportEntities[2].bounds = box(0.5f, 1, 0, 1.5f, 2, 1);
+    supportEntities[3].id = 4;
+    supportEntities[3].bounds = box(2, 2, 0, 3, 3, 1);
+    ASSERT_EQ(EngineAgent_SpatialFindFloatingEntities(
+                  supportEntities.data(), 4, 0.0f, 0.01f, nullptr, 0,
+                  &count),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(count, 2u);
+    std::array<uint64_t, 2> floating{};
+    ASSERT_EQ(EngineAgent_SpatialFindFloatingEntities(
+                  supportEntities.data(), 4, 0.0f, 0.01f, floating.data(), 2,
+                  &count),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(floating[0], 2u);
+    EXPECT_EQ(floating[1], 4u);
+    EXPECT_EQ(EngineAgent_SpatialFindFloatingEntities(
+                  supportEntities.data(), 4, 0.0f, -1.0f, nullptr, 0,
+                  &count),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    int32_t supported = 123;
+    const EngineAgentAabb unsupportedBox = supportEntities[1].bounds;
+    ASSERT_EQ(EngineAgent_SpatialIsSupported(
+                  &unsupportedBox, 2, supportEntities.data(), 4, 0.0f,
+                  0.01f, &supported),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(supported, 0);
+    const EngineAgentAabb supportedBox = supportEntities[2].bounds;
+    ASSERT_EQ(EngineAgent_SpatialIsSupported(
+                  &supportedBox, 3, supportEntities.data(), 4, 0.0f, 0.01f,
+                  &supported),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(supported, 1);
+    supported = 123;
+    EXPECT_EQ(EngineAgent_SpatialIsSupported(
+                  &supportedBox, 3, supportEntities.data(), 4, 0.0f, -1.0f,
+                  &supported),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(supported, 123);
+
+    // ── Spatial: relative classification ────────────────────────────────
+    uint8_t relation = 255;
+    const EngineAgentAabb insideRef = box(0, 0, 0, 10, 10, 10);
+    const EngineAgentAabb insideSub = box(2, 2, 2, 4, 4, 4);
+    const EngineAgentVec3 forwardZ = vec(0, 0, 1);
+    ASSERT_EQ(EngineAgent_SpatialClassifyRelation(
+                  &insideSub, &insideRef, &forwardZ, &relation),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(relation, ENGINE_AGENT_RELATIVE_INSIDE);
+    const EngineAgentAabb boxA = box(0, 0, 0, 2, 2, 2);
+    const EngineAgentAabb boxB = box(1, 1, 1, 3, 3, 3);
+    ASSERT_EQ(EngineAgent_SpatialClassifyRelation(
+                  &boxA, &boxB, &forwardZ, &relation),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(relation, ENGINE_AGENT_RELATIVE_OVERLAPPING);
+    const EngineAgentAabb rightBox = box(5, 0, 0, 6, 1, 1);
+    const EngineAgentAabb unitBox = box(0, 0, 0, 1, 1, 1);
+    const EngineAgentVec3 forwardX = vec(1, 0, 0);
+    ASSERT_EQ(EngineAgent_SpatialClassifyRelation(
+                  &rightBox, &unitBox, &forwardX, &relation),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(relation, ENGINE_AGENT_RELATIVE_IN_FRONT);
+    ASSERT_EQ(EngineAgent_SpatialClassifyRelation(
+                  &rightBox, &unitBox, &forwardZ, &relation),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(relation, ENGINE_AGENT_RELATIVE_RIGHT);
+    const EngineAgentAabb aboveBox = box(0, 5, 0, 1, 6, 1);
+    ASSERT_EQ(EngineAgent_SpatialClassifyRelation(
+                  &aboveBox, &unitBox, &forwardZ, &relation),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(relation, ENGINE_AGENT_RELATIVE_ABOVE);
+    const EngineAgentAabb invertedPoint =
+        box(1, 1, 1, 0, 0, 0);
+    relation = 77;
+    EXPECT_EQ(EngineAgent_SpatialClassifyRelation(
+                  &invertedPoint, &unitBox, &forwardZ, &relation),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(relation, 77);
+
+    // ── Spatial: frustum ────────────────────────────────────────────────
+    const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0,
+                                0, 0, 1, 0, 0, 0, 0, 1};
+    std::array<EngineAgentSpatialEntity, 3> frustumEntities{};
+    frustumEntities[0].id = 7;
+    frustumEntities[0].bounds = box(-0.2f, -0.2f, -0.2f, 0.2f, 0.2f, 0.2f);
+    frustumEntities[1].id = 3;
+    frustumEntities[1].bounds = box(-0.8f, -0.8f, -0.8f, -0.4f, -0.4f, -0.4f);
+    frustumEntities[2].id = 9;
+    frustumEntities[2].bounds = box(4, 4, 4, 5, 5, 5);
+    ASSERT_EQ(EngineAgent_SpatialFindAabbsInFrustum(
+                  frustumEntities.data(), 3, identity, nullptr, 0, &count),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(count, 2u);
+    std::array<uint64_t, 2> visible{};
+    ASSERT_EQ(EngineAgent_SpatialFindAabbsInFrustum(
+                  frustumEntities.data(), 3, identity, visible.data(), 2,
+                  &count),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(visible[0], 3u);
+    EXPECT_EQ(visible[1], 7u);
+    float nanMatrix[16] = {0};
+    nanMatrix[0] = std::numeric_limits<float>::quiet_NaN();
+    count = 33;
+    EXPECT_EQ(EngineAgent_SpatialFindAabbsInFrustum(
+                  frustumEntities.data(), 3, nanMatrix, visible.data(), 2,
+                  &count),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(count, 33u);
+
+    // ── Spatial: occlusion ──────────────────────────────────────────────
+    const EngineAgentVec3 observer = vec(-10.0f, 0.0f, 0.0f);
+    const EngineAgentAabb target = box(4, -1, -1, 6, 1, 1);
+    std::array<EngineAgentSpatialEntity, 2> occluders{};
+    occluders[0].id = 4;
+    occluders[0].bounds = box(0, -1, -1, 1, 1, 1);
+    occluders[1].id = 2;
+    occluders[1].bounds = box(-9, -0.5f, -0.5f, -8.5f, 0.5f, 0.5f);
+    EngineAgentSpatialOcclusion occlusion{};
+    ASSERT_EQ(EngineAgent_SpatialQueryOcclusion(
+                  &observer, &target, occluders.data(), 2, &occlusion),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(occlusion.struct_size, sizeof(EngineAgentSpatialOcclusion));
+    EXPECT_EQ(occlusion.occluded, 1u);
+    EXPECT_EQ(occlusion.occluder_id, 2u);
+    EXPECT_GT(occlusion.distance, 0.0f);
+    std::array<EngineAgentSpatialEntity, 1> behindTarget{};
+    behindTarget[0].id = 6;
+    behindTarget[0].bounds = box(8, -1, -1, 9, 1, 1);
+    occlusion.occluded = 7;
+    occlusion.occluder_id = 88;
+    occlusion.distance = -3.0f;
+    ASSERT_EQ(EngineAgent_SpatialQueryOcclusion(
+                  &observer, &target, behindTarget.data(), 1, &occlusion),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(occlusion.occluded, 0u);
+    EXPECT_EQ(occlusion.occluder_id, 0u);
+    EXPECT_FLOAT_EQ(occlusion.distance, 0.0f);
+    const EngineAgentVec3 nanObserver =
+        vec(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f);
+    occlusion.occluded = 7;
+    occlusion.occluder_id = 88;
+    occlusion.distance = -3.0f;
+    EXPECT_EQ(EngineAgent_SpatialQueryOcclusion(
+                  &nanObserver, &target, occluders.data(), 2, &occlusion),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(occlusion.occluded, 7u);
+    EXPECT_EQ(occlusion.occluder_id, 88u);
+    EXPECT_FLOAT_EQ(occlusion.distance, -3.0f);
+
+    // ── Health oracle ───────────────────────────────────────────────────
+    EngineAgentHealthEntity clean{};
+    clean.entity_id = 5;
+    std::strcpy(clean.name, "Clean");
+    clean.scale[0] = clean.scale[1] = clean.scale[2] = 1.0f;
+    clean.uv_max_stretch = 1.0f;
+    count = 77;
+    ASSERT_EQ(EngineAgent_HealthCollectIssues(
+                  &clean, 1, nullptr, 0, 0.001f, 100.0f, 3.0f, nullptr, 0,
+                  &count),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(count, 0u);
+    count = 77;
+    EXPECT_EQ(EngineAgent_HealthCollectIssues(
+                  &clean, 1, nullptr, 0, 0.001f, 100.0f, 3.0f, nullptr, 1,
+                  &count),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(count, 77u);
+
+    EngineAgentHealthEntity broken{};
+    broken.entity_id = 2;
+    std::strcpy(broken.name, "Broken");
+    broken.scale[0] = std::numeric_limits<float>::quiet_NaN();
+    broken.scale[1] = broken.scale[2] = 1.0f;
+    broken.missing_asset_refs = 2;
+    broken.broken_asset_refs = 1;
+    broken.zero_weight_vertices = 3;
+    broken.non_normalized_weight_vertices = 4;
+    broken.uv_overlap_count = 5;
+    broken.uv_max_stretch = 6.0f;
+    broken.flipped_normals = 7;
+    broken.non_manifold_edges = 8;
+    EngineAgentHealthEntity huge{};
+    huge.entity_id = 9;
+    std::strcpy(huge.name, "Huge");
+    huge.scale[0] = 1000.0f;
+    huge.scale[1] = huge.scale[2] = 1.0f;
+    huge.uv_max_stretch = 1.0f;
+    EngineAgentHealthEntity tiny{};
+    tiny.entity_id = 10;
+    std::strcpy(tiny.name, "Tiny");
+    tiny.scale[0] = 0.0001f;
+    tiny.scale[1] = tiny.scale[2] = 1.0f;
+    tiny.uv_max_stretch = 1.0f;
+    std::array<EngineAgentHealthEntity, 4> healthEntities{
+        clean, broken, huge, tiny};
+    std::array<EngineAgentHealthShaderError, 2> shaderErrors{};
+    shaderErrors[0].node_id = 7;
+    std::strcpy(shaderErrors[0].message, "undeclared identifier");
+    shaderErrors[1].node_id = 3;
+    std::strcpy(shaderErrors[1].message, "type mismatch");
+
+    ASSERT_EQ(EngineAgent_HealthCollectIssues(
+                  healthEntities.data(), 4, shaderErrors.data(), 2, 0.001f,
+                  100.0f, 3.0f, nullptr, 0, &count),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(count, 13u);
+    std::array<EngineAgentHealthIssueDesc, 13> issues{};
+    issues[0].entity_id = 777;
+    smallCount = 88;
+    EXPECT_EQ(EngineAgent_HealthCollectIssues(
+                  healthEntities.data(), 4, shaderErrors.data(), 2, 0.001f,
+                  100.0f, 3.0f, issues.data(), 1, &smallCount),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(smallCount, 88u);
+    EXPECT_EQ(issues[0].entity_id, 777u);
+    ASSERT_EQ(EngineAgent_HealthCollectIssues(
+                  healthEntities.data(), 4, shaderErrors.data(), 2, 0.001f,
+                  100.0f, 3.0f, issues.data(), 13, &count),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(count, 13u);
+    auto findIssue = [&issues](uint64_t entityId,
+                               EngineAgentHealthIssueDesc* out) {
+        for (EngineAgentHealthIssueDesc& issue : issues) {
+            if (issue.entity_id == entityId &&
+                (out == nullptr || issue.code == out->code)) {
+                if (out != nullptr) *out = issue;
+                return &issue;
+            }
+        }
+        return static_cast<EngineAgentHealthIssueDesc*>(nullptr);
+    };
+    EngineAgentHealthIssueDesc probe{};
+    probe.code = ENGINE_AGENT_HEALTH_ISSUE_INVALID_SCALE;
+    ASSERT_NE(findIssue(2, &probe), nullptr);
+    EXPECT_EQ(probe.severity, ENGINE_AGENT_HEALTH_SEVERITY_ERROR);
+    EXPECT_STREQ(probe.subject, "scale");
+    EXPECT_STREQ(probe.suggested_action_id, "reset_entity_scale");
+    probe.code = ENGINE_AGENT_HEALTH_ISSUE_MISSING_ASSET_GUID;
+    ASSERT_NE(findIssue(2, &probe), nullptr);
+    EXPECT_EQ(probe.severity, ENGINE_AGENT_HEALTH_SEVERITY_WARNING);
+    EXPECT_STREQ(probe.suggested_action_id, "relink_missing_assets");
+    EXPECT_NE(std::string(probe.detail).find("2"), std::string::npos);
+    probe.code = ENGINE_AGENT_HEALTH_ISSUE_SHADER_COMPILE_ERROR;
+    ASSERT_NE(findIssue(0, &probe), nullptr);
+    EXPECT_STREQ(probe.detail, "type mismatch");
+    EXPECT_STREQ(probe.suggested_action_id, "fix_shader_compile_error");
+    auto compareIssue = [](const EngineAgentHealthIssueDesc& left,
+                           const EngineAgentHealthIssueDesc& right) {
+        if (left.entity_id != right.entity_id)
+            return left.entity_id < right.entity_id;
+        if (left.code != right.code) return left.code < right.code;
+        const int subjectCmp = std::strcmp(left.subject, right.subject);
+        if (subjectCmp != 0) return subjectCmp < 0;
+        return std::strcmp(left.detail, right.detail) < 0;
+    };
+    for (size_t i = 1; i < issues.size(); ++i)
+        EXPECT_TRUE(compareIssue(issues[i - 1], issues[i]));
+
+    // Health invalid inputs all fail closed with untouched outputs.
+    std::array<EngineAgentHealthEntity, 2> duplicateHealth{clean, clean};
+    count = 31;
+    EXPECT_EQ(EngineAgent_HealthCollectIssues(
+                  duplicateHealth.data(), 2, nullptr, 0, 0.001f, 100.0f,
+                  3.0f, nullptr, 0, &count),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(count, 31u);
+    EngineAgentHealthEntity unterminated = clean;
+    std::memset(unterminated.name, 'A', sizeof(unterminated.name));
+    EXPECT_EQ(EngineAgent_HealthCollectIssues(
+                  &unterminated, 1, nullptr, 0, 0.001f, 100.0f, 3.0f, nullptr,
+                  0, &count),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_HealthCollectIssues(
+                  &clean, 1, nullptr, 0, 0.0f, 100.0f, 3.0f, nullptr, 0,
+                  &count),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EngineAgentHealthShaderError emptyMessage{};
+    emptyMessage.node_id = 1;
+    EXPECT_EQ(EngineAgent_HealthCollectIssues(
+                  &clean, 1, &emptyMessage, 1, 0.001f, 100.0f, 3.0f, nullptr,
+                  0, &count),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EngineAgentHealthShaderError unterminatedMessage = emptyMessage;
+    unterminatedMessage.node_id = 1;
+    std::memset(unterminatedMessage.message, 'B',
+                sizeof(unterminatedMessage.message));
+    EXPECT_EQ(EngineAgent_HealthCollectIssues(
+                  &clean, 1, &unterminatedMessage, 1, 0.001f, 100.0f, 3.0f,
+                  nullptr, 0, &count),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EngineAgentHealthShaderError negativeNode{};
+    negativeNode.node_id = -1;
+    std::strcpy(negativeNode.message, "bad");
+    EXPECT_EQ(EngineAgent_HealthCollectIssues(
+                  &clean, 1, &negativeNode, 1, 0.001f, 100.0f, 3.0f, nullptr,
+                  0, &count),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_HealthCollectIssues(
+                  &clean, 100001u, nullptr, 0, 0.001f, 100.0f, 3.0f, nullptr,
+                  0, &count),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_HealthCollectIssues(
+                  &clean, 1, shaderErrors.data(), 100001u, 0.001f, 100.0f,
+                  3.0f, nullptr, 0, &count),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+}
+
+TEST(EngineAgentCpp20SdkOracles, SpatialAndHealthWrappersRoundTrip) {
+    namespace sdk = engine_agent::sdk;
+    const sdk::Vec3 origin{-5.0f, 0.0f, 0.0f};
+    const sdk::Vec3 direction{1.0f, 0.0f, 0.0f};
+    std::array<sdk::SpatialEntity, 3> entities{{
+        {10u, sdk::Aabb{{-0.5f, -1, -1}, {0.5f, 1, 1}}},
+        {5u, sdk::Aabb{{-2, -1, -1}, {-1.5f, 1, 1}}},
+        {7u, sdk::Aabb{{-2, 5, -1}, {2, 6, 1}}},
+    }};
+    auto hits = sdk::SpatialOracle::Raycast(origin, direction, entities,
+                                            100.0f);
+    ASSERT_TRUE(hits.ok()) << hits.message();
+    ASSERT_EQ(hits.value().size(), 2u);
+    EXPECT_EQ(hits.value()[0].id, 5u);
+    EXPECT_FLOAT_EQ(hits.value()[0].distance, 3.0f);
+    EXPECT_EQ(hits.value()[1].id, 10u);
+    EXPECT_FLOAT_EQ(hits.value()[1].point.x, -0.5f);
+    EXPECT_FLOAT_EQ(hits.value()[1].normal.x, -1.0f);
+
+    std::array<sdk::SpatialEntity, 3> overlaps{{
+        {1u, sdk::Aabb{{0, 0, 0}, {2, 2, 2}}},
+        {2u, sdk::Aabb{{1, 1, 1}, {3, 3, 3}}},
+        {3u, sdk::Aabb{{5, 5, 5}, {6, 6, 6}}},
+    }};
+    auto pairs = sdk::SpatialOracle::FindAabbOverlaps(overlaps);
+    ASSERT_TRUE(pairs.ok());
+    ASSERT_EQ(pairs.value().size(), 1u);
+    EXPECT_EQ(pairs.value()[0].a, 1u);
+    EXPECT_EQ(pairs.value()[0].b, 2u);
+    auto penetrations = sdk::SpatialOracle::FindAabbPenetrations(overlaps);
+    ASSERT_TRUE(penetrations.ok());
+    ASSERT_EQ(penetrations.value().size(), 1u);
+    EXPECT_FLOAT_EQ(penetrations.value()[0].depth, 1.0f);
+    EXPECT_FLOAT_EQ(penetrations.value()[0].normal.x, 1.0f);
+
+    std::array<sdk::SpatialEntity, 4> support{{
+        {1u, sdk::Aabb{{0, 0, 0}, {1, 1, 1}}},
+        {2u, sdk::Aabb{{3, 2, 0}, {4, 3, 1}}},
+        {3u, sdk::Aabb{{0.5f, 1, 0}, {1.5f, 2, 1}}},
+        {4u, sdk::Aabb{{2, 2, 0}, {3, 3, 1}}},
+    }};
+    auto floating = sdk::SpatialOracle::FindFloatingEntities(
+        support, 0.0f, 0.01f);
+    ASSERT_TRUE(floating.ok());
+    ASSERT_EQ(floating.value().size(), 2u);
+    EXPECT_EQ(floating.value()[0], 2u);
+    EXPECT_EQ(floating.value()[1], 4u);
+    auto supported = sdk::SpatialOracle::IsSupported(
+        support[1].bounds, 2u, support, 0.0f, 0.01f);
+    ASSERT_TRUE(supported.ok());
+    EXPECT_FALSE(supported.value());
+    auto invalidSupported = sdk::SpatialOracle::IsSupported(
+        support[1].bounds, 2u, support, 0.0f, -1.0f);
+    EXPECT_FALSE(invalidSupported.ok());
+    EXPECT_EQ(invalidSupported.code(), ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    auto relation = sdk::SpatialOracle::ClassifyRelation(
+        sdk::Aabb{{2, 2, 2}, {4, 4, 4}},
+        sdk::Aabb{{0, 0, 0}, {10, 10, 10}}, sdk::Vec3{0, 0, 1});
+    ASSERT_TRUE(relation.ok());
+    EXPECT_EQ(relation.value(), sdk::RelativeRelation::Inside);
+    const std::array<float, 16> identity = {1, 0, 0, 0, 0, 1, 0, 0,
+                                            0, 0, 1, 0, 0, 0, 0, 1};
+    std::array<sdk::SpatialEntity, 2> frustumEntities{{
+        {7u, sdk::Aabb{{-0.2f, -0.2f, -0.2f}, {0.2f, 0.2f, 0.2f}}},
+        {3u, sdk::Aabb{{-0.8f, -0.8f, -0.8f}, {-0.4f, -0.4f, -0.4f}}},
+    }};
+    auto visible = sdk::SpatialOracle::FindAabbsInFrustum(frustumEntities,
+                                                          identity);
+    ASSERT_TRUE(visible.ok());
+    ASSERT_EQ(visible.value().size(), 2u);
+    EXPECT_EQ(visible.value()[0], 3u);
+    EXPECT_EQ(visible.value()[1], 7u);
+
+    std::array<sdk::SpatialEntity, 2> occluders{{
+        {4u, sdk::Aabb{{0, -1, -1}, {1, 1, 1}}},
+        {2u, sdk::Aabb{{-9, -0.5f, -0.5f}, {-8.5f, 0.5f, 0.5f}}},
+    }};
+    auto occlusion = sdk::SpatialOracle::QueryOcclusion(
+        sdk::Vec3{-10.0f, 0.0f, 0.0f},
+        sdk::Aabb{{4, -1, -1}, {6, 1, 1}}, occluders);
+    ASSERT_TRUE(occlusion.ok());
+    EXPECT_TRUE(occlusion.value().occluded);
+    EXPECT_EQ(occlusion.value().occluderId, 2u);
+
+    sdk::HealthEntity broken;
+    broken.entityId = 2;
+    broken.name = "Broken";
+    broken.scale = sdk::Vec3{std::numeric_limits<float>::quiet_NaN(), 1, 1};
+    broken.missingAssetRefs = 2;
+    broken.uvMaxStretch = 6.0f;
+    sdk::HealthEntity clean;
+    clean.entityId = 5;
+    clean.name = "Clean";
+    std::array<sdk::HealthEntity, 2> healthEntities{clean, broken};
+    std::array<sdk::HealthShaderError, 1> shaderErrors{{
+        {7, "undeclared identifier"},
+    }};
+    auto issues = sdk::HealthOracle::CollectIssues(healthEntities,
+                                                   shaderErrors);
+    ASSERT_TRUE(issues.ok()) << issues.message();
+    ASSERT_EQ(issues.value().size(), 4u);
+    EXPECT_EQ(issues.value()[0].entityId, 0u);
+    EXPECT_EQ(issues.value()[0].code, sdk::HealthIssueCode::ShaderCompileError);
+    EXPECT_EQ(issues.value()[1].entityId, 2u);
+    EXPECT_EQ(issues.value()[1].severity, sdk::HealthSeverity::Warning);
+    EXPECT_EQ(issues.value()[1].code, sdk::HealthIssueCode::MissingAssetGuid);
+    EXPECT_EQ(issues.value()[1].suggestedActionId, "relink_missing_assets");
+    EXPECT_EQ(issues.value()[3].code, sdk::HealthIssueCode::InvalidScale);
+    EXPECT_EQ(issues.value()[3].severity, sdk::HealthSeverity::Error);
+    EXPECT_EQ(issues.value()[3].suggestedActionId, "reset_entity_scale");
+    sdk::HealthShaderError emptyMessage{1, ""};
+    auto invalidHealth =
+        sdk::HealthOracle::CollectIssues(healthEntities,
+                                         std::span<const sdk::HealthShaderError>(
+                                             &emptyMessage, 1));
+    EXPECT_FALSE(invalidHealth.ok());
+    EXPECT_EQ(invalidHealth.code(), ENGINE_AGENT_ERR_INVALID_ARGUMENT);
 }
 
 }  // namespace

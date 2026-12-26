@@ -26,7 +26,7 @@ import engine_agent as ea  # noqa: E402
 
 
 def test_abi_constants_and_helpers():
-    assert ea.abi_version() == ea.ABI_VERSION == (1 << 16) | 8
+    assert ea.abi_version() == ea.ABI_VERSION == (1 << 16) | 9
     assert ea.MAX_BATCH_ITEMS == 100000
     assert ea.MAX_PIE_INPUT_EVENTS == 4096
     assert ea.PERMISSION_ALL == 0x3F
@@ -441,11 +441,179 @@ def test_frame_observation_buffer_protocol_and_dlpack_zero_copy():
     assert keepalive_tensor[3, 4, 3] == 4 * 5 * 4 - 1
 
 
+def test_spatial_and_health_oracle_bindings():
+    ray_entities = [
+        {"id": 10, "min": (-0.5, -1, -1), "max": (0.5, 1, 1)},
+        (5, (-2, -1, -1), (-1.5, 1, 1)),
+        {"id": 7, "bounds": {"min": (-2, 5, -1), "max": (2, 6, 1)}},
+    ]
+    hits = ea.spatial_raycast((-5, 0, 0), (1, 0, 0), ray_entities, 100.0)
+    assert [hit["id"] for hit in hits] == [5, 10]
+    assert abs(hits[0]["distance"] - 3.0) < 1e-5
+    assert hits[1]["point"] == (-0.5, 0.0, 0.0)
+    assert hits[1]["normal"] == (-1.0, 0.0, 0.0)
+    with pytest.raises(ea.EngineAgentError) as excinfo:
+        ea.spatial_raycast((-5, 0, 0), (1, 0, 0), ray_entities, -1.0)
+    assert excinfo.value.code == ea.ERR_INVALID_ARGUMENT
+    with pytest.raises(ea.EngineAgentError) as excinfo:
+        ea.spatial_raycast(
+            (-5, 0, 0), (1, 0, 0),
+            [{"id": 1, "min": (0, float("nan"), 0), "max": (1, 1, 1)}], 10.0
+        )
+    assert excinfo.value.code == ea.ERR_INVALID_ARGUMENT
+    with pytest.raises(ea.EngineAgentError) as excinfo:
+        ea.spatial_find_overlaps(
+            [{"id": 1, "min": (0, 0, 0), "max": (1, 1, 1)}] * 1025
+        )
+    assert excinfo.value.code == ea.ERR_INVALID_ARGUMENT
+
+    overlap_entities = [
+        {"id": 1, "min": (0, 0, 0), "max": (2, 2, 2)},
+        {"id": 2, "min": (1, 1, 1), "max": (3, 3, 3)},
+        {"id": 3, "min": (5, 5, 5), "max": (6, 6, 6)},
+    ]
+    assert ea.spatial_find_overlaps(overlap_entities) == [{"a": 1, "b": 2}]
+    penetrations = ea.spatial_find_penetrations(overlap_entities)
+    assert len(penetrations) == 1
+    assert penetrations[0]["a"] == 1 and penetrations[0]["b"] == 2
+    assert abs(penetrations[0]["depth"] - 1.0) < 1e-5
+    assert penetrations[0]["normal"] == (1.0, 0.0, 0.0)
+
+    support_entities = [
+        {"id": 1, "min": (0, 0, 0), "max": (1, 1, 1)},
+        {"id": 2, "min": (3, 2, 0), "max": (4, 3, 1)},
+        {"id": 3, "min": (0.5, 1, 0), "max": (1.5, 2, 1)},
+        {"id": 4, "min": (2, 2, 0), "max": (3, 3, 1)},
+    ]
+    assert ea.spatial_find_floating(support_entities, 0.0, 0.01) == [2, 4]
+    assert ea.spatial_is_supported(
+        (support_entities[2]["min"], support_entities[2]["max"]),
+        3, support_entities, 0.0, 0.01
+    )
+    assert not ea.spatial_is_supported(
+        {"min": (3, 2, 0), "max": (4, 3, 1)}, 2, support_entities, 0.0, 0.01
+    )
+    with pytest.raises(ea.EngineAgentError) as excinfo:
+        ea.spatial_is_supported(
+            {"min": (0, 0, 0), "max": (1, 1, 1)}, 1, support_entities, 0.0, -1.0
+        )
+    assert excinfo.value.code == ea.ERR_INVALID_ARGUMENT
+
+    assert ea.spatial_classify_relation(
+        {"min": (2, 2, 2), "max": (4, 4, 4)},
+        {"min": (0, 0, 0), "max": (10, 10, 10)},
+        (0, 0, 1),
+    ) == ea.RELATIVE_INSIDE
+    assert ea.spatial_classify_relation(
+        {"min": (5, 0, 0), "max": (6, 1, 1)},
+        {"min": (0, 0, 0), "max": (1, 1, 1)},
+        (1, 0, 0),
+    ) == ea.RELATIVE_IN_FRONT
+    assert ea.spatial_classify_relation(
+        {"min": (0, 5, 0), "max": (1, 6, 1)},
+        {"min": (0, 0, 0), "max": (1, 1, 1)},
+        (0, 0, 1),
+    ) == ea.RELATIVE_ABOVE
+    with pytest.raises(ea.EngineAgentError) as excinfo:
+        ea.spatial_classify_relation(
+            {"min": (1, 1, 1), "max": (0, 0, 0)},
+            {"min": (0, 0, 0), "max": (1, 1, 1)},
+            (0, 0, 1),
+        )
+    assert excinfo.value.code == ea.ERR_INVALID_ARGUMENT
+
+    frustum_entities = [
+        {"id": 7, "min": (-0.2, -0.2, -0.2), "max": (0.2, 0.2, 0.2)},
+        {"id": 3, "min": (-0.8, -0.8, -0.8), "max": (-0.4, -0.4, -0.4)},
+        {"id": 9, "min": (4, 4, 4), "max": (5, 5, 5)},
+    ]
+    identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    assert ea.spatial_find_aabbs_in_frustum(frustum_entities, identity) == [3, 7]
+    nan_matrix = [float("nan")] + [0.0] * 15
+    with pytest.raises(ea.EngineAgentError) as excinfo:
+        ea.spatial_find_aabbs_in_frustum(frustum_entities, nan_matrix)
+    assert excinfo.value.code == ea.ERR_INVALID_ARGUMENT
+    with pytest.raises(ea.EngineAgentError) as excinfo:
+        ea.spatial_find_aabbs_in_frustum(frustum_entities, [1, 2, 3])
+    assert excinfo.value.code == ea.ERR_INVALID_ARGUMENT
+
+    occlusion = ea.spatial_query_occlusion(
+        (-10, 0, 0),
+        {"min": (4, -1, -1), "max": (6, 1, 1)},
+        [
+            {"id": 4, "min": (0, -1, -1), "max": (1, 1, 1)},
+            {"id": 2, "min": (-9, -0.5, -0.5), "max": (-8.5, 0.5, 0.5)},
+        ],
+    )
+    assert occlusion["occluded"] is True
+    assert occlusion["occluder_id"] == 2 and occlusion["distance"] > 0.0
+    behind = ea.spatial_query_occlusion(
+        (-10, 0, 0), {"min": (4, -1, -1), "max": (6, 1, 1)},
+        [{"id": 6, "min": (8, -1, -1), "max": (9, 1, 1)}],
+    )
+    assert behind == {"occluded": False, "occluder_id": 0, "distance": 0.0}
+
+    clean = {"entity_id": 5, "name": "Clean", "scale": (1, 1, 1)}
+    assert ea.health_collect_issues([clean]) == []
+    broken = {
+        "entity_id": 2,
+        "name": "Broken",
+        "scale": (float("nan"), 1.0, 1.0),
+        "missing_asset_refs": 2,
+        "broken_asset_refs": 1,
+        "zero_weight_vertices": 3,
+        "non_normalized_weight_vertices": 4,
+        "uv_overlap_count": 5,
+        "uv_max_stretch": 6.0,
+        "flipped_normals": 7,
+        "non_manifold_edges": 8,
+    }
+    huge = {"id": 9, "name": "Huge", "scale": (1000, 1, 1)}
+    tiny = {"entity_id": 10, "name": "Tiny", "scale": (0.0001, 1, 1)}
+    issues = ea.health_collect_issues(
+        [clean, broken, huge, tiny],
+        shader_errors=[
+            {"node_id": 7, "message": "undeclared identifier"},
+            (3, "type mismatch"),
+        ],
+    )
+    assert len(issues) == 13
+    assert issues[0]["entity_id"] == 0
+    assert issues[0]["code"] == ea.HEALTH_ISSUE_SHADER_COMPILE_ERROR
+    assert issues[0]["severity"] == ea.HEALTH_SEVERITY_ERROR
+    assert issues[0]["detail"] == "type mismatch"
+    invalid_scale = next(
+        issue for issue in issues
+        if issue["entity_id"] == 2 and issue["code"] == ea.HEALTH_ISSUE_INVALID_SCALE
+    )
+    assert invalid_scale["suggested_action_id"] == "reset_entity_scale"
+    missing = next(
+        issue for issue in issues
+        if issue["entity_id"] == 2
+        and issue["code"] == ea.HEALTH_ISSUE_MISSING_ASSET_GUID
+    )
+    assert missing["severity"] == ea.HEALTH_SEVERITY_WARNING
+    assert missing["suggested_action_id"] == "relink_missing_assets"
+    assert "2" in missing["detail"]
+    with pytest.raises(ea.EngineAgentError) as excinfo:
+        ea.health_collect_issues(
+            [clean], shader_errors=[{"node_id": 1, "message": ""}]
+        )
+    assert excinfo.value.code == ea.ERR_INVALID_ARGUMENT
+    with pytest.raises(ea.EngineAgentError) as excinfo:
+        ea.health_collect_issues([{"entity_id": 1, "name": "x" * 128}])
+    assert excinfo.value.code == ea.ERR_INVALID_ARGUMENT
+    with pytest.raises(ea.EngineAgentError) as excinfo:
+        ea.health_collect_issues([clean], scale_min=0.0)
+    assert excinfo.value.code == ea.ERR_INVALID_ARGUMENT
+
+
 def test_three_end_to_end_demos_run():
     scripts = [
         REPO_ROOT / "agent" / "python" / "examples" / "demo_scene_branch_trace.py",
         REPO_ROOT / "agent" / "python" / "examples" / "demo_preemption_pie.py",
         REPO_ROOT / "agent" / "python" / "examples" / "demo_observation_control_loop.py",
+        REPO_ROOT / "agent" / "python" / "examples" / "demo_oracle_audit.py",
     ]
     for script in scripts:
         result = subprocess.run(

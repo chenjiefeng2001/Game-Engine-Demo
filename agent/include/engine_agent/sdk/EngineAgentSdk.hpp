@@ -32,6 +32,14 @@ namespace engine_agent::sdk {
 
 inline constexpr uint32_t kMaxBatchItems = 100000u;
 inline constexpr uint32_t kMaxPieInputEvents = 4096u;
+inline constexpr uint32_t kMaxSpatialEntities =
+    ENGINE_AGENT_SPATIAL_MAX_ENTITIES;
+inline constexpr uint32_t kMaxSpatialPairEntities =
+    ENGINE_AGENT_SPATIAL_MAX_PAIR_ENTITIES;
+inline constexpr uint32_t kMaxHealthEntities =
+    ENGINE_AGENT_HEALTH_MAX_ENTITIES;
+inline constexpr uint32_t kMaxHealthShaderErrors =
+    ENGINE_AGENT_HEALTH_MAX_SHADER_ERRORS;
 
 inline const char* DefaultErrorText(int32_t code) noexcept {
     switch (code) {
@@ -839,6 +847,480 @@ private:
     }
 
     EngineAgentSessionHandle m_Handle = nullptr;
+};
+
+// ── Stateless spatial / health oracle SDK (AI-6.1 / ABI v1.9) ───────────
+
+struct Vec3 {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
+struct Aabb {
+    Vec3 min{};
+    Vec3 max{};
+};
+
+struct SpatialEntity {
+    uint64_t id = 0;
+    Aabb bounds;
+};
+
+struct RaycastHit {
+    uint64_t id = 0;
+    float distance = 0.0f;
+    Vec3 point{};
+    Vec3 normal{};
+};
+
+struct AabbPair {
+    uint64_t a = 0;
+    uint64_t b = 0;
+};
+
+struct AabbPenetration {
+    uint64_t a = 0;
+    uint64_t b = 0;
+    Vec3 normal{};
+    float depth = 0.0f;
+};
+
+struct SpatialOcclusion {
+    bool occluded = false;
+    uint64_t occluderId = 0;
+    float distance = 0.0f;
+};
+
+enum class RelativeRelation : uint8_t {
+    Disjoint = ENGINE_AGENT_RELATIVE_DISJOINT,
+    Inside = ENGINE_AGENT_RELATIVE_INSIDE,
+    Overlapping = ENGINE_AGENT_RELATIVE_OVERLAPPING,
+    Above = ENGINE_AGENT_RELATIVE_ABOVE,
+    Below = ENGINE_AGENT_RELATIVE_BELOW,
+    Left = ENGINE_AGENT_RELATIVE_LEFT,
+    Right = ENGINE_AGENT_RELATIVE_RIGHT,
+    InFront = ENGINE_AGENT_RELATIVE_IN_FRONT,
+    Behind = ENGINE_AGENT_RELATIVE_BEHIND
+};
+
+enum class HealthSeverity : uint8_t {
+    Info = ENGINE_AGENT_HEALTH_SEVERITY_INFO,
+    Warning = ENGINE_AGENT_HEALTH_SEVERITY_WARNING,
+    Error = ENGINE_AGENT_HEALTH_SEVERITY_ERROR
+};
+
+enum class HealthIssueCode : uint8_t {
+    MissingAssetGuid = ENGINE_AGENT_HEALTH_ISSUE_MISSING_ASSET_GUID,
+    BrokenAssetReference = ENGINE_AGENT_HEALTH_ISSUE_BROKEN_ASSET_REFERENCE,
+    ZeroWeightVertex = ENGINE_AGENT_HEALTH_ISSUE_ZERO_WEIGHT_VERTEX,
+    NonNormalizedWeight = ENGINE_AGENT_HEALTH_ISSUE_NON_NORMALIZED_WEIGHT,
+    UvOverlap = ENGINE_AGENT_HEALTH_ISSUE_UV_OVERLAP,
+    UvStretch = ENGINE_AGENT_HEALTH_ISSUE_UV_STRETCH,
+    FlippedNormal = ENGINE_AGENT_HEALTH_ISSUE_FLIPPED_NORMAL,
+    NonManifoldEdge = ENGINE_AGENT_HEALTH_ISSUE_NON_MANIFOLD_EDGE,
+    ShaderCompileError = ENGINE_AGENT_HEALTH_ISSUE_SHADER_COMPILE_ERROR,
+    LargeScale = ENGINE_AGENT_HEALTH_ISSUE_LARGE_SCALE,
+    InvalidScale = ENGINE_AGENT_HEALTH_ISSUE_INVALID_SCALE
+};
+
+struct HealthEntity {
+    uint64_t entityId = 0;
+    std::string name;
+    Vec3 scale{1.0f, 1.0f, 1.0f};
+    uint32_t missingAssetRefs = 0;
+    uint32_t brokenAssetRefs = 0;
+    uint32_t zeroWeightVertices = 0;
+    uint32_t nonNormalizedWeightVertices = 0;
+    uint32_t uvOverlapCount = 0;
+    float uvMaxStretch = 1.0f;
+    uint32_t flippedNormals = 0;
+    uint32_t nonManifoldEdges = 0;
+};
+
+struct HealthShaderError {
+    int32_t nodeId = 0;
+    std::string message;
+};
+
+struct HealthIssue {
+    uint64_t entityId = 0;
+    HealthSeverity severity = HealthSeverity::Info;
+    HealthIssueCode code = HealthIssueCode::MissingAssetGuid;
+    std::string subject;
+    std::string detail;
+    std::string suggestedActionId;
+};
+
+namespace sdk_oracle_detail {
+
+inline Status MakeOracleStatus(int32_t code) {
+    if (code == ENGINE_AGENT_OK) return Status::Success();
+    return Status::Failure(code, DefaultErrorText(code));
+}
+
+inline EngineAgentVec3 ToNative(const Vec3& value) {
+    return EngineAgentVec3{value.x, value.y, value.z};
+}
+
+inline EngineAgentAabb ToNative(const Aabb& value) {
+    return EngineAgentAabb{ToNative(value.min), ToNative(value.max)};
+}
+
+inline bool ConvertEntities(std::span<const SpatialEntity> entities,
+                            uint32_t maxCount,
+                            std::vector<EngineAgentSpatialEntity>& out,
+                            Result<std::vector<EngineAgentSpatialEntity>>& err) {
+    (void)err;
+    if (entities.size() > maxCount) return false;
+    out.clear();
+    out.reserve(entities.size());
+    for (const SpatialEntity& entity : entities) {
+        out.push_back(EngineAgentSpatialEntity{entity.id,
+                                               ToNative(entity.bounds)});
+    }
+    return true;
+}
+
+template <typename NativeT, typename QueryFn>
+Result<std::vector<NativeT>> QueryArray(QueryFn&& query) {
+    uint32_t count = 0;
+    int32_t code = query(nullptr, 0u, &count);
+    if (code != ENGINE_AGENT_OK) {
+        const Status status = MakeOracleStatus(code);
+        return Result<std::vector<NativeT>>::Failure(status.code(),
+                                                     status.message());
+    }
+    std::vector<NativeT> result(count);
+    if (count == 0) {
+        return Result<std::vector<NativeT>>::Success(std::move(result));
+    }
+    uint32_t written = 0;
+    code = query(result.data(), count, &written);
+    if (code != ENGINE_AGENT_OK) {
+        const Status status = MakeOracleStatus(code);
+        return Result<std::vector<NativeT>>::Failure(status.code(),
+                                                     status.message());
+    }
+    if (written != count) {
+        return Result<std::vector<NativeT>>::Failure(
+            ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+            "oracle result count changed between count and fill queries");
+    }
+    return Result<std::vector<NativeT>>::Success(std::move(result));
+}
+
+inline bool WriteFixedField(char* dest, size_t capacity,
+                            const std::string& value, bool requireNonEmpty) {
+    if (requireNonEmpty && value.empty()) return false;
+    if (value.size() >= capacity) return false;
+    if (value.find('\0') != std::string::npos) return false;
+    std::memset(dest, 0, capacity);
+    if (!value.empty()) std::memcpy(dest, value.data(), value.size());
+    return true;
+}
+
+}  // namespace sdk_oracle_detail
+
+class SpatialOracle {
+public:
+    static Result<std::vector<RaycastHit>> Raycast(
+        const Vec3& origin, const Vec3& direction,
+        std::span<const SpatialEntity> entities, float maxDistance) {
+        const uint32_t count = static_cast<uint32_t>(entities.size());
+        if (entities.size() > kMaxSpatialEntities) {
+            return Result<std::vector<RaycastHit>>::Failure(
+                ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                "spatial entity count exceeds limit");
+        }
+        std::vector<EngineAgentSpatialEntity> converted;
+        Result<std::vector<EngineAgentSpatialEntity>> ignored;
+        sdk_oracle_detail::ConvertEntities(entities, kMaxSpatialEntities,
+                                           converted, ignored);
+        const EngineAgentVec3 nativeOrigin = sdk_oracle_detail::ToNative(origin);
+        const EngineAgentVec3 nativeDirection =
+            sdk_oracle_detail::ToNative(direction);
+        auto raw = sdk_oracle_detail::QueryArray<EngineAgentRaycastHit>(
+            [&](EngineAgentRaycastHit* out, uint32_t capacity,
+                uint32_t* outCount) {
+                return EngineAgent_SpatialRaycast(
+                    &nativeOrigin, &nativeDirection, converted.data(), count,
+                    maxDistance, out, capacity, outCount);
+            });
+        if (!raw.ok()) return Result<std::vector<RaycastHit>>::Failure(
+            raw.code(), raw.message());
+        std::vector<RaycastHit> result;
+        result.reserve(raw.value().size());
+        for (const EngineAgentRaycastHit& hit : raw.value()) {
+            result.push_back(RaycastHit{
+                hit.id, hit.distance,
+                Vec3{hit.point.x, hit.point.y, hit.point.z},
+                Vec3{hit.normal.x, hit.normal.y, hit.normal.z}});
+        }
+        return Result<std::vector<RaycastHit>>::Success(std::move(result));
+    }
+
+    static Result<std::vector<AabbPair>> FindAabbOverlaps(
+        std::span<const SpatialEntity> entities) {
+        if (entities.size() > kMaxSpatialPairEntities) {
+            return Result<std::vector<AabbPair>>::Failure(
+                ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                "pairwise spatial entity count exceeds limit");
+        }
+        std::vector<EngineAgentSpatialEntity> converted;
+        Result<std::vector<EngineAgentSpatialEntity>> ignored;
+        sdk_oracle_detail::ConvertEntities(entities, kMaxSpatialPairEntities,
+                                           converted, ignored);
+        const uint32_t count = static_cast<uint32_t>(converted.size());
+        auto raw = sdk_oracle_detail::QueryArray<EngineAgentAabbPair>(
+            [&](EngineAgentAabbPair* out, uint32_t capacity,
+                uint32_t* outCount) {
+                return EngineAgent_SpatialFindAabbOverlaps(
+                    converted.data(), count, out, capacity, outCount);
+            });
+        if (!raw.ok())
+            return Result<std::vector<AabbPair>>::Failure(raw.code(),
+                                                           raw.message());
+        std::vector<AabbPair> result;
+        result.reserve(raw.value().size());
+        for (const EngineAgentAabbPair& pair : raw.value())
+            result.push_back(AabbPair{pair.a, pair.b});
+        return Result<std::vector<AabbPair>>::Success(std::move(result));
+    }
+
+    static Result<std::vector<AabbPenetration>> FindAabbPenetrations(
+        std::span<const SpatialEntity> entities) {
+        if (entities.size() > kMaxSpatialPairEntities) {
+            return Result<std::vector<AabbPenetration>>::Failure(
+                ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                "pairwise spatial entity count exceeds limit");
+        }
+        std::vector<EngineAgentSpatialEntity> converted;
+        Result<std::vector<EngineAgentSpatialEntity>> ignored;
+        sdk_oracle_detail::ConvertEntities(entities, kMaxSpatialPairEntities,
+                                           converted, ignored);
+        const uint32_t count = static_cast<uint32_t>(converted.size());
+        auto raw =
+            sdk_oracle_detail::QueryArray<EngineAgentAabbPenetration>(
+                [&](EngineAgentAabbPenetration* out, uint32_t capacity,
+                    uint32_t* outCount) {
+                    return EngineAgent_SpatialFindAabbPenetrations(
+                        converted.data(), count, out, capacity, outCount);
+                });
+        if (!raw.ok())
+            return Result<std::vector<AabbPenetration>>::Failure(
+                raw.code(), raw.message());
+        std::vector<AabbPenetration> result;
+        result.reserve(raw.value().size());
+        for (const EngineAgentAabbPenetration& item : raw.value()) {
+            result.push_back(AabbPenetration{
+                item.a, item.b,
+                Vec3{item.normal.x, item.normal.y, item.normal.z},
+                item.depth});
+        }
+        return Result<std::vector<AabbPenetration>>::Success(std::move(result));
+    }
+
+    static Result<std::vector<uint64_t>> FindFloatingEntities(
+        std::span<const SpatialEntity> entities, float groundY,
+        float tolerance) {
+        if (entities.size() > kMaxSpatialEntities) {
+            return Result<std::vector<uint64_t>>::Failure(
+                ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                "spatial entity count exceeds limit");
+        }
+        std::vector<EngineAgentSpatialEntity> converted;
+        Result<std::vector<EngineAgentSpatialEntity>> ignored;
+        sdk_oracle_detail::ConvertEntities(entities, kMaxSpatialEntities,
+                                           converted, ignored);
+        const uint32_t count = static_cast<uint32_t>(converted.size());
+        return sdk_oracle_detail::QueryArray<uint64_t>(
+            [&](uint64_t* out, uint32_t capacity, uint32_t* outCount) {
+                return EngineAgent_SpatialFindFloatingEntities(
+                    converted.data(), count, groundY, tolerance, out,
+                    capacity, outCount);
+            });
+    }
+
+    static Result<bool> IsSupported(
+        const Aabb& box, uint64_t selfId,
+        std::span<const SpatialEntity> others, float groundY,
+        float tolerance) {
+        if (others.size() > kMaxSpatialEntities) {
+            return Result<bool>::Failure(
+                ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                "spatial entity count exceeds limit");
+        }
+        std::vector<EngineAgentSpatialEntity> converted;
+        Result<std::vector<EngineAgentSpatialEntity>> ignored;
+        sdk_oracle_detail::ConvertEntities(others, kMaxSpatialEntities,
+                                           converted, ignored);
+        const EngineAgentAabb nativeBox = sdk_oracle_detail::ToNative(box);
+        int32_t supported = 0;
+        const int32_t code = EngineAgent_SpatialIsSupported(
+            &nativeBox, selfId, converted.data(),
+            static_cast<uint32_t>(converted.size()), groundY, tolerance,
+            &supported);
+        if (code != ENGINE_AGENT_OK) {
+            const Status status = sdk_oracle_detail::MakeOracleStatus(code);
+            return Result<bool>::Failure(status.code(), status.message());
+        }
+        return Result<bool>::Success(supported != 0);
+    }
+
+    static Result<RelativeRelation> ClassifyRelation(
+        const Aabb& subject, const Aabb& reference,
+        const Vec3& viewForward) {
+        const EngineAgentAabb nativeSubject =
+            sdk_oracle_detail::ToNative(subject);
+        const EngineAgentAabb nativeReference =
+            sdk_oracle_detail::ToNative(reference);
+        const EngineAgentVec3 nativeForward =
+            sdk_oracle_detail::ToNative(viewForward);
+        uint8_t relation = 0;
+        const int32_t code = EngineAgent_SpatialClassifyRelation(
+            &nativeSubject, &nativeReference, &nativeForward, &relation);
+        if (code != ENGINE_AGENT_OK) {
+            const Status status = sdk_oracle_detail::MakeOracleStatus(code);
+            return Result<RelativeRelation>::Failure(status.code(),
+                                                     status.message());
+        }
+        return Result<RelativeRelation>::Success(
+            static_cast<RelativeRelation>(relation));
+    }
+
+    static Result<std::vector<uint64_t>> FindAabbsInFrustum(
+        std::span<const SpatialEntity> entities,
+        const std::array<float, 16>& columnMajorViewProjection) {
+        if (entities.size() > kMaxSpatialEntities) {
+            return Result<std::vector<uint64_t>>::Failure(
+                ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                "spatial entity count exceeds limit");
+        }
+        std::vector<EngineAgentSpatialEntity> converted;
+        Result<std::vector<EngineAgentSpatialEntity>> ignored;
+        sdk_oracle_detail::ConvertEntities(entities, kMaxSpatialEntities,
+                                           converted, ignored);
+        const uint32_t count = static_cast<uint32_t>(converted.size());
+        return sdk_oracle_detail::QueryArray<uint64_t>(
+            [&](uint64_t* out, uint32_t capacity, uint32_t* outCount) {
+                return EngineAgent_SpatialFindAabbsInFrustum(
+                    converted.data(), count,
+                    columnMajorViewProjection.data(), out, capacity,
+                    outCount);
+            });
+    }
+
+    static Result<SpatialOcclusion> QueryOcclusion(
+        const Vec3& observer, const Aabb& target,
+        std::span<const SpatialEntity> occluders) {
+        if (occluders.size() > kMaxSpatialEntities) {
+            return Result<SpatialOcclusion>::Failure(
+                ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                "spatial entity count exceeds limit");
+        }
+        std::vector<EngineAgentSpatialEntity> converted;
+        Result<std::vector<EngineAgentSpatialEntity>> ignored;
+        sdk_oracle_detail::ConvertEntities(occluders, kMaxSpatialEntities,
+                                           converted, ignored);
+        const EngineAgentVec3 nativeObserver =
+            sdk_oracle_detail::ToNative(observer);
+        const EngineAgentAabb nativeTarget =
+            sdk_oracle_detail::ToNative(target);
+        EngineAgentSpatialOcclusion native{};
+        native.struct_size = static_cast<uint32_t>(sizeof(native));
+        const int32_t code = EngineAgent_SpatialQueryOcclusion(
+            &nativeObserver, &nativeTarget, converted.data(),
+            static_cast<uint32_t>(converted.size()), &native);
+        if (code != ENGINE_AGENT_OK) {
+            const Status status = sdk_oracle_detail::MakeOracleStatus(code);
+            return Result<SpatialOcclusion>::Failure(status.code(),
+                                                     status.message());
+        }
+        return Result<SpatialOcclusion>::Success(SpatialOcclusion{
+            native.occluded != 0, native.occluder_id, native.distance});
+    }
+};
+
+class HealthOracle {
+public:
+    static Result<std::vector<HealthIssue>> CollectIssues(
+        std::span<const HealthEntity> entities,
+        std::span<const HealthShaderError> shaderErrors,
+        float scaleMin = 0.001f, float scaleMax = 100.0f,
+        float maxUvStretch = 3.0f) {
+        if (entities.size() > kMaxHealthEntities ||
+            shaderErrors.size() > kMaxHealthShaderErrors) {
+            return Result<std::vector<HealthIssue>>::Failure(
+                ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                "health query input count exceeds limit");
+        }
+        std::vector<EngineAgentHealthEntity> nativeEntities(entities.size());
+        for (size_t i = 0; i < entities.size(); ++i) {
+            const HealthEntity& source = entities[i];
+            EngineAgentHealthEntity& dest = nativeEntities[i];
+            dest.entity_id = source.entityId;
+            if (!sdk_oracle_detail::WriteFixedField(
+                    dest.name, sizeof(dest.name), source.name, false)) {
+                return Result<std::vector<HealthIssue>>::Failure(
+                    ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                    "health entity name is too long or contains NUL");
+            }
+            dest.scale[0] = source.scale.x;
+            dest.scale[1] = source.scale.y;
+            dest.scale[2] = source.scale.z;
+            dest.missing_asset_refs = source.missingAssetRefs;
+            dest.broken_asset_refs = source.brokenAssetRefs;
+            dest.zero_weight_vertices = source.zeroWeightVertices;
+            dest.non_normalized_weight_vertices =
+                source.nonNormalizedWeightVertices;
+            dest.uv_overlap_count = source.uvOverlapCount;
+            dest.uv_max_stretch = source.uvMaxStretch;
+            dest.flipped_normals = source.flippedNormals;
+            dest.non_manifold_edges = source.nonManifoldEdges;
+        }
+        std::vector<EngineAgentHealthShaderError> nativeErrors(
+            shaderErrors.size());
+        for (size_t i = 0; i < shaderErrors.size(); ++i) {
+            const HealthShaderError& source = shaderErrors[i];
+            EngineAgentHealthShaderError& dest = nativeErrors[i];
+            dest.node_id = source.nodeId;
+            if (!sdk_oracle_detail::WriteFixedField(
+                    dest.message, sizeof(dest.message), source.message,
+                    true)) {
+                return Result<std::vector<HealthIssue>>::Failure(
+                    ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                    "shader error message is empty, too long, or contains NUL");
+            }
+        }
+        const uint32_t entityCount =
+            static_cast<uint32_t>(nativeEntities.size());
+        const uint32_t errorCount = static_cast<uint32_t>(nativeErrors.size());
+        auto raw = sdk_oracle_detail::QueryArray<EngineAgentHealthIssueDesc>(
+            [&](EngineAgentHealthIssueDesc* out, uint32_t capacity,
+                uint32_t* outCount) {
+                return EngineAgent_HealthCollectIssues(
+                    nativeEntities.data(), entityCount, nativeErrors.data(),
+                    errorCount, scaleMin, scaleMax, maxUvStretch, out,
+                    capacity, outCount);
+            });
+        if (!raw.ok())
+            return Result<std::vector<HealthIssue>>::Failure(raw.code(),
+                                                             raw.message());
+        std::vector<HealthIssue> result;
+        result.reserve(raw.value().size());
+        for (const EngineAgentHealthIssueDesc& item : raw.value()) {
+            HealthIssue issue;
+            issue.entityId = item.entity_id;
+            issue.severity = static_cast<HealthSeverity>(item.severity);
+            issue.code = static_cast<HealthIssueCode>(item.code);
+            issue.subject = item.subject;
+            issue.detail = item.detail;
+            issue.suggestedActionId = item.suggested_action_id;
+            result.push_back(std::move(issue));
+        }
+        return Result<std::vector<HealthIssue>>::Success(std::move(result));
+    }
 };
 
 }  // namespace engine_agent::sdk

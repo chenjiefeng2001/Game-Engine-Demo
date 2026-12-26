@@ -45,7 +45,7 @@ public sealed class EngineAgentSdkTests
             EngineAgentNativeLocator.LastError);
         Assert.IsNotNull(path);
         Assert.IsTrue(File.Exists(path), path);
-        Assert.AreEqual((1 << 16) | 8, EngineAgentClient.AbiVersion);
+        Assert.AreEqual((1 << 16) | 9, EngineAgentClient.AbiVersion);
 
         Assert.AreEqual(80, Marshal.SizeOf<EngineAgentNative.CreateDesc>());
         Assert.AreEqual(336, Marshal.SizeOf<EngineAgentNative.ErrorInfo>());
@@ -66,6 +66,255 @@ public sealed class EngineAgentSdkTests
             Marshal.SizeOf<EngineAgentNative.BatchPropertyItem>());
         Assert.AreEqual(12, Marshal.SizeOf<EngineAgentNative.InputEventDesc>());
         Assert.AreEqual(56, Marshal.SizeOf<EngineAgentNative.PieInfo>());
+        Assert.AreEqual(12, Marshal.SizeOf<EngineAgentNative.Vec3Raw>());
+        Assert.AreEqual(24, Marshal.SizeOf<EngineAgentNative.AabbRaw>());
+        Assert.AreEqual(32,
+            Marshal.SizeOf<EngineAgentNative.SpatialEntityRaw>());
+        Assert.AreEqual(40,
+            Marshal.SizeOf<EngineAgentNative.RaycastHitRaw>());
+        Assert.AreEqual(16, Marshal.SizeOf<EngineAgentNative.AabbPairRaw>());
+        Assert.AreEqual(32,
+            Marshal.SizeOf<EngineAgentNative.AabbPenetrationRaw>());
+        Assert.AreEqual(32,
+            Marshal.SizeOf<EngineAgentNative.SpatialOcclusionRaw>());
+        Assert.AreEqual(184,
+            Marshal.SizeOf<EngineAgentNative.HealthEntityRaw>());
+        Assert.AreEqual(264,
+            Marshal.SizeOf<EngineAgentNative.HealthShaderErrorRaw>());
+        Assert.AreEqual(400,
+            Marshal.SizeOf<EngineAgentNative.HealthIssueDescRaw>());
+    }
+
+    [TestMethod]
+    public void Oracles_spatial_and_health_queries_match_c_abi()
+    {
+        var rayEntities = new[]
+        {
+            new EngineAgentSpatialEntity(10,
+                new EngineAgentAabb(new Vector3(-0.5f, -1, -1),
+                    new Vector3(0.5f, 1, 1))),
+            new EngineAgentSpatialEntity(5,
+                new EngineAgentAabb(new Vector3(-2, -1, -1),
+                    new Vector3(-1.5f, 1, 1))),
+            new EngineAgentSpatialEntity(7,
+                new EngineAgentAabb(new Vector3(-2, 5, -1),
+                    new Vector3(2, 6, 1)))
+        };
+        var hits = EngineAgentSpatialOracle.Raycast(
+            new Vector3(-5, 0, 0), new Vector3(1, 0, 0), rayEntities,
+            100.0f);
+        Assert.AreEqual(2, hits.Length);
+        Assert.AreEqual(5UL, hits[0].Id);
+        Assert.AreEqual(3.0f, hits[0].Distance, 1e-5f);
+        Assert.AreEqual(10UL, hits[1].Id);
+        Assert.AreEqual(4.5f, hits[1].Distance, 1e-5f);
+        Assert.AreEqual(-0.5f, hits[1].Point.X, 1e-5f);
+        Assert.AreEqual(-1.0f, hits[1].Normal.X, 1e-5f);
+
+        var overlaps = new[]
+        {
+            new EngineAgentSpatialEntity(1,
+                new EngineAgentAabb(new Vector3(0, 0, 0),
+                    new Vector3(2, 2, 2))),
+            new EngineAgentSpatialEntity(2,
+                new EngineAgentAabb(new Vector3(1, 1, 1),
+                    new Vector3(3, 3, 3))),
+            new EngineAgentSpatialEntity(3,
+                new EngineAgentAabb(new Vector3(5, 5, 5),
+                    new Vector3(6, 6, 6)))
+        };
+        var pairs = EngineAgentSpatialOracle.FindAabbOverlaps(overlaps);
+        Assert.AreEqual(1, pairs.Length);
+        Assert.AreEqual(new EngineAgentAabbPair(1, 2), pairs[0]);
+        var penetrations =
+            EngineAgentSpatialOracle.FindAabbPenetrations(overlaps);
+        Assert.AreEqual(1, penetrations.Length);
+        Assert.AreEqual(1.0f, penetrations[0].Depth, 1e-5f);
+        Assert.AreEqual(1.0f, penetrations[0].Normal.X, 1e-5f);
+
+        var support = new[]
+        {
+            new EngineAgentSpatialEntity(1,
+                new EngineAgentAabb(new Vector3(0, 0, 0),
+                    new Vector3(1, 1, 1))),
+            new EngineAgentSpatialEntity(2,
+                new EngineAgentAabb(new Vector3(3, 2, 0),
+                    new Vector3(4, 3, 1))),
+            new EngineAgentSpatialEntity(3,
+                new EngineAgentAabb(new Vector3(0.5f, 1, 0),
+                    new Vector3(1.5f, 2, 1))),
+            new EngineAgentSpatialEntity(4,
+                new EngineAgentAabb(new Vector3(2, 2, 0),
+                    new Vector3(3, 3, 1)))
+        };
+        var floating =
+            EngineAgentSpatialOracle.FindFloatingEntities(support, 0.0f,
+                0.01f);
+        CollectionAssert.AreEqual(new ulong[] { 2, 4 }, floating);
+        Assert.IsFalse(EngineAgentSpatialOracle.IsSupported(
+            support[1].Bounds, 2, support, 0.0f, 0.01f));
+        Assert.IsTrue(EngineAgentSpatialOracle.IsSupported(
+            support[2].Bounds, 3, support, 0.0f, 0.01f));
+        var invalidSupported = Assert.ThrowsException<EngineAgentException>(
+            () => EngineAgentSpatialOracle.IsSupported(
+                support[2].Bounds, 3, support, 0.0f, -1.0f));
+        Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+            invalidSupported.Code);
+
+        Assert.AreEqual(EngineAgentRelativeRelation.Inside,
+            EngineAgentSpatialOracle.ClassifyRelation(
+                new EngineAgentAabb(new Vector3(2, 2, 2),
+                    new Vector3(4, 4, 4)),
+                new EngineAgentAabb(new Vector3(0, 0, 0),
+                    new Vector3(10, 10, 10)),
+                new Vector3(0, 0, 1)));
+        Assert.AreEqual(EngineAgentRelativeRelation.InFront,
+            EngineAgentSpatialOracle.ClassifyRelation(
+                new EngineAgentAabb(new Vector3(5, 0, 0),
+                    new Vector3(6, 1, 1)),
+                new EngineAgentAabb(new Vector3(0, 0, 0),
+                    new Vector3(1, 1, 1)),
+                new Vector3(1, 0, 0)));
+
+        var frustumEntities = new[]
+        {
+            new EngineAgentSpatialEntity(7,
+                new EngineAgentAabb(new Vector3(-0.2f, -0.2f, -0.2f),
+                    new Vector3(0.2f, 0.2f, 0.2f))),
+            new EngineAgentSpatialEntity(3,
+                new EngineAgentAabb(new Vector3(-0.8f, -0.8f, -0.8f),
+                    new Vector3(-0.4f, -0.4f, -0.4f))),
+            new EngineAgentSpatialEntity(9,
+                new EngineAgentAabb(new Vector3(4, 4, 4),
+                    new Vector3(5, 5, 5)))
+        };
+        var identity = new float[16]
+        {
+            1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1
+        };
+        CollectionAssert.AreEqual(new ulong[] { 3, 7 },
+            EngineAgentSpatialOracle.FindAabbsInFrustum(
+                frustumEntities, identity));
+        var nanMatrix = new float[16];
+        nanMatrix[0] = float.NaN;
+        var invalidFrustum = Assert.ThrowsException<EngineAgentException>(
+            () => EngineAgentSpatialOracle.FindAabbsInFrustum(
+                frustumEntities, nanMatrix));
+        Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+            invalidFrustum.Code);
+
+        var occluders = new[]
+        {
+            new EngineAgentSpatialEntity(4,
+                new EngineAgentAabb(new Vector3(0, -1, -1),
+                    new Vector3(1, 1, 1))),
+            new EngineAgentSpatialEntity(2,
+                new EngineAgentAabb(new Vector3(-9, -0.5f, -0.5f),
+                    new Vector3(-8.5f, 0.5f, 0.5f)))
+        };
+        var occlusion = EngineAgentSpatialOracle.QueryOcclusion(
+            new Vector3(-10, 0, 0),
+            new EngineAgentAabb(new Vector3(4, -1, -1),
+                new Vector3(6, 1, 1)),
+            occluders);
+        Assert.IsTrue(occlusion.Occluded);
+        Assert.AreEqual(2UL, occlusion.OccluderId);
+        Assert.IsTrue(occlusion.Distance > 0.0f);
+
+        var clean = new EngineAgentHealthEntity
+        {
+            EntityId = 5,
+            Name = "Clean",
+            Scale = Vector3.One
+        };
+        var broken = new EngineAgentHealthEntity
+        {
+            EntityId = 2,
+            Name = "Broken",
+            Scale = new Vector3(float.NaN, 1.0f, 1.0f),
+            MissingAssetRefs = 2,
+            BrokenAssetRefs = 1,
+            ZeroWeightVertices = 3,
+            NonNormalizedWeightVertices = 4,
+            UvOverlapCount = 5,
+            UvMaxStretch = 6.0f,
+            FlippedNormals = 7,
+            NonManifoldEdges = 8
+        };
+        var huge = new EngineAgentHealthEntity
+        {
+            EntityId = 9,
+            Name = "Huge",
+            Scale = new Vector3(1000.0f, 1.0f, 1.0f)
+        };
+        var tiny = new EngineAgentHealthEntity
+        {
+            EntityId = 10,
+            Name = "Tiny",
+            Scale = new Vector3(0.0001f, 1.0f, 1.0f)
+        };
+        Assert.AreEqual(0,
+            EngineAgentHealthOracle.CollectIssues(new[] { clean }).Length);
+        var issues = EngineAgentHealthOracle.CollectIssues(
+            new[] { clean, broken, huge, tiny },
+            new[]
+            {
+                new EngineAgentHealthShaderError
+                {
+                    NodeId = 7, Message = "undeclared identifier"
+                },
+                new EngineAgentHealthShaderError
+                {
+                    NodeId = 3, Message = "type mismatch"
+                }
+            });
+        Assert.AreEqual(13, issues.Length);
+        Assert.AreEqual(0UL, issues[0].EntityId);
+        Assert.AreEqual(EngineAgentHealthIssueCode.ShaderCompileError,
+            issues[0].Code);
+        Assert.AreEqual("type mismatch", issues[0].Detail);
+        var invalidScale = issues.Single(issue =>
+            issue.EntityId == 2 &&
+            issue.Code == EngineAgentHealthIssueCode.InvalidScale);
+        Assert.AreEqual(EngineAgentHealthSeverity.Error,
+            invalidScale.Severity);
+        Assert.AreEqual("reset_entity_scale",
+            invalidScale.SuggestedActionId);
+        var missing = issues.Single(issue =>
+            issue.EntityId == 2 &&
+            issue.Code == EngineAgentHealthIssueCode.MissingAssetGuid);
+        Assert.AreEqual(EngineAgentHealthSeverity.Warning,
+            missing.Severity);
+        Assert.AreEqual("relink_missing_assets", missing.SuggestedActionId);
+
+        var emptyMessage = Assert.ThrowsException<EngineAgentException>(() =>
+            EngineAgentHealthOracle.CollectIssues(
+                new[] { clean },
+                new[]
+                {
+                    new EngineAgentHealthShaderError
+                    {
+                        NodeId = 1, Message = ""
+                    }
+                }));
+        Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+            emptyMessage.Code);
+        var longName = Assert.ThrowsException<EngineAgentException>(() =>
+            EngineAgentHealthOracle.CollectIssues(new[]
+            {
+                new EngineAgentHealthEntity
+                {
+                    EntityId = 1,
+                    Name = new string('a', 128)
+                }
+            }));
+        Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+            longName.Code);
+        var invalidThreshold = Assert.ThrowsException<EngineAgentException>(
+            () => EngineAgentHealthOracle.CollectIssues(
+                new[] { clean }, scaleMin: 0.0f));
+        Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+            invalidThreshold.Code);
     }
 
     [TestMethod]

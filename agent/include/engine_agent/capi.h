@@ -31,7 +31,7 @@
 #endif
 
 #define ENGINE_AGENT_ABI_VERSION_MAJOR 1
-#define ENGINE_AGENT_ABI_VERSION_MINOR 8
+#define ENGINE_AGENT_ABI_VERSION_MINOR 9
 #define ENGINE_AGENT_ABI_VERSION \
     ((ENGINE_AGENT_ABI_VERSION_MAJOR << 16) | ENGINE_AGENT_ABI_VERSION_MINOR)
 
@@ -483,3 +483,173 @@ ENGINE_AGENT_API int32_t EngineAgent_PieInjectInput(
     const EngineAgentInputEventDesc* events, uint32_t count);
 ENGINE_AGENT_API int32_t EngineAgent_GetPieInfo(
     EngineAgentSessionHandle session, EngineAgentPieInfo* out);
+
+/* ── 空间/健康 Oracle 无状态 C ABI（AI-6.1 / ABI v1.9）────────────
+ * 与 9.447/9.448 纯 C++ Oracle 完全同语义；输出数组支持两段式调用：
+ *   - out == NULL 且 capacity == 0：仅查询数量写入 *out_count 并返回 OK
+ *   - out != NULL 且 capacity 足够：写入结果并设置 *out_count
+ *   - 容量不足、指针非法、count 超过上限或输入无效：失败关闭，不改任何输出
+ */
+#define ENGINE_AGENT_SPATIAL_MAX_ENTITIES 100000u
+#define ENGINE_AGENT_SPATIAL_MAX_PAIR_ENTITIES 1024u
+#define ENGINE_AGENT_HEALTH_MAX_ENTITIES 100000u
+#define ENGINE_AGENT_HEALTH_MAX_SHADER_ERRORS 100000u
+#define ENGINE_AGENT_HEALTH_NAME_CAP 128u
+#define ENGINE_AGENT_HEALTH_MESSAGE_CAP 256u
+#define ENGINE_AGENT_HEALTH_SUBJECT_CAP 64u
+#define ENGINE_AGENT_HEALTH_DETAIL_CAP 256u
+#define ENGINE_AGENT_HEALTH_ACTION_CAP 64u
+
+enum {
+    ENGINE_AGENT_RELATIVE_DISJOINT = 0,
+    ENGINE_AGENT_RELATIVE_INSIDE = 1,
+    ENGINE_AGENT_RELATIVE_OVERLAPPING = 2,
+    ENGINE_AGENT_RELATIVE_ABOVE = 3,
+    ENGINE_AGENT_RELATIVE_BELOW = 4,
+    ENGINE_AGENT_RELATIVE_LEFT = 5,
+    ENGINE_AGENT_RELATIVE_RIGHT = 6,
+    ENGINE_AGENT_RELATIVE_IN_FRONT = 7,
+    ENGINE_AGENT_RELATIVE_BEHIND = 8
+};
+
+enum {
+    ENGINE_AGENT_HEALTH_SEVERITY_INFO = 0,
+    ENGINE_AGENT_HEALTH_SEVERITY_WARNING = 1,
+    ENGINE_AGENT_HEALTH_SEVERITY_ERROR = 2
+};
+
+enum {
+    ENGINE_AGENT_HEALTH_ISSUE_MISSING_ASSET_GUID = 1,
+    ENGINE_AGENT_HEALTH_ISSUE_BROKEN_ASSET_REFERENCE = 2,
+    ENGINE_AGENT_HEALTH_ISSUE_ZERO_WEIGHT_VERTEX = 3,
+    ENGINE_AGENT_HEALTH_ISSUE_NON_NORMALIZED_WEIGHT = 4,
+    ENGINE_AGENT_HEALTH_ISSUE_UV_OVERLAP = 5,
+    ENGINE_AGENT_HEALTH_ISSUE_UV_STRETCH = 6,
+    ENGINE_AGENT_HEALTH_ISSUE_FLIPPED_NORMAL = 7,
+    ENGINE_AGENT_HEALTH_ISSUE_NON_MANIFOLD_EDGE = 8,
+    ENGINE_AGENT_HEALTH_ISSUE_SHADER_COMPILE_ERROR = 9,
+    ENGINE_AGENT_HEALTH_ISSUE_LARGE_SCALE = 10,
+    ENGINE_AGENT_HEALTH_ISSUE_INVALID_SCALE = 11
+};
+
+typedef struct EngineAgentVec3 {
+    float x;
+    float y;
+    float z;
+} EngineAgentVec3;
+
+typedef struct EngineAgentAabb {
+    EngineAgentVec3 min;
+    EngineAgentVec3 max;
+} EngineAgentAabb;
+
+typedef struct EngineAgentSpatialEntity {
+    uint64_t id;
+    EngineAgentAabb bounds;
+} EngineAgentSpatialEntity;
+
+typedef struct EngineAgentRaycastHit {
+    uint64_t id;
+    float distance;
+    EngineAgentVec3 point;
+    EngineAgentVec3 normal;
+    uint32_t reserved;
+} EngineAgentRaycastHit;
+
+typedef struct EngineAgentAabbPair {
+    uint64_t a;
+    uint64_t b;
+} EngineAgentAabbPair;
+
+typedef struct EngineAgentAabbPenetration {
+    uint64_t a;
+    uint64_t b;
+    EngineAgentVec3 normal;
+    float depth;
+} EngineAgentAabbPenetration;
+
+typedef struct EngineAgentSpatialOcclusion {
+    uint32_t struct_size;
+    uint32_t occluded;
+    uint64_t occluder_id;
+    float distance;
+    uint32_t reserved[3];
+} EngineAgentSpatialOcclusion;
+
+ENGINE_AGENT_API int32_t EngineAgent_SpatialRaycast(
+    const EngineAgentVec3* origin, const EngineAgentVec3* direction,
+    const EngineAgentSpatialEntity* entities, uint32_t entity_count,
+    float max_distance, EngineAgentRaycastHit* out_hits, uint32_t capacity,
+    uint32_t* out_count);
+
+ENGINE_AGENT_API int32_t EngineAgent_SpatialFindAabbOverlaps(
+    const EngineAgentSpatialEntity* entities, uint32_t entity_count,
+    EngineAgentAabbPair* out_pairs, uint32_t capacity, uint32_t* out_count);
+
+ENGINE_AGENT_API int32_t EngineAgent_SpatialFindAabbPenetrations(
+    const EngineAgentSpatialEntity* entities, uint32_t entity_count,
+    EngineAgentAabbPenetration* out_penetrations, uint32_t capacity,
+    uint32_t* out_count);
+
+ENGINE_AGENT_API int32_t EngineAgent_SpatialFindFloatingEntities(
+    const EngineAgentSpatialEntity* entities, uint32_t entity_count,
+    float ground_y, float tolerance, uint64_t* out_ids, uint32_t capacity,
+    uint32_t* out_count);
+
+ENGINE_AGENT_API int32_t EngineAgent_SpatialIsSupported(
+    const EngineAgentAabb* box, uint64_t self_id,
+    const EngineAgentSpatialEntity* others, uint32_t other_count,
+    float ground_y, float tolerance, int32_t* out_supported);
+
+ENGINE_AGENT_API int32_t EngineAgent_SpatialClassifyRelation(
+    const EngineAgentAabb* subject, const EngineAgentAabb* reference,
+    const EngineAgentVec3* view_forward, uint8_t* out_relation);
+
+ENGINE_AGENT_API int32_t EngineAgent_SpatialFindAabbsInFrustum(
+    const EngineAgentSpatialEntity* entities, uint32_t entity_count,
+    const float column_major_view_projection[16], uint64_t* out_ids,
+    uint32_t capacity, uint32_t* out_count);
+
+ENGINE_AGENT_API int32_t EngineAgent_SpatialQueryOcclusion(
+    const EngineAgentVec3* observer, const EngineAgentAabb* target,
+    const EngineAgentSpatialEntity* occluders, uint32_t occluder_count,
+    EngineAgentSpatialOcclusion* out_occlusion);
+
+typedef struct EngineAgentHealthEntity {
+    uint64_t entity_id;
+    char name[ENGINE_AGENT_HEALTH_NAME_CAP];
+    float scale[3];
+    uint32_t missing_asset_refs;
+    uint32_t broken_asset_refs;
+    uint32_t zero_weight_vertices;
+    uint32_t non_normalized_weight_vertices;
+    uint32_t uv_overlap_count;
+    float uv_max_stretch;
+    uint32_t flipped_normals;
+    uint32_t non_manifold_edges;
+    uint32_t reserved;
+} EngineAgentHealthEntity;
+
+typedef struct EngineAgentHealthShaderError {
+    int32_t node_id;
+    uint32_t reserved;
+    char message[ENGINE_AGENT_HEALTH_MESSAGE_CAP];
+} EngineAgentHealthShaderError;
+
+typedef struct EngineAgentHealthIssueDesc {
+    uint64_t entity_id;
+    uint8_t severity;
+    uint8_t code;
+    uint16_t reserved;
+    char subject[ENGINE_AGENT_HEALTH_SUBJECT_CAP];
+    char detail[ENGINE_AGENT_HEALTH_DETAIL_CAP];
+    char suggested_action_id[ENGINE_AGENT_HEALTH_ACTION_CAP];
+    uint32_t reserved2;
+} EngineAgentHealthIssueDesc;
+
+ENGINE_AGENT_API int32_t EngineAgent_HealthCollectIssues(
+    const EngineAgentHealthEntity* entities, uint32_t entity_count,
+    const EngineAgentHealthShaderError* shader_errors,
+    uint32_t shader_error_count, float scale_min, float scale_max,
+    float max_uv_stretch, EngineAgentHealthIssueDesc* out_issues,
+    uint32_t capacity, uint32_t* out_count);
