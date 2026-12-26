@@ -121,6 +121,32 @@ int32_t AgentSession::RecordStepMilliseconds(uint32_t milliseconds) {
     return ENGINE_AGENT_OK;
 }
 
+int32_t AgentSession::ConfigureStepper(uint64_t seed, float fixedDt) {
+    if (!HasAgentPermission(m_PermissionMask,
+                            ENGINE_AGENT_PERMISSION_RUNTIME_PLAY)) {
+        return ENGINE_AGENT_ERR_PERMISSION_DENIED;
+    }
+    if (m_Preemption.IsPreempted()) return ENGINE_AGENT_ERR_PREEMPTED;
+    if (!m_Stepper.Configure(seed, fixedDt))
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    return ENGINE_AGENT_OK;
+}
+
+int32_t AgentSession::StepFrames(uint32_t frames) {
+    if (!HasAgentPermission(m_PermissionMask,
+                            ENGINE_AGENT_PERMISSION_RUNTIME_PLAY)) {
+        return ENGINE_AGENT_ERR_PERMISSION_DENIED;
+    }
+    if (m_Preemption.IsPreempted()) return ENGINE_AGENT_ERR_PREEMPTED;
+    if (!m_Stepper.IsConfigured()) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    if (frames == 0) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    if (frames > m_Stepper.MaxFramesPerCall())
+        return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    if (!m_Stepper.AdvanceFrames(frames))
+        return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    return ENGINE_AGENT_OK;
+}
+
 int32_t AgentSession::CreateEntity(const char* name, uint64_t& outRaw) {
     outRaw = 0;
     if (!HasAgentPermission(m_PermissionMask,

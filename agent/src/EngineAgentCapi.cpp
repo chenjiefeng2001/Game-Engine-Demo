@@ -618,3 +618,45 @@ ENGINE_AGENT_API int32_t EngineAgent_GetActionInfo(
         return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
     }
 }
+
+ENGINE_AGENT_API int32_t EngineAgent_ConfigureStepper(
+    EngineAgentSessionHandle handle, uint64_t seed, float fixed_dt) {
+    AgentSession* session = FindSession(handle);
+    return GuardWithAudit(session, "configure_stepper",
+                          [seed, fixed_dt](AgentSession* s) {
+                              return s->ConfigureStepper(seed, fixed_dt);
+                          });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_StepFrames(
+    EngineAgentSessionHandle handle, uint32_t frames) {
+    AgentSession* session = FindSession(handle);
+    return GuardWithAudit(session, "step_frames",
+                          [frames](AgentSession* s) {
+                              return s->StepFrames(frames);
+                          });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_GetStepperInfo(
+    EngineAgentSessionHandle handle, EngineAgentStepInfo* out) {
+    if (!out) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        std::memset(out, 0, sizeof(*out));
+        const auto& stepper = session->Stepper();
+        out->struct_size = static_cast<uint32_t>(sizeof(*out));
+        out->configured = stepper.IsConfigured() ? 1 : 0;
+        out->max_frames_per_call = stepper.MaxFramesPerCall();
+        out->reserved = 0;
+        out->seed = stepper.Seed();
+        out->frame_index = stepper.FrameIndex();
+        out->state_hash = stepper.StateHash();
+        out->elapsed_seconds = stepper.ElapsedSeconds();
+        out->fixed_dt = stepper.FixedDt();
+        out->reserved2 = 0;
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
