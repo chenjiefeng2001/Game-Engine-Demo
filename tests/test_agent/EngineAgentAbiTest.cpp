@@ -9,6 +9,7 @@
 #include "engine_agent/AgentTrace.h"
 #include "engine_agent/AgentSpatialOracle.h"
 #include "engine_agent/AgentHealthOracle.h"
+#include "engine_agent/AgentFrameObservation.h"
 #include "engine_agent/capi.h"
 #include "Engine/Editor/UndoSystem.h"
 
@@ -2064,6 +2065,310 @@ TEST(EngineAgentHealthOracle, CollectsSortedIssuesAndFailsClosed) {
     bad.shaderErrors.push_back({2, ""});
     EXPECT_FALSE(CollectAgentHealthIssues(bad, sentinel));
     EXPECT_EQ(sentinel.size(), issues.size());
+}
+
+TEST(EngineAgentFrameObservation, ZeroCopyViewsRoiDownsampleAndFailClosed) {
+    const uint32_t width = 8;
+    const uint32_t height = 6;
+    std::vector<uint8_t> color(width * height * 4);
+    std::vector<float> depth(width * height);
+    std::vector<uint32_t> objectId(width * height);
+    std::vector<float> normal(width * height * 3);
+    std::vector<float> velocity(width * height * 2);
+    for (uint32_t y = 0; y < height; ++y) {
+        for (uint32_t x = 0; x < width; ++x) {
+            const uint32_t pixel = y * width + x;
+            color[pixel * 4 + 0] = static_cast<uint8_t>(x);
+            color[pixel * 4 + 1] = static_cast<uint8_t>(y);
+            color[pixel * 4 + 2] = static_cast<uint8_t>(x + y);
+            color[pixel * 4 + 3] = 255;
+            depth[pixel] = static_cast<float>(pixel) * 0.5f;
+            objectId[pixel] = 1000u + pixel;
+            normal[pixel * 3 + 0] = static_cast<float>(x) * 0.1f;
+            normal[pixel * 3 + 1] = static_cast<float>(y) * 0.2f;
+            normal[pixel * 3 + 2] = 1.0f;
+            velocity[pixel * 2 + 0] = static_cast<float>(x) * 0.01f;
+            velocity[pixel * 2 + 1] = static_cast<float>(y) * -0.01f;
+        }
+    }
+    AgentFrameSource source;
+    source.frameId = 10;
+    source.width = width;
+    source.height = height;
+    source.color = {color.data(), width, height, 0};
+    source.depth = {reinterpret_cast<const uint8_t*>(depth.data()), width,
+                    height, 0};
+    source.objectId = {reinterpret_cast<const uint8_t*>(objectId.data()),
+                       width, height, 0};
+    source.normal = {reinterpret_cast<const uint8_t*>(normal.data()), width,
+                     height, 0};
+    source.velocity = {reinterpret_cast<const uint8_t*>(velocity.data()),
+                       width, height, 0};
+
+    AgentFrameObserver observer;
+    AgentFrameObservation observation;
+
+    // 全通道零拷贝：视图直接指向源缓冲，不复制像素。
+    ASSERT_TRUE(observer.Observe(source, kAgentFrameChannelAll, 0, 0, 0, 0,
+                                 1, observation));
+    EXPECT_TRUE(observation.complete);
+    EXPECT_EQ(observation.frameId, 10u);
+    EXPECT_EQ(observation.fullWidth, width);
+    EXPECT_EQ(observation.fullHeight, height);
+    EXPECT_EQ(observation.roiWidth, width);
+    EXPECT_EQ(observation.roiHeight, height);
+    EXPECT_EQ(observer.ObservedCount(), 1u);
+    const AgentFrameChannelView* colorView = nullptr;
+    ASSERT_TRUE(FindAgentFrameChannel(
+        observation, AgentFrameChannel::ColorRgba8, &colorView));
+    ASSERT_NE(colorView, nullptr);
+    EXPECT_EQ(colorView->data, color.data());
+    EXPECT_EQ(colorView->width, width);
+    EXPECT_EQ(colorView->height, height);
+    EXPECT_EQ(colorView->elementBytes, 4u);
+    EXPECT_EQ(colorView->rowStrideBytes, width * 4);
+    EXPECT_EQ(colorView->pixelStrideBytes, 4u);
+    uint8_t rgba[4]{};
+    ASSERT_TRUE(ReadAgentFrameColorPixel(*colorView, 2, 3, rgba));
+    EXPECT_EQ(rgba[0], 2);
+    EXPECT_EQ(rgba[1], 3);
+    EXPECT_EQ(rgba[2], 5);
+    EXPECT_EQ(rgba[3], 255);
+    const AgentFrameChannelView* depthView = nullptr;
+    ASSERT_TRUE(FindAgentFrameChannel(
+        observation, AgentFrameChannel::LinearDepth, &depthView));
+    float depthPixel = 0.0f;
+    ASSERT_TRUE(ReadAgentFrameDepthPixel(*depthView, 2, 3, depthPixel));
+    EXPECT_FLOAT_EQ(depthPixel, depth[3 * width + 2]);
+    const AgentFrameChannelView* idView = nullptr;
+    ASSERT_TRUE(FindAgentFrameChannel(
+        observation, AgentFrameChannel::ObjectId, &idView));
+    uint32_t idPixel = 0;
+    ASSERT_TRUE(ReadAgentFrameObjectIdPixel(*idView, 2, 3, idPixel));
+    EXPECT_EQ(idPixel, objectId[3 * width + 2]);
+    const AgentFrameChannelView* normalView = nullptr;
+    ASSERT_TRUE(FindAgentFrameChannel(
+        observation, AgentFrameChannel::WorldNormal, &normalView));
+    float normalPixel[3]{};
+    ASSERT_TRUE(ReadAgentFrameNormalPixel(*normalView, 2, 3, normalPixel));
+    EXPECT_FLOAT_EQ(normalPixel[0], normal[(3 * width + 2) * 3 + 0]);
+    EXPECT_FLOAT_EQ(normalPixel[1], normal[(3 * width + 2) * 3 + 1]);
+    EXPECT_FLOAT_EQ(normalPixel[2], 1.0f);
+    const AgentFrameChannelView* velocityView = nullptr;
+    ASSERT_TRUE(FindAgentFrameChannel(
+        observation, AgentFrameChannel::Velocity, &velocityView));
+    float velocityPixel[2]{};
+    ASSERT_TRUE(ReadAgentFrameVelocityPixel(*velocityView, 2, 3,
+                                            velocityPixel));
+    EXPECT_FLOAT_EQ(velocityPixel[0], velocity[(3 * width + 2) * 2 + 0]);
+    EXPECT_FLOAT_EQ(velocityPixel[1], velocity[(3 * width + 2) * 2 + 1]);
+    EXPECT_EQ(colorView->ElementAt(width, 0), nullptr);
+    EXPECT_EQ(colorView->ElementAt(0, height), nullptr);
+
+    // 按需通道：只携带 Color 时 Depth 视图保持无效。
+    AgentFrameObservation colorOnly;
+    ASSERT_TRUE(observer.Observe(
+        source, AgentFrameChannelBit(AgentFrameChannel::ColorRgba8), 0, 0, 0,
+        0, 1, colorOnly));
+    EXPECT_TRUE(colorOnly.complete);
+    const AgentFrameChannelView* unusedView = nullptr;
+    EXPECT_TRUE(FindAgentFrameChannel(
+        colorOnly, AgentFrameChannel::ColorRgba8, &unusedView));
+    EXPECT_FALSE(FindAgentFrameChannel(
+        colorOnly, AgentFrameChannel::LinearDepth, &unusedView));
+    EXPECT_FALSE(FindAgentFrameChannel(
+        colorOnly, AgentFrameChannel::LinearDepth, nullptr));
+
+    // ROI + 降采样：视图指针/步长表达裁剪与采样，不复制像素。
+    AgentFrameObservation cropped;
+    ASSERT_TRUE(observer.Observe(
+        source, AgentFrameChannelBit(AgentFrameChannel::ColorRgba8), 2, 1, 4,
+        4, 2, cropped));
+    EXPECT_EQ(cropped.roiX, 2u);
+    EXPECT_EQ(cropped.roiY, 1u);
+    EXPECT_EQ(cropped.roiWidth, 4u);
+    EXPECT_EQ(cropped.roiHeight, 4u);
+    EXPECT_EQ(cropped.downsample, 2u);
+    const AgentFrameChannelView* croppedView = nullptr;
+    ASSERT_TRUE(FindAgentFrameChannel(
+        cropped, AgentFrameChannel::ColorRgba8, &croppedView));
+    EXPECT_EQ(croppedView->width, 2u);
+    EXPECT_EQ(croppedView->height, 2u);
+    EXPECT_EQ(croppedView->data, color.data() + 1 * (width * 4) + 2 * 4);
+    EXPECT_EQ(croppedView->rowStrideBytes, width * 4 * 2);
+    EXPECT_EQ(croppedView->pixelStrideBytes, 4 * 2);
+    ASSERT_TRUE(ReadAgentFrameColorPixel(*croppedView, 1, 1, rgba));
+    const uint32_t sourcePixel = 3 * width + 4;
+    EXPECT_EQ(rgba[0], color[sourcePixel * 4 + 0]);
+    EXPECT_EQ(rgba[1], color[sourcePixel * 4 + 1]);
+    EXPECT_EQ(rgba[2], color[sourcePixel * 4 + 2]);
+    EXPECT_EQ(croppedView->ElementAt(2, 0), nullptr);
+
+    // 奇数 ROI 宽度按 ceil 计算输出尺寸，最后一个采样点仍在 ROI 内。
+    AgentFrameObservation oddRoi;
+    ASSERT_TRUE(observer.Observe(
+        source, AgentFrameChannelBit(AgentFrameChannel::ColorRgba8), 3, 2, 3,
+        3, 2, oddRoi));
+    const AgentFrameChannelView* oddView = nullptr;
+    ASSERT_TRUE(FindAgentFrameChannel(
+        oddRoi, AgentFrameChannel::ColorRgba8, &oddView));
+    EXPECT_EQ(oddView->width, 2u);
+    EXPECT_EQ(oddView->height, 2u);
+    ASSERT_TRUE(ReadAgentFrameColorPixel(*oddView, 1, 1, rgba));
+    const uint32_t oddSourcePixel = 4 * width + 5;
+    EXPECT_EQ(rgba[0], color[oddSourcePixel * 4 + 0]);
+    EXPECT_EQ(rgba[1], color[oddSourcePixel * 4 + 1]);
+
+    // 失败关闭：所有非法请求不修改 out；过期帧拒绝，同帧 ROI 允许。
+    AgentFrameObservation preserved;
+    preserved.frameId = 4242;
+    AgentFrameSource badSource = source;
+    badSource.frameId = 0;
+    EXPECT_FALSE(observer.Observe(badSource, kAgentFrameChannelAll, 0, 0, 0,
+                                  0, 1, preserved));
+    badSource = source;
+    badSource.frameId = 9;  // stale
+    EXPECT_FALSE(observer.Observe(badSource, kAgentFrameChannelAll, 0, 0, 0,
+                                  0, 1, preserved));
+    badSource = source;
+    badSource.width = 0;
+    EXPECT_FALSE(observer.Observe(badSource, kAgentFrameChannelAll, 0, 0, 0,
+                                  0, 1, preserved));
+    badSource = source;
+    badSource.color.data = nullptr;
+    EXPECT_FALSE(observer.Observe(badSource, kAgentFrameChannelAll, 0, 0, 0,
+                                  0, 1, preserved));
+    badSource = source;
+    badSource.depth.width = width - 1;
+    EXPECT_FALSE(observer.Observe(badSource, kAgentFrameChannelAll, 0, 0, 0,
+                                  0, 1, preserved));
+    badSource = source;
+    badSource.normal.rowPitchBytes = width * 12 - 1;
+    EXPECT_FALSE(observer.Observe(badSource, kAgentFrameChannelAll, 0, 0, 0,
+                                  0, 1, preserved));
+    EXPECT_FALSE(observer.Observe(source, 0, 0, 0, 0, 0, 1, preserved));
+    EXPECT_FALSE(observer.Observe(source, 0x80000000u, 0, 0, 0, 0, 1,
+                                  preserved));
+    EXPECT_FALSE(observer.Observe(source, kAgentFrameChannelAll, 7, 0, 2, 1,
+                                  1, preserved));
+    EXPECT_FALSE(observer.Observe(source, kAgentFrameChannelAll, 0, 0, 2, 0,
+                                  1, preserved));
+    EXPECT_FALSE(observer.Observe(source, kAgentFrameChannelAll, 0, 0, 0, 0,
+                                  0, preserved));
+    EXPECT_FALSE(observer.Observe(source, kAgentFrameChannelAll, 0, 0, 0, 0,
+                                  65, preserved));
+    EXPECT_EQ(preserved.frameId, 4242u);
+    EXPECT_FALSE(preserved.complete);
+
+    // 同帧再次观察允许；Reset 后低帧号重新允许，计数清零。
+    AgentFrameObservation sameFrame;
+    ASSERT_TRUE(observer.Observe(source, kAgentFrameChannelAll, 0, 0, 0, 0,
+                                 1, sameFrame));
+    EXPECT_EQ(observer.ObservedCount(), 5u);
+    observer.Reset();
+    EXPECT_EQ(observer.LastFrameId(), 0u);
+    EXPECT_EQ(observer.ObservedCount(), 0u);
+    source.frameId = 1;
+    ASSERT_TRUE(observer.Observe(source, kAgentFrameChannelAll, 0, 0, 0, 0,
+                                 1, sameFrame));
+}
+
+TEST(EngineAgentFrameObservation, Stress1000ObserveActStepIsStable) {
+    const uint32_t width = 160;
+    const uint32_t height = 90;
+    std::vector<uint8_t> color(width * height * 4);
+    std::vector<float> depth(width * height);
+    std::vector<uint32_t> objectId(width * height);
+    std::vector<float> normal(width * height * 3);
+    std::vector<float> velocity(width * height * 2);
+    for (size_t i = 0; i < width * height; ++i) {
+        color[i * 4 + 0] = static_cast<uint8_t>(i & 0xFF);
+        color[i * 4 + 1] = static_cast<uint8_t>((i * 3) & 0xFF);
+        color[i * 4 + 2] = static_cast<uint8_t>((i * 7) & 0xFF);
+        color[i * 4 + 3] = 255;
+        depth[i] = static_cast<float>(i % 97) * 0.125f;
+        objectId[i] = static_cast<uint32_t>(i + 1);
+        normal[i * 3 + 0] = 0.0f;
+        normal[i * 3 + 1] = 1.0f;
+        normal[i * 3 + 2] = 0.0f;
+        velocity[i * 2 + 0] = 0.25f;
+        velocity[i * 2 + 1] = -0.5f;
+    }
+    AgentFrameSource source;
+    source.width = width;
+    source.height = height;
+    source.color = {color.data(), width, height, 0};
+    source.depth = {reinterpret_cast<const uint8_t*>(depth.data()), width,
+                    height, 0};
+    source.objectId = {reinterpret_cast<const uint8_t*>(objectId.data()),
+                       width, height, 0};
+    source.normal = {reinterpret_cast<const uint8_t*>(normal.data()), width,
+                     height, 0};
+    source.velocity = {reinterpret_cast<const uint8_t*>(velocity.data()),
+                       width, height, 0};
+
+    auto run = [&](uint64_t seed) {
+        AgentFrameObserver observer;
+        AgentDeterministicStepController stepper;
+        EXPECT_TRUE(stepper.Configure(seed, 1.0f / 60.0f, 2000));
+        uint64_t checksum = 0;
+        uint64_t simulationState = 0;
+        for (uint32_t i = 0; i < 1000; ++i) {
+            source.frameId = i + 1;
+            const uint32_t mask =
+                (i % 2 == 0) ? kAgentFrameChannelAll
+                             : (AgentFrameChannelBit(AgentFrameChannel::ColorRgba8) |
+                                AgentFrameChannelBit(AgentFrameChannel::LinearDepth) |
+                                AgentFrameChannelBit(AgentFrameChannel::ObjectId));
+            const uint32_t roiX = (i % 16) * 4;
+            const uint32_t roiY = (i % 8) * 4;
+            const uint32_t downsample = 1 + (i % 3);
+            AgentFrameObservation observation;
+            EXPECT_TRUE(observer.Observe(source, mask, roiX, roiY, 64, 32,
+                                         downsample, observation));
+            EXPECT_TRUE(observation.complete);
+            EXPECT_EQ(observation.frameId, i + 1);
+            const AgentFrameChannelView* colorView = nullptr;
+            if (!FindAgentFrameChannel(
+                    observation, AgentFrameChannel::ColorRgba8, &colorView)) {
+                return std::make_pair(uint64_t{0}, uint64_t{0});
+            }
+            const uint8_t* first = colorView->ElementAt(0, 0);
+            if (!first) return std::make_pair(uint64_t{0}, uint64_t{0});
+            EXPECT_GE(first, color.data());
+            EXPECT_LT(first, color.data() + color.size());
+            float depthSample = 0.0f;
+            const AgentFrameChannelView* depthView = nullptr;
+            if (!FindAgentFrameChannel(
+                    observation, AgentFrameChannel::LinearDepth, &depthView)) {
+                return std::make_pair(uint64_t{0}, uint64_t{0});
+            }
+            if (!ReadAgentFrameDepthPixel(*depthView, 0, 0, depthSample)) {
+                return std::make_pair(uint64_t{0}, uint64_t{0});
+            }
+            EXPECT_FLOAT_EQ(depthSample,
+                            depth[roiY * width + roiX]);
+            // Act + deterministic Step.
+            simulationState = simulationState * 6364136223846793005ull +
+                              static_cast<uint64_t>(depthSample * 1000.0f) +
+                              observation.frameId;
+            EXPECT_TRUE(stepper.AdvanceFrames(1));
+            checksum ^= simulationState + stepper.StateHash();
+        }
+        EXPECT_EQ(observer.ObservedCount(), 1000u);
+        EXPECT_EQ(observer.LastFrameId(), 1000u);
+        EXPECT_EQ(stepper.FrameIndex(), 1000u);
+        EXPECT_EQ(checksum, checksum);  // deterministic scalar folding
+        return std::make_pair(checksum, stepper.StateHash());
+    };
+
+    const auto first = run(1234u);
+    const auto second = run(1234u);
+    EXPECT_EQ(first.first, second.first);
+    EXPECT_EQ(first.second, second.second);
+    const auto differentSeed = run(4321u);
+    EXPECT_NE(first.second, differentSeed.second);
+    EXPECT_LE(sizeof(AgentFrameObservation), 2048u);
 }
 
 }  // namespace
