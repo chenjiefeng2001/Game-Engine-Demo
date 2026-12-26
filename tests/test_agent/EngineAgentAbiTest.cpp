@@ -11,6 +11,7 @@
 #include "engine_agent/AgentHealthOracle.h"
 #include "engine_agent/AgentFrameObservation.h"
 #include "engine_agent/AgentBatchTools.h"
+#include "engine_agent/AgentPieControl.h"
 #include "engine_agent/capi.h"
 #include "Engine/Editor/UndoSystem.h"
 
@@ -164,10 +165,26 @@ static_assert(sizeof(EngineAgentBatchPropertyItem) == 200, "frozen ABI layout");
 static_assert(offsetof(EngineAgentBatchPropertyItem, handle) == 0);
 static_assert(offsetof(EngineAgentBatchPropertyItem, key) == 8);
 static_assert(offsetof(EngineAgentBatchPropertyItem, value) == 72);
+static_assert(sizeof(EngineAgentInputEventDesc) == 12, "frozen ABI layout");
+static_assert(offsetof(EngineAgentInputEventDesc, code) == 0);
+static_assert(offsetof(EngineAgentInputEventDesc, value) == 4);
+static_assert(offsetof(EngineAgentInputEventDesc, device) == 8);
+static_assert(offsetof(EngineAgentInputEventDesc, action) == 9);
+static_assert(offsetof(EngineAgentInputEventDesc, reserved) == 10);
+static_assert(sizeof(EngineAgentPieInfo) == 56, "frozen ABI layout");
+static_assert(offsetof(EngineAgentPieInfo, struct_size) == 0);
+static_assert(offsetof(EngineAgentPieInfo, state) == 4);
+static_assert(offsetof(EngineAgentPieInfo, step_requested) == 8);
+static_assert(offsetof(EngineAgentPieInfo, reserved) == 12);
+static_assert(offsetof(EngineAgentPieInfo, frame_index) == 16);
+static_assert(offsetof(EngineAgentPieInfo, play_count) == 24);
+static_assert(offsetof(EngineAgentPieInfo, stop_count) == 32);
+static_assert(offsetof(EngineAgentPieInfo, input_pending) == 40);
+static_assert(offsetof(EngineAgentPieInfo, input_consumed) == 48);
 
 TEST(EngineAgentAbi, VersionLayoutAndCreateDescFailClosed) {
     EXPECT_EQ(EngineAgent_GetAbiVersion(), ENGINE_AGENT_ABI_VERSION);
-    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 7);
+    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 8);
     EXPECT_EQ(engine_agent_c_abi_error_info_size(), 336);
     EXPECT_EQ(engine_agent_c_abi_create_desc_size(), 80);
     EXPECT_EQ(engine_agent_c_abi_entity_handle_size(), 8);
@@ -2681,6 +2698,238 @@ TEST(EngineAgentCapi, BatchPrimitivesAtomicBudgetAnd1000Entities) {
     EXPECT_EQ(EngineAgent_BatchAlignEntities(session, rawHandles.data(), 1, 0,
                                              1.0f),
               ENGINE_AGENT_ERR_INVALID_HANDLE);
+}
+
+TEST(EngineAgentPieControl, StateMachineAndInputQueueFailClosed) {
+    AgentPieController pie;
+    EXPECT_EQ(pie.State(), AgentPieState::Stopped);
+    EXPECT_FALSE(pie.TogglePause());
+    EXPECT_FALSE(pie.RequestStep());
+    EXPECT_FALSE(pie.AdvanceFrame());
+    EXPECT_FALSE(pie.Stop());
+    ASSERT_TRUE(pie.Play());
+    EXPECT_EQ(pie.State(), AgentPieState::Playing);
+    EXPECT_EQ(pie.PlayCount(), 1u);
+    EXPECT_FALSE(pie.Play());
+    ASSERT_TRUE(pie.AdvanceFrame());
+    EXPECT_EQ(pie.FrameIndex(), 1u);
+
+    AgentInputEvent valid;
+    valid.code = 65;
+    valid.value = 1.0f;
+    valid.device = AgentInputDevice::Keyboard;
+    valid.action = AgentInputAction::Down;
+    EXPECT_TRUE(pie.EnqueueInput(valid));
+    valid.device = static_cast<AgentInputDevice>(99);
+    EXPECT_FALSE(pie.EnqueueInput(valid));
+    valid.device = AgentInputDevice::Mouse;
+    valid.action = static_cast<AgentInputAction>(99);
+    EXPECT_FALSE(pie.EnqueueInput(valid));
+    valid.action = AgentInputAction::Axis;
+    valid.value = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(pie.EnqueueInput(valid));
+    valid.value = 0.25f;
+    valid.code = -1;
+    EXPECT_FALSE(pie.EnqueueInput(valid));
+    valid.code = 0;
+    valid.device = AgentInputDevice::Gamepad;
+    valid.action = AgentInputAction::Axis;
+    EXPECT_TRUE(pie.EnqueueInput(valid));
+    EXPECT_EQ(pie.PendingInputCount(), 2u);
+    ASSERT_TRUE(pie.AdvanceFrame());
+    EXPECT_EQ(pie.PendingInputCount(), 1u);
+    EXPECT_EQ(pie.ConsumedInputCount(), 1u);
+    EXPECT_EQ(pie.FrameIndex(), 2u);
+
+    ASSERT_TRUE(pie.TogglePause());
+    EXPECT_EQ(pie.State(), AgentPieState::Paused);
+    EXPECT_FALSE(pie.AdvanceFrame());
+    ASSERT_TRUE(pie.RequestStep());
+    EXPECT_TRUE(pie.IsStepRequested());
+    ASSERT_TRUE(pie.AdvanceFrame());
+    EXPECT_FALSE(pie.IsStepRequested());
+    EXPECT_EQ(pie.FrameIndex(), 3u);
+    EXPECT_EQ(pie.PendingInputCount(), 0u);
+    EXPECT_FALSE(pie.AdvanceFrame());
+    ASSERT_TRUE(pie.TogglePause());
+    EXPECT_EQ(pie.State(), AgentPieState::Playing);
+    ASSERT_TRUE(pie.AdvanceFrames(2));
+    EXPECT_EQ(pie.FrameIndex(), 5u);
+    EXPECT_FALSE(pie.AdvanceFrames(0));
+    ASSERT_TRUE(pie.Stop());
+    EXPECT_EQ(pie.State(), AgentPieState::Stopped);
+    EXPECT_EQ(pie.FrameIndex(), 0u);
+    EXPECT_EQ(pie.StopCount(), 1u);
+    EXPECT_FALSE(pie.Stop());
+
+    // Capacity failure leaves queue unchanged.
+    AgentPieController full;
+    ASSERT_TRUE(full.Play());
+    AgentInputEvent ev;
+    ev.code = 1;
+    ev.value = 1.0f;
+    for (size_t i = 0; i < kAgentPieInputQueueCapacity; ++i)
+        ASSERT_TRUE(full.EnqueueInput(ev));
+    EXPECT_FALSE(full.EnqueueInput(ev));
+    EXPECT_EQ(full.PendingInputCount(), kAgentPieInputQueueCapacity);
+}
+
+TEST(EngineAgentCapi, PieAuthoritativeControlInputInjectionAndIsolation) {
+    Engine::UndoManager::Get().GetGlobalStack().Clear();
+    EngineAgentCreateDesc desc{};
+    ASSERT_EQ(EngineAgent_InitCreateDesc(&desc), ENGINE_AGENT_OK);
+    EngineAgentSessionHandle noPlay = EngineAgent_Create(&desc);
+    ASSERT_NE(noPlay, nullptr);
+    EXPECT_EQ(EngineAgent_PiePlay(noPlay),
+              ENGINE_AGENT_ERR_PERMISSION_DENIED);
+    EXPECT_EQ(EngineAgent_PieInjectInput(noPlay, nullptr, 0),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EngineAgent_Destroy(noPlay);
+
+    desc.permission_mask |= ENGINE_AGENT_PERMISSION_RUNTIME_PLAY;
+    EngineAgentSessionHandle session = EngineAgent_Create(&desc);
+    ASSERT_NE(session, nullptr);
+    ASSERT_EQ(EngineAgent_ConfigureStepper(session, 55u, 0.01f),
+              ENGINE_AGENT_OK);
+    const EngineAgentEntityHandle editEntity =
+        EngineAgent_CreateEntity(session, "EditOnly");
+    ASSERT_NE(editEntity.value, 0u);
+    ASSERT_EQ(EngineAgent_StepFrames(session, 1), ENGINE_AGENT_OK);
+    EngineAgentStepInfo editStep{};
+    ASSERT_EQ(EngineAgent_GetStepperInfo(session, &editStep), ENGINE_AGENT_OK);
+    const uint64_t editHash = editStep.state_hash;
+    EXPECT_EQ(editStep.frame_index, 1u);
+
+    EngineAgentPieInfo pieInfo{};
+    ASSERT_EQ(EngineAgent_GetPieInfo(session, &pieInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(pieInfo.struct_size, sizeof(EngineAgentPieInfo));
+    EXPECT_EQ(pieInfo.state, 0);
+    EXPECT_EQ(pieInfo.step_requested, 0u);
+    EXPECT_EQ(pieInfo.frame_index, 0u);
+    EXPECT_EQ(pieInfo.play_count, 0u);
+    EXPECT_EQ(pieInfo.stop_count, 0u);
+    EXPECT_EQ(EngineAgent_GetPieInfo(session, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_PiePause(session), ENGINE_AGENT_ERR_INVALID_STATE);
+    EXPECT_EQ(EngineAgent_PieStep(session), ENGINE_AGENT_ERR_INVALID_STATE);
+    EXPECT_EQ(EngineAgent_PieStop(session), ENGINE_AGENT_OK);
+
+    // 分支活动时拒绝 PIE Play；注入输入可在 Play 前排队。
+    ASSERT_EQ(EngineAgent_ForkBranch(session), ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_PiePlay(session), ENGINE_AGENT_ERR_INVALID_STATE);
+    ASSERT_EQ(EngineAgent_RollbackBranch(session), ENGINE_AGENT_OK);
+
+    EngineAgentInputEventDesc events[2]{};
+    events[0].code = 65;
+    events[0].value = 1.0f;
+    events[0].device = 0;
+    events[0].action = 0;
+    events[1].code = 0;
+    events[1].value = 0.5f;
+    events[1].device = 1;
+    events[1].action = 2;
+    ASSERT_EQ(EngineAgent_PieInjectInput(session, events, 2),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetPieInfo(session, &pieInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(pieInfo.input_pending, 2u);
+    EXPECT_EQ(pieInfo.input_consumed, 0u);
+    EngineAgentInputEventDesc invalidEvents[1]{};
+    invalidEvents[0].code = 1;
+    invalidEvents[0].value = 1.0f;
+    invalidEvents[0].device = 9;
+    EXPECT_EQ(EngineAgent_PieInjectInput(session, invalidEvents, 1),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    invalidEvents[0].device = 0;
+    invalidEvents[0].action = 9;
+    EXPECT_EQ(EngineAgent_PieInjectInput(session, invalidEvents, 1),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    invalidEvents[0].action = 0;
+    invalidEvents[0].value = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_EQ(EngineAgent_PieInjectInput(session, invalidEvents, 1),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_PieInjectInput(session, events, 0),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_PieInjectInput(session, nullptr, 1),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    ASSERT_EQ(EngineAgent_PiePlay(session), ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_PiePlay(session), ENGINE_AGENT_ERR_INVALID_STATE);
+    ASSERT_EQ(EngineAgent_GetPieInfo(session, &pieInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(pieInfo.state, 1);
+    EXPECT_EQ(pieInfo.play_count, 1u);
+    const EngineAgentEntityHandle runtimeEntity =
+        EngineAgent_CreateEntity(session, "RuntimeOnly");
+    ASSERT_NE(runtimeEntity.value, 0u);
+    EXPECT_EQ(EngineAgent_GetEntityCount(session), 2);
+    ASSERT_EQ(EngineAgent_StepFrames(session, 2), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetPieInfo(session, &pieInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(pieInfo.frame_index, 2u);
+    EXPECT_EQ(pieInfo.input_pending, 0u);
+    EXPECT_EQ(pieInfo.input_consumed, 2u);
+
+    // Pause / Step：暂停态无 step 请求不能步进；step 只消费一帧。
+    ASSERT_EQ(EngineAgent_PiePause(session), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetPieInfo(session, &pieInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(pieInfo.state, 2);
+    EXPECT_EQ(EngineAgent_StepFrames(session, 1),
+              ENGINE_AGENT_ERR_INVALID_STATE);
+    ASSERT_EQ(EngineAgent_PieStep(session), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetPieInfo(session, &pieInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(pieInfo.step_requested, 1u);
+    EXPECT_EQ(EngineAgent_StepFrames(session, 2),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_GetPieInfo(session, &pieInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(pieInfo.step_requested, 1u);
+    ASSERT_EQ(EngineAgent_StepFrames(session, 1), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetPieInfo(session, &pieInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(pieInfo.step_requested, 0u);
+    EXPECT_EQ(pieInfo.frame_index, 3u);
+    EXPECT_EQ(EngineAgent_StepFrames(session, 1),
+              ENGINE_AGENT_ERR_INVALID_STATE);
+    ASSERT_EQ(EngineAgent_PiePause(session), ENGINE_AGENT_OK);  // resume
+    ASSERT_EQ(EngineAgent_StepFrames(session, 2), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetPieInfo(session, &pieInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(pieInfo.state, 1);
+    EXPECT_EQ(pieInfo.frame_index, 5u);
+
+    // Stop 恢复编辑态隔离快照：运行时实体/步进状态/变换属性全部丢弃。
+    ASSERT_EQ(EngineAgent_PieStop(session), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetPieInfo(session, &pieInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(pieInfo.state, 0);
+    EXPECT_EQ(pieInfo.frame_index, 0u);
+    EXPECT_EQ(pieInfo.stop_count, 1u);
+    EXPECT_EQ(EngineAgent_GetEntityCount(session), 1);
+    EXPECT_EQ(EngineAgent_IsEntityHandleValid(session, editEntity), 1);
+    EXPECT_EQ(EngineAgent_IsEntityHandleValid(session, runtimeEntity), 0);
+    ASSERT_EQ(EngineAgent_GetStepperInfo(session, &editStep), ENGINE_AGENT_OK);
+    EXPECT_EQ(editStep.frame_index, 1u);
+    EXPECT_EQ(editStep.state_hash, editHash);
+
+    // 抢占阻断 PIE 控制与输入注入，但 Stop 仍可清理。
+    ASSERT_EQ(EngineAgent_PiePlay(session), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_NotifyHumanInput(session), ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_PiePause(session), ENGINE_AGENT_ERR_PREEMPTED);
+    EXPECT_EQ(EngineAgent_PieStep(session), ENGINE_AGENT_ERR_PREEMPTED);
+    EXPECT_EQ(EngineAgent_PieInjectInput(session, events, 1),
+              ENGINE_AGENT_ERR_PREEMPTED);
+    ASSERT_EQ(EngineAgent_PieStop(session), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_ClearPreemption(session), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetPieInfo(session, &pieInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(pieInfo.state, 0);
+    EXPECT_EQ(pieInfo.play_count, 2u);
+    EXPECT_EQ(pieInfo.stop_count, 2u);
+    EXPECT_EQ(pieInfo.input_pending, 0u);
+
+    EngineAgent_Destroy(session);
+    EXPECT_EQ(EngineAgent_PiePlay(session), ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_PiePause(session), ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_PieStep(session), ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_PieStop(session), ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_PieInjectInput(session, events, 1),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_GetPieInfo(session, &pieInfo),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    Engine::UndoManager::Get().GetGlobalStack().Clear();
 }
 
 }  // namespace

@@ -107,6 +107,8 @@ const char* DefaultMessageFor(int32_t status) {
             return "native runtime exception";
         case ENGINE_AGENT_ERR_REPLAY_MISMATCH:
             return "deterministic replay mismatch";
+        case ENGINE_AGENT_ERR_INVALID_STATE:
+            return "invalid PIE state for operation";
         default: return "operation rejected";
     }
 }
@@ -1073,6 +1075,102 @@ ENGINE_AGENT_API int32_t EngineAgent_GetEntityProperty(
         if (status != ENGINE_AGENT_OK) return status;
         if (!CopyOutCString(value, out, cap))
             return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_PiePlay(
+    EngineAgentSessionHandle handle) {
+    AgentSession* session = FindSession(handle);
+    return GuardWithAudit(session, "pie_play", [](AgentSession* s) {
+        return s->PiePlay();
+    });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_PiePause(
+    EngineAgentSessionHandle handle) {
+    AgentSession* session = FindSession(handle);
+    return GuardWithAudit(session, "pie_pause", [](AgentSession* s) {
+        return s->PiePause();
+    });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_PieStep(
+    EngineAgentSessionHandle handle) {
+    AgentSession* session = FindSession(handle);
+    return GuardWithAudit(session, "pie_step", [](AgentSession* s) {
+        return s->PieStep();
+    });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_PieStop(
+    EngineAgentSessionHandle handle) {
+    AgentSession* session = FindSession(handle);
+    return GuardWithAudit(session, "pie_stop", [](AgentSession* s) {
+        return s->PieStop();
+    });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_PieInjectInput(
+    EngineAgentSessionHandle handle, const EngineAgentInputEventDesc* events,
+    uint32_t count) {
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    return GuardWithAudit(
+        session, "pie_inject_input",
+        [events, count](AgentSession* s) -> int32_t {
+            if (!events || count == 0)
+                return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+            std::vector<engine_agent::AgentInputEvent> converted;
+            converted.reserve(count);
+            for (uint32_t i = 0; i < count; ++i) {
+                const EngineAgentInputEventDesc& desc = events[i];
+                engine_agent::AgentInputEvent event;
+                event.code = desc.code;
+                event.value = desc.value;
+                event.device =
+                    static_cast<engine_agent::AgentInputDevice>(desc.device);
+                event.action =
+                    static_cast<engine_agent::AgentInputAction>(desc.action);
+                if (!engine_agent::ValidateAgentInputEvent(event))
+                    return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+                converted.push_back(event);
+            }
+            const int32_t perm =
+                s->CheckPermission(ENGINE_AGENT_PERMISSION_RUNTIME_PLAY);
+            if (perm != ENGINE_AGENT_OK) return perm;
+            if (s->IsPreempted()) return ENGINE_AGENT_ERR_PREEMPTED;
+            if (s->Pie().PendingInputCount() + count >
+                engine_agent::kAgentPieInputQueueCapacity) {
+                return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+            }
+            for (const auto& event : converted) {
+                const int32_t status = s->PieInjectInput(event);
+                if (status != ENGINE_AGENT_OK) return status;
+            }
+            return ENGINE_AGENT_OK;
+        });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_GetPieInfo(
+    EngineAgentSessionHandle handle, EngineAgentPieInfo* out) {
+    if (!out) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        const engine_agent::AgentPieController& pie = session->Pie();
+        std::memset(out, 0, sizeof(*out));
+        out->struct_size = static_cast<uint32_t>(sizeof(*out));
+        out->state = static_cast<int32_t>(pie.State());
+        out->step_requested = pie.IsStepRequested() ? 1u : 0u;
+        out->reserved = 0;
+        out->frame_index = pie.FrameIndex();
+        out->play_count = pie.PlayCount();
+        out->stop_count = pie.StopCount();
+        out->input_pending = pie.PendingInputCount();
+        out->input_consumed = pie.ConsumedInputCount();
         return ENGINE_AGENT_OK;
     } catch (...) {
         return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
