@@ -16,6 +16,8 @@
 #include "engine_agent/AgentMaterialGraphAdapter.h"
 #include "engine_agent/AgentAnimationAdapter.h"
 #include "engine_agent/AgentRigAdapter.h"
+#include "engine_agent/AgentSculptAdapter.h"
+#include "engine_agent/AgentProceduralMeshAdapter.h"
 #include "engine_agent/capi.h"
 #include "Engine/Editor/UndoSystem.h"
 #include "Engine/Scripting/LuaEngine.h"
@@ -3761,6 +3763,493 @@ TEST(EngineAgentRigAdapter,
     }
     EXPECT_FALSE(rig.RemoveBone(rootId));
     EXPECT_FALSE(rig.RemoveBone(9999));
+}
+
+TEST(EngineAgentSculptAdapter,
+     ImportBrushStrokeMaskCompositingAndFailClosed) {
+    namespace S = Engine::Sculpt;
+    using Engine::Vec3;
+
+    auto makePlane = []() { return Engine::Mesh::CreatePlane(2.0f, 2.0f); };
+
+    AgentSculptAdapter sculpt;
+    const std::vector<SculptIssue> emptyIssues = sculpt.Diagnose();
+    ASSERT_FALSE(emptyIssues.empty());
+    EXPECT_EQ(emptyIssues[0].code, "empty_mesh");
+
+    Engine::Mesh plane = makePlane();
+    ASSERT_TRUE(sculpt.ImportMesh(plane, "Relief"));
+    EXPECT_TRUE(sculpt.IsValid());
+    EXPECT_EQ(sculpt.GetMesh().name, "Relief");
+    EXPECT_EQ(sculpt.GetMesh().vertices.size(), 4u);
+    EXPECT_EQ(sculpt.GetMesh().TriangleCount(), 2u);
+    EXPECT_TRUE(sculpt.Diagnose().empty());
+
+    Engine::Mesh exported;
+    ASSERT_TRUE(sculpt.ExportMesh(exported));
+    ASSERT_EQ(exported.GetVertices().size(), 4u);
+    ASSERT_EQ(exported.GetIndices().size(), 6u);
+    for (size_t i = 0; i < 4u; ++i) {
+        EXPECT_NEAR(exported.GetVertices()[i].position.x,
+                    plane.GetVertices()[i].position.x, 1e-6f);
+        EXPECT_NEAR(exported.GetVertices()[i].position.y,
+                    plane.GetVertices()[i].position.y, 1e-6f);
+        EXPECT_NEAR(exported.GetVertices()[i].position.z,
+                    plane.GetVertices()[i].position.z, 1e-6f);
+    }
+    EXPECT_FALSE(sculpt.ImportMesh(Engine::Mesh{}));
+    EXPECT_TRUE(sculpt.IsValid());
+
+    // X 轴镜像笔刷：中心 (1,0,-1) 与其镜像 (-1,0,-1) 同步抬升。
+    S::SculptBrushParams mirrorBrush;
+    mirrorBrush.type = S::SculptBrushType::Draw;
+    mirrorBrush.center = Vec3(1, 0, -1);
+    mirrorBrush.radius = 0.5f;
+    mirrorBrush.strength = 0.2f;
+    mirrorBrush.falloff = 1.0f;
+    mirrorBrush.mirrorMask = 1u;
+    ASSERT_TRUE(sculpt.ApplyBrush(mirrorBrush));
+    EXPECT_NEAR(sculpt.GetMesh().vertices[0].position.y, 0.2f, 1e-4f);
+    EXPECT_NEAR(sculpt.GetMesh().vertices[1].position.y, 0.2f, 1e-4f);
+    EXPECT_FLOAT_EQ(sculpt.GetMesh().vertices[2].position.y, 0.0f);
+    EXPECT_FLOAT_EQ(sculpt.GetMesh().vertices[3].position.y, 0.0f);
+    for (const S::SculptVertex& vertex : sculpt.GetMesh().vertices) {
+        EXPECT_NEAR(Engine::Vec3::Length(vertex.normal), 1.0f, 1e-3f);
+    }
+
+    // 非法笔刷参数失败关闭且不改动网格。
+    ASSERT_TRUE(sculpt.ImportMesh(plane, "Relief"));
+    const S::EditorSculptMesh beforeInvalidBrush = sculpt.GetMesh();
+    S::SculptBrushParams badBrush = mirrorBrush;
+    badBrush.radius = 0.0f;
+    EXPECT_FALSE(sculpt.ApplyBrush(badBrush));
+    badBrush = mirrorBrush;
+    badBrush.type = static_cast<S::SculptBrushType>(99);
+    EXPECT_FALSE(sculpt.ApplyBrush(badBrush));
+    badBrush = mirrorBrush;
+    badBrush.mirrorMask = 8u;
+    EXPECT_FALSE(sculpt.ApplyBrush(badBrush));
+    badBrush = mirrorBrush;
+    badBrush.center = Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0);
+    EXPECT_FALSE(sculpt.ApplyBrush(badBrush));
+    for (size_t i = 0; i < 4u; ++i) {
+        EXPECT_FLOAT_EQ(sculpt.GetMesh().vertices[i].position.y,
+                        beforeInvalidBrush.vertices[i].position.y);
+        EXPECT_FLOAT_EQ(sculpt.GetMesh().vertices[i].mask,
+                        beforeInvalidBrush.vertices[i].mask);
+    }
+
+    // 锁定顶点不参与笔刷/遮罩。
+    ASSERT_TRUE(sculpt.SetLocked({0}, true));
+    EXPECT_FALSE(sculpt.SetLocked({99}, true));
+    S::SculptBrushParams lockedBrush;
+    lockedBrush.type = S::SculptBrushType::Draw;
+    lockedBrush.center = Vec3(-1, 0, -1);
+    lockedBrush.radius = 2.5f;
+    lockedBrush.strength = 0.2f;
+    lockedBrush.falloff = 1.0f;
+    ASSERT_TRUE(sculpt.ApplyBrush(lockedBrush));
+    EXPECT_FLOAT_EQ(sculpt.GetMesh().vertices[0].position.y, 0.0f);
+    EXPECT_NEAR(sculpt.GetMesh().vertices[1].position.y, 0.04f, 1e-4f);
+    EXPECT_FLOAT_EQ(sculpt.GetMesh().vertices[2].position.y, 0.0f);
+    EXPECT_NEAR(sculpt.GetMesh().vertices[3].position.y, 0.04f, 1e-4f);
+
+    // 笔画：Inflate 抬升顶点且重算法线；空/非法笔画拒绝。
+    ASSERT_TRUE(sculpt.ImportMesh(plane, "Stroke"));
+    S::SculptStroke stroke;
+    S::SculptStrokePoint strokePoint;
+    strokePoint.position = Vec3(1, 0, -1);
+    strokePoint.time = 0.0f;
+    strokePoint.brush.type = S::SculptBrushType::Inflate;
+    strokePoint.brush.center = strokePoint.position;
+    strokePoint.brush.radius = 0.5f;
+    strokePoint.brush.strength = 0.5f;
+    strokePoint.brush.falloff = 1.0f;
+    S::BeginSculptStroke(stroke, strokePoint);
+    ASSERT_TRUE(sculpt.ApplyStroke(stroke));
+    EXPECT_NEAR(sculpt.GetMesh().vertices[1].position.y, 0.25f, 1e-4f);
+    EXPECT_FLOAT_EQ(sculpt.GetMesh().vertices[0].position.y, 0.0f);
+    S::SculptStroke emptyStroke;
+    EXPECT_FALSE(sculpt.ApplyStroke(emptyStroke));
+    S::SculptStroke badStroke;
+    S::SculptStrokePoint badPoint = strokePoint;
+    badPoint.brush.radius = 0.0f;
+    S::BeginSculptStroke(badStroke, badPoint);
+    const S::EditorSculptMesh beforeBadStroke = sculpt.GetMesh();
+    EXPECT_FALSE(sculpt.ApplyStroke(badStroke));
+    EXPECT_NEAR(sculpt.GetMesh().vertices[1].position.y,
+                beforeBadStroke.vertices[1].position.y, 1e-6f);
+    badPoint = strokePoint;
+    badPoint.time = std::numeric_limits<float>::quiet_NaN();
+    S::BeginSculptStroke(badStroke, badPoint);
+    EXPECT_FALSE(sculpt.ApplyStroke(badStroke));
+
+    // 遮罩：Painted 区域、锁定保护、反相、清除、扩展/收缩/模糊。
+    ASSERT_TRUE(sculpt.ImportMesh(plane, "Mask"));
+    ASSERT_TRUE(sculpt.SetLocked({0}, true));
+    ASSERT_TRUE(sculpt.PaintMask(Vec3(-1, 0, -1), 2.5f, 1.0f));
+    EXPECT_FLOAT_EQ(sculpt.GetMesh().vertices[0].mask, 0.0f);
+    EXPECT_FLOAT_EQ(sculpt.GetMesh().vertices[1].mask, 1.0f);
+    EXPECT_FLOAT_EQ(sculpt.GetMesh().vertices[2].mask, 0.0f);
+    EXPECT_FLOAT_EQ(sculpt.GetMesh().vertices[3].mask, 1.0f);
+    ASSERT_TRUE(sculpt.InvertMask());
+    EXPECT_FLOAT_EQ(sculpt.GetMesh().vertices[0].mask, 0.0f);
+    EXPECT_FLOAT_EQ(sculpt.GetMesh().vertices[1].mask, 0.0f);
+    EXPECT_FLOAT_EQ(sculpt.GetMesh().vertices[2].mask, 1.0f);
+    EXPECT_FLOAT_EQ(sculpt.GetMesh().vertices[3].mask, 0.0f);
+    ASSERT_TRUE(sculpt.ClearMask());
+    for (const S::SculptVertex& vertex : sculpt.GetMesh().vertices)
+        EXPECT_FLOAT_EQ(vertex.mask, 0.0f);
+    ASSERT_TRUE(sculpt.PaintMask(Vec3(1, 0, 1), 0.2f, 0.8f));
+    ASSERT_TRUE(sculpt.GrowMask(1, 0.5f));
+    EXPECT_FLOAT_EQ(sculpt.GetMesh().vertices[0].mask, 0.0f);
+    EXPECT_NEAR(sculpt.GetMesh().vertices[1].mask, 0.4f, 1e-5f);
+    EXPECT_NEAR(sculpt.GetMesh().vertices[2].mask, 0.8f, 1e-5f);
+    EXPECT_NEAR(sculpt.GetMesh().vertices[3].mask, 0.4f, 1e-5f);
+    ASSERT_TRUE(sculpt.ShrinkMask(1, 0.5f));
+    EXPECT_NEAR(sculpt.GetMesh().vertices[1].mask, 0.4f, 1e-5f);
+    EXPECT_NEAR(sculpt.GetMesh().vertices[2].mask, 0.6f, 1e-5f);
+    const auto masksBeforeInvalid =
+        std::vector<float32>{sculpt.GetMesh().vertices[0].mask,
+                             sculpt.GetMesh().vertices[1].mask,
+                             sculpt.GetMesh().vertices[2].mask,
+                             sculpt.GetMesh().vertices[3].mask};
+    EXPECT_FALSE(sculpt.GrowMask(0, 0.5f));
+    EXPECT_FALSE(sculpt.GrowMask(1, 0.0f));
+    EXPECT_FALSE(sculpt.GrowMask(1, 1.5f));
+    EXPECT_FALSE(sculpt.GrowMask(65, 0.5f));
+    EXPECT_FALSE(sculpt.ShrinkMask(0, 0.5f));
+    EXPECT_FALSE(sculpt.ShrinkMask(1, -0.5f));
+    EXPECT_FALSE(sculpt.BlurMask(0));
+    EXPECT_FALSE(sculpt.BlurMask(65));
+    for (size_t i = 0; i < 4u; ++i) {
+        EXPECT_FLOAT_EQ(sculpt.GetMesh().vertices[i].mask,
+                        masksBeforeInvalid[i]);
+    }
+    ASSERT_TRUE(sculpt.ClearMask());
+    ASSERT_TRUE(sculpt.PaintMask(Vec3(1, 0, 1), 0.2f, 0.8f));
+    ASSERT_TRUE(sculpt.BlurMask(1));
+    EXPECT_FLOAT_EQ(sculpt.GetMesh().vertices[0].mask, 0.0f);
+    EXPECT_NEAR(sculpt.GetMesh().vertices[1].mask, 0.2f, 1e-5f);
+    EXPECT_NEAR(sculpt.GetMesh().vertices[2].mask, 0.4f, 1e-5f);
+    EXPECT_NEAR(sculpt.GetMesh().vertices[3].mask, 0.2f, 1e-5f);
+    EXPECT_FALSE(sculpt.PaintMask(Vec3(0, 0, 0), 0.0f, 0.5f));
+    EXPECT_FALSE(sculpt.PaintMask(Vec3(0, 0, 0), 1.0f,
+                                  std::numeric_limits<float>::quiet_NaN()));
+
+    // 细分：四边形 2 三角 -> 8 三角 9 顶点；越界迭代/空网格拒绝。
+    ASSERT_TRUE(sculpt.ImportMesh(plane, "Subdiv"));
+    ASSERT_TRUE(sculpt.Subdivide(1));
+    EXPECT_EQ(sculpt.GetMesh().TriangleCount(), 8u);
+    EXPECT_EQ(sculpt.GetMesh().vertices.size(), 9u);
+    EXPECT_TRUE(sculpt.IsValid());
+    EXPECT_FALSE(sculpt.Subdivide(0));
+    EXPECT_FALSE(sculpt.Subdivide(4));
+    EXPECT_EQ(sculpt.GetMesh().TriangleCount(), 8u);
+
+    // 抽取：同网格单元内顶点合并，重复调用无合并时失败关闭。
+    S::EditorSculptMesh closeMesh;
+    closeMesh.name = "Close";
+    closeMesh.vertices = {
+        S::SculptVertex{Vec3(0.1f, 0, 0), Vec3(0, 1, 0), 0.0f, false},
+        S::SculptVertex{Vec3(0.2f, 0, 0), Vec3(0, 1, 0), 0.0f, false},
+        S::SculptVertex{Vec3(1.0f, 0, 0), Vec3(0, 1, 0), 0.0f, false},
+        S::SculptVertex{Vec3(0.0f, 0, 1), Vec3(0, 1, 0), 0.0f, false},
+    };
+    closeMesh.triangles = {0, 2, 3, 1, 2, 3};
+    ASSERT_TRUE(sculpt.SetMesh(closeMesh));
+    ASSERT_TRUE(sculpt.Decimate(1.0f));
+    EXPECT_EQ(sculpt.GetMesh().vertices.size(), 3u);
+    EXPECT_TRUE(sculpt.IsValid());
+    EXPECT_FALSE(sculpt.Decimate(1.0f));
+    EXPECT_FALSE(sculpt.Decimate(0.0f));
+
+    // 对称：仅保留正半轴三角并镜像生成反向绕序对面。
+    S::EditorSculptMesh halfMesh;
+    halfMesh.name = "Half";
+    halfMesh.vertices = {
+        S::SculptVertex{Vec3(1, 0, 0), Vec3(0, 1, 0), 0.0f, false},
+        S::SculptVertex{Vec3(2, 0, 0), Vec3(0, 1, 0), 0.0f, false},
+        S::SculptVertex{Vec3(1, 0, 1), Vec3(0, 1, 0), 0.0f, false},
+    };
+    halfMesh.triangles = {0, 1, 2};
+    ASSERT_TRUE(sculpt.SetMesh(halfMesh));
+    ASSERT_TRUE(sculpt.Symmetrize(0, true, 1e-4f));
+    EXPECT_EQ(sculpt.GetMesh().vertices.size(), 6u);
+    EXPECT_EQ(sculpt.GetMesh().TriangleCount(), 2u);
+    EXPECT_TRUE(sculpt.IsValid());
+    EXPECT_FALSE(sculpt.Symmetrize(4, true, 1e-4f));
+    const size_t halfTriangleCount = sculpt.GetMesh().TriangleCount();
+    EXPECT_FALSE(sculpt.Symmetrize(0, true, 0.0f));
+    EXPECT_EQ(sculpt.GetMesh().TriangleCount(), halfTriangleCount);
+
+    // 平滑与非法网格失败关闭。
+    ASSERT_TRUE(sculpt.ImportMesh(plane, "Smooth"));
+    ASSERT_TRUE(sculpt.ApplyBrush(mirrorBrush));
+    ASSERT_TRUE(sculpt.Smooth(1));
+    EXPECT_TRUE(sculpt.IsValid());
+    for (const S::SculptVertex& vertex : sculpt.GetMesh().vertices) {
+        EXPECT_TRUE(std::isfinite(vertex.position.x));
+        EXPECT_TRUE(std::isfinite(vertex.position.y));
+        EXPECT_TRUE(std::isfinite(vertex.position.z));
+    }
+    EXPECT_FALSE(sculpt.Smooth(0));
+    EXPECT_FALSE(sculpt.Smooth(65));
+    S::EditorSculptMesh brokenMesh = closeMesh;
+    brokenMesh.triangles[0] = 99;
+    EXPECT_FALSE(sculpt.SetMesh(brokenMesh));
+    EXPECT_TRUE(sculpt.IsValid());
+
+    // 导出到程序化网格适配器并分析结果一致。
+    ASSERT_TRUE(sculpt.ImportMesh(plane, "Relief"));
+    Engine::Mesh sculptExported;
+    ASSERT_TRUE(sculpt.ExportMesh(sculptExported));
+    AgentProceduralMeshAdapter analysis;
+    ASSERT_TRUE(analysis.SetMesh(sculptExported));
+    MeshStatistics stats;
+    ASSERT_TRUE(analysis.Analyze(stats));
+    EXPECT_EQ(stats.vertexCount, 4u);
+    EXPECT_EQ(stats.triangleCount, 2u);
+}
+
+TEST(EngineAgentProceduralMeshAdapter,
+     PrimitivesAnalysisCleanupOriginAndMeshOps) {
+    using Engine::Mat4;
+    using Engine::Mesh;
+    using Engine::Vec3;
+
+    AgentProceduralMeshAdapter proc;
+    EXPECT_FALSE(proc.IsValid());
+    MeshStatistics stats;
+    stats.vertexCount = 777u;
+    EXPECT_FALSE(proc.Analyze(stats));
+    EXPECT_EQ(stats.vertexCount, 777u);
+
+    EXPECT_FALSE(proc.CreateCube(0.0f));
+    EXPECT_FALSE(proc.CreateCube(std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(proc.CreateSphere(1.0f, 2));
+    EXPECT_FALSE(proc.CreateSphere(1.0f, 1000));
+    EXPECT_FALSE(proc.CreateSphere(-1.0f, 8));
+    EXPECT_FALSE(proc.CreatePlane(0.0f, 1.0f));
+    EXPECT_FALSE(proc.CreatePlane(1.0f, -1.0f));
+    EXPECT_FALSE(proc.CreateCylinder(1.0f, 1.0f, 2));
+    EXPECT_FALSE(proc.IsValid());
+
+    // 立方体：24 顶点 / 12 三角 / 边长 2 / 面积 24 / 体积 8。
+    ASSERT_TRUE(proc.CreateCube(2.0f));
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_EQ(stats.vertexCount, 24u);
+    EXPECT_EQ(stats.triangleCount, 12u);
+    EXPECT_NEAR(stats.boundsSize.x, 2.0f, 1e-5f);
+    EXPECT_NEAR(stats.boundsSize.y, 2.0f, 1e-5f);
+    EXPECT_NEAR(stats.boundsSize.z, 2.0f, 1e-5f);
+    EXPECT_NEAR(stats.surfaceArea, 24.0f, 1e-4f);
+    EXPECT_NEAR(stats.signedVolume, 8.0f, 1e-4f);
+
+    // 平移烘焙 -> 居中回原点；非法矩阵失败关闭。
+    Mat4 translate;
+    translate.data[12] = 5.0f;
+    ASSERT_TRUE(proc.BakeTransform(translate));
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_NEAR(stats.boundsMin.x, 4.0f, 1e-5f);
+    EXPECT_NEAR(stats.boundsMax.x, 6.0f, 1e-5f);
+    Vec3 center;
+    ASSERT_TRUE(proc.CenterToOrigin(&center));
+    EXPECT_NEAR(center.x, 5.0f, 1e-5f);
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_NEAR(stats.boundsMin.x, -1.0f, 1e-5f);
+    EXPECT_NEAR(stats.boundsMax.x, 1.0f, 1e-5f);
+    Mat4 badTransform;
+    badTransform.data[0] = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(proc.BakeTransform(badTransform));
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_NEAR(stats.boundsMin.x, -1.0f, 1e-5f);
+    EXPECT_NEAR(stats.boundsMax.x, 1.0f, 1e-5f);
+
+    // 球体与平面统计。
+    ASSERT_TRUE(proc.CreateSphere(1.0f, 8));
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_EQ(stats.vertexCount, 81u);
+    EXPECT_EQ(stats.triangleCount, 128u);
+    EXPECT_NEAR(stats.boundsSize.x, 2.0f, 1e-5f);
+    EXPECT_NEAR(stats.boundsSize.y, 2.0f, 1e-5f);
+    EXPECT_NEAR(stats.boundsSize.z, 2.0f, 1e-5f);
+    EXPECT_GT(stats.degenerateTriangleCount, 0u);
+
+    ASSERT_TRUE(proc.CreatePlane(2.0f, 3.0f));
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_EQ(stats.vertexCount, 4u);
+    EXPECT_EQ(stats.triangleCount, 2u);
+    EXPECT_NEAR(stats.boundsSize.x, 2.0f, 1e-5f);
+    EXPECT_NEAR(stats.boundsSize.y, 0.0f, 1e-5f);
+    EXPECT_NEAR(stats.boundsSize.z, 3.0f, 1e-5f);
+    EXPECT_NEAR(stats.surfaceArea, 6.0f, 1e-5f);
+
+    ASSERT_TRUE(proc.CreateCylinder(1.0f, 2.0f, 8));
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_GT(stats.vertexCount, 0u);
+    EXPECT_GT(stats.triangleCount, 0u);
+    EXPECT_NEAR(stats.boundsSize.y, 2.0f, 1e-5f);
+    EXPECT_NEAR(stats.boundsSize.x, 2.0f, 1e-5f);
+    EXPECT_NEAR(stats.boundsSize.z, 2.0f, 1e-5f);
+
+    // 清理：退化面、重复面、游离顶点全部移除且报告准确。
+    ASSERT_TRUE(proc.CreatePlane(2.0f, 2.0f));
+    Engine::Mesh dirty = proc.GetMesh();
+    std::vector<uint32> dirtyIndices = dirty.GetIndices();
+    dirtyIndices.insert(dirtyIndices.end(), {0, 1, 2, 0, 0, 1});
+    dirty.SetIndices(dirtyIndices);
+    std::vector<Engine::Vertex3D> dirtyVertices = dirty.GetVertices();
+    dirtyVertices.push_back(dirtyVertices[0]);
+    dirty.SetVertices(dirtyVertices);
+    ASSERT_TRUE(proc.SetMesh(dirty));
+    MeshCleanupOptions badOptions;
+    badOptions.weldByDistance = true;
+    badOptions.weldThreshold = 0.0f;
+    EXPECT_FALSE(proc.Cleanup(badOptions));
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_EQ(stats.triangleCount, 4u);
+    MeshCleanupOptions options;
+    options.weldByDistance = false;
+    options.removeDegenerateFaces = true;
+    options.removeDuplicateFaces = true;
+    options.removeInteriorFaces = true;
+    options.removeLooseVertices = true;
+    MeshCleanupReport report;
+    ASSERT_TRUE(proc.Cleanup(options, &report));
+    EXPECT_EQ(report.verticesBefore, 5u);
+    EXPECT_EQ(report.verticesAfter, 4u);
+    EXPECT_EQ(report.facesBefore, 4u);
+    EXPECT_EQ(report.facesAfter, 2u);
+    EXPECT_EQ(report.removedDegenerateFaces, 1u);
+    EXPECT_EQ(report.removedDuplicateFaces, 1u);
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_EQ(stats.vertexCount, 4u);
+    EXPECT_EQ(stats.triangleCount, 2u);
+
+    // 比例编辑：选中顶点 1.0，邻点按线性衰减；非法参数失败关闭。
+    ASSERT_TRUE(proc.CreatePlane(2.0f, 2.0f));
+    ASSERT_TRUE(proc.ProportionalTranslate(
+        {0}, Vec3(0, 1, 0), 3.0f, Engine::ProportionalFalloff::Linear));
+    const std::vector<Engine::Vertex3D>& propVerts =
+        proc.GetMesh().GetVertices();
+    EXPECT_NEAR(propVerts[0].position.y, 1.0f, 1e-5f);
+    EXPECT_NEAR(propVerts[1].position.y, 1.0f / 3.0f, 1e-4f);
+    EXPECT_NEAR(propVerts[2].position.y,
+                1.0f - std::sqrt(8.0f) / 3.0f, 1e-4f);
+    EXPECT_NEAR(propVerts[3].position.y, 1.0f / 3.0f, 1e-4f);
+    EXPECT_FALSE(proc.ProportionalTranslate(
+        {0}, Vec3(0, 0, 0), 3.0f, Engine::ProportionalFalloff::Linear));
+    EXPECT_FALSE(proc.ProportionalTranslate(
+        {}, Vec3(0, 1, 0), 3.0f, Engine::ProportionalFalloff::Linear));
+    EXPECT_FALSE(proc.ProportionalTranslate(
+        {99}, Vec3(0, 1, 0), 3.0f, Engine::ProportionalFalloff::Linear));
+    EXPECT_FALSE(proc.ProportionalTranslate(
+        {0}, Vec3(0, 1, 0), 0.0f, Engine::ProportionalFalloff::Linear));
+    ASSERT_TRUE(proc.Analyze(stats));
+    const size_t triAfterProp = stats.triangleCount;
+
+    // 细分 / 挤出 / 倒角 / 对称 / 重算法线。
+    ASSERT_TRUE(proc.CreatePlane(2.0f, 2.0f));
+    ASSERT_TRUE(proc.SubdivideFaces({0}));
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_EQ(stats.triangleCount, 5u);
+    const size_t triAfterSubdivide = stats.triangleCount;
+    EXPECT_FALSE(proc.SubdivideFaces({999}));
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_EQ(stats.triangleCount, triAfterSubdivide);
+
+    ASSERT_TRUE(proc.CreatePlane(2.0f, 2.0f));
+    ASSERT_TRUE(proc.ExtrudeFaces({0}, Vec3(0, 1, 0)));
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_GT(stats.triangleCount, 2u);
+    const size_t triAfterExtrude = stats.triangleCount;
+    EXPECT_FALSE(proc.ExtrudeFaces({999}, Vec3(0, 1, 0)));
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_EQ(stats.triangleCount, triAfterExtrude);
+
+    ASSERT_TRUE(proc.CreatePlane(2.0f, 2.0f));
+    ASSERT_TRUE(proc.ExtrudeFacesAlongNormals({0}, 0.5f));
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_GT(stats.triangleCount, 2u);
+    EXPECT_FALSE(proc.ExtrudeFacesAlongNormals({0},
+        std::numeric_limits<float>::quiet_NaN()));
+
+    ASSERT_TRUE(proc.CreatePlane(2.0f, 2.0f));
+    ASSERT_TRUE(proc.BevelFaces({0}, 0.25f, 0.1f, 2u));
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_GT(stats.triangleCount, 2u);
+    const size_t triAfterBevel = stats.triangleCount;
+    EXPECT_FALSE(proc.BevelFaces({0}, 1.5f, 0.1f));
+    EXPECT_FALSE(proc.BevelFaces({0}, 0.25f, 0.1f, 0u));
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_EQ(stats.triangleCount, triAfterBevel);
+
+    Mesh tri;
+    tri.SetVertices({
+        Engine::Vertex3D{Vec3(1, 0, 0), Vec3(0, 1, 0), Engine::Vec2()},
+        Engine::Vertex3D{Vec3(2, 0, 0), Vec3(0, 1, 0), Engine::Vec2()},
+        Engine::Vertex3D{Vec3(1, 0, 1), Vec3(0, 1, 0), Engine::Vec2()},
+    });
+    tri.SetIndices({0, 1, 2});
+    ASSERT_TRUE(proc.SetMesh(tri));
+    ASSERT_TRUE(proc.Symmetrize(0, true, 1e-4f));
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_EQ(stats.vertexCount, 6u);
+    EXPECT_EQ(stats.triangleCount, 2u);
+    EXPECT_FALSE(proc.Symmetrize(4, true, 1e-4f));
+    EXPECT_FALSE(proc.Symmetrize(0, true, 0.0f));
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_EQ(stats.triangleCount, 2u);
+
+    ASSERT_TRUE(proc.CreatePlane(2.0f, 2.0f));
+    Mesh zeroNormalPlane = proc.GetMesh();
+    std::vector<Engine::Vertex3D> zeroNormals =
+        zeroNormalPlane.GetVertices();
+    for (Engine::Vertex3D& vertex : zeroNormals)
+        vertex.normal = Vec3(0, 0, 0);
+    zeroNormalPlane.SetVertices(zeroNormals);
+    ASSERT_TRUE(proc.SetMesh(zeroNormalPlane));
+    ASSERT_TRUE(proc.RecalculateNormals());
+    EXPECT_GT(std::fabs(proc.GetMesh().GetVertices()[0].normal.y), 0.9f);
+    AgentProceduralMeshAdapter emptyProc;
+    EXPECT_FALSE(emptyProc.RecalculateNormals());
+
+    // 松散部件：拆分、移除小组件、保留最大组件。
+    Mesh combined = Mesh::CreatePlane(2.0f, 2.0f);
+    auto combinedVerts = combined.GetVertices();
+    combinedVerts.push_back(Engine::Vertex3D{
+        Vec3(10, 0, 0), Vec3(0, 1, 0), Engine::Vec2()});
+    combinedVerts.push_back(Engine::Vertex3D{
+        Vec3(11, 0, 0), Vec3(0, 1, 0), Engine::Vec2()});
+    combinedVerts.push_back(Engine::Vertex3D{
+        Vec3(10, 0, 1), Vec3(0, 1, 0), Engine::Vec2()});
+    combined.SetVertices(combinedVerts);
+    auto combinedIndices = combined.GetIndices();
+    combinedIndices.insert(combinedIndices.end(), {4, 5, 6});
+    combined.SetIndices(combinedIndices);
+    ASSERT_TRUE(proc.SetMesh(combined));
+    std::vector<Mesh> parts;
+    ASSERT_TRUE(proc.SplitComponents(parts));
+    ASSERT_EQ(parts.size(), 2u);
+    EXPECT_EQ(parts[0].GetVertices().size(), 4u);
+    EXPECT_EQ(parts[1].GetVertices().size(), 3u);
+    std::vector<Mesh> untouchedParts;
+    untouchedParts.push_back(tri);
+    EXPECT_FALSE(emptyProc.SplitComponents(untouchedParts));
+    EXPECT_EQ(untouchedParts.size(), 1u);
+    ASSERT_TRUE(proc.RemoveSmallComponents(4u));
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_EQ(stats.vertexCount, 4u);
+    EXPECT_EQ(stats.triangleCount, 2u);
+    EXPECT_FALSE(proc.RemoveSmallComponents(4u));
+    ASSERT_TRUE(proc.SetMesh(combined));
+    ASSERT_TRUE(proc.KeepLargestComponent());
+    ASSERT_TRUE(proc.Analyze(stats));
+    EXPECT_EQ(stats.vertexCount, 4u);
+    EXPECT_EQ(stats.triangleCount, 2u);
+    EXPECT_FALSE(proc.KeepLargestComponent());
+    EXPECT_EQ(triAfterProp, 2u);
 }
 
 }  // namespace
