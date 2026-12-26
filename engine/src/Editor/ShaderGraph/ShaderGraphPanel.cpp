@@ -1,9 +1,11 @@
 #include "Engine/Editor/ShaderGraph/ShaderGraphPanel.h"
+#include "Engine/Editor/ShaderGraph/ShaderGraphLayoutTools.h"
 #include "Engine/Editor/IconsFontAwesome6.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Platform/FileDialog.h"
 #include <imgui_internal.h>
 #include <algorithm>
+#include <cstdio>
 #include <sstream>
 
 namespace Engine {
@@ -154,12 +156,45 @@ namespace ShaderGraph {
         }
         ImGui::SameLine();
         if (ImGui::Button(ICON_FA_GRID " Grid")) { m_State.showGrid = !m_State.showGrid; }
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_SEARCH " Search")) {
+            m_State.showQuickSearch = true;
+            m_State.quickSearchBuf[0] = '\0';
+            m_QuickSearchSelection = 0;
+            m_QuickSearchFocusPending = true;
+            m_State.quickSearchPosX =
+                m_CanvasScreenPos.x + m_CanvasSize.x * 0.5f;
+            m_State.quickSearchPosY =
+                m_CanvasScreenPos.y + m_CanvasSize.y * 0.25f;
+        }
+        ImGui::SameLine();
+        ImGui::Checkbox("Stats", &m_State.showInstructionCount);
+        ImGui::SameLine();
+        ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+        ImGui::SameLine();
 
-        float textWidth = ImGui::CalcTextSize("Nodes: 999  |  Links: 999").x;
+        const bool canAlign = m_State.multiSelectedNodeIds.size() >= 2;
+        const bool canDistribute = m_State.multiSelectedNodeIds.size() >= 3;
+        ImGui::BeginDisabled(!canAlign);
+        if (ImGui::Button("Top")) AlignNodesTop();
+        ImGui::SameLine();
+        if (ImGui::Button("Left")) AlignNodesLeft();
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!canDistribute);
+        if (ImGui::Button("Dist H")) DistributeNodesHorizontally();
+        ImGui::SameLine();
+        if (ImGui::Button("Dist V")) DistributeNodesVertically();
+        ImGui::EndDisabled();
+
+        float textWidth = ImGui::CalcTextSize(
+            "Nodes: 999  |  Links: 999  |  Instr: 999  |  Tex: 999").x;
         ImGui::SameLine(ImGui::GetWindowWidth() - textWidth - 20);
         ImGui::TextDisabled("Nodes: %zu  |  Links: %zu",
             m_Graph ? m_Graph->GetNodes().size() : 0,
             m_Graph ? m_Graph->GetLinks().size() : 0);
+        ImGui::SameLine(0, 4);
+        DrawInstructionStats();
 
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
@@ -276,18 +311,17 @@ namespace ShaderGraph {
     // ============================================================
     bool ShaderGraphPanel::FindHoveredPin(ImVec2 mousePos, uint32& outNodeId, uint32& outPinId, PinDirection& outDir) const {
         if (!m_Graph) return false;
-        float hitRadiusSqr = (12.0f * m_CanvasScale) * (12.0f * m_CanvasScale);
-
+        (void)mousePos;
         for (auto& [id, node] : m_Graph->GetNodes()) {
             for (auto& pin : node->GetInputPins()) {
                 ImVec2 pinPos = GetPinPosition(node.get(), pin);
-                if (ImLengthSqr(ImVec2(mousePos.x - pinPos.x, mousePos.y - pinPos.y)) < hitRadiusSqr) {
+                if (IsMouseNearPin(pinPos, 12.0f)) {
                     outNodeId = id; outPinId = pin.id; outDir = pin.direction; return true;
                 }
             }
             for (auto& pin : node->GetOutputPins()) {
                 ImVec2 pinPos = GetPinPosition(node.get(), pin);
-                if (ImLengthSqr(ImVec2(mousePos.x - pinPos.x, mousePos.y - pinPos.y)) < hitRadiusSqr) {
+                if (IsMouseNearPin(pinPos, 12.0f)) {
                     outNodeId = id; outPinId = pin.id; outDir = pin.direction; return true;
                 }
             }
@@ -328,21 +362,7 @@ namespace ShaderGraph {
         drawList->AddRectFilled(m_CanvasScreenPos, ImVec2(m_CanvasScreenPos.x + m_CanvasSize.x, m_CanvasScreenPos.y + m_CanvasSize.y), ColorFromInt(30, 30, 30));
         
         if (m_State.showGrid) {
-            float gridSize = 20.0f * m_CanvasScale;
-            float majorGridSize = gridSize * 5.0f;
-            ImVec2 origin = ImVec2(m_CanvasScreenPos.x + m_CanvasOrigin.x * m_CanvasScale, m_CanvasScreenPos.y + m_CanvasOrigin.y * m_CanvasScale);
-            for (float x = fmodf(origin.x, gridSize); x < m_CanvasSize.x; x += gridSize) {
-                drawList->AddLine(ImVec2(m_CanvasScreenPos.x + x, m_CanvasScreenPos.y), ImVec2(m_CanvasScreenPos.x + x, m_CanvasScreenPos.y + m_CanvasSize.y), ColorFromInt(45, 45, 45, 100));
-            }
-            for (float y = fmodf(origin.y, gridSize); y < m_CanvasSize.y; y += gridSize) {
-                drawList->AddLine(ImVec2(m_CanvasScreenPos.x, m_CanvasScreenPos.y + y), ImVec2(m_CanvasScreenPos.x + m_CanvasSize.x, m_CanvasScreenPos.y + y), ColorFromInt(45, 45, 45, 100));
-            }
-            for (float x = fmodf(origin.x, majorGridSize); x < m_CanvasSize.x; x += majorGridSize) {
-                drawList->AddLine(ImVec2(m_CanvasScreenPos.x + x, m_CanvasScreenPos.y), ImVec2(m_CanvasScreenPos.x + x, m_CanvasScreenPos.y + m_CanvasSize.y), ColorFromInt(60, 60, 60, 200));
-            }
-            for (float y = fmodf(origin.y, majorGridSize); y < m_CanvasSize.y; y += majorGridSize) {
-                drawList->AddLine(ImVec2(m_CanvasScreenPos.x, m_CanvasScreenPos.y + y), ImVec2(m_CanvasScreenPos.x + m_CanvasSize.x, m_CanvasScreenPos.y + y), ColorFromInt(60, 60, 60, 200));
-            }
+            DrawDotGrid(drawList, m_CanvasScreenPos, m_CanvasSize);
         }
 
         // ── 2. 交互底板 ──
@@ -361,12 +381,7 @@ namespace ShaderGraph {
                 int factoryIdx = *(const int*)payload->Data;
                 auto factoryList = GetNodeFactoryList();
                 if (factoryIdx >= 0 && factoryIdx < (int)factoryList.size()) {
-                    uint32 newId = m_Graph->AddNode(factoryList[factoryIdx].factory(0));
-                    auto* newNode = m_Graph->GetNode(newId);
-                    if (newNode) {
-                        ImVec2 dropPos = ScreenToWorld(ImGui::GetMousePos().x, ImGui::GetMousePos().y);
-                        newNode->SetPosition(dropPos.x, dropPos.y);
-                    }
+                    CreateShaderNodeAt(factoryList[factoryIdx], ImGui::GetMousePos());
                 }
             }
             if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("DND_SHADER_BLACKBOARD_PROP")) {
@@ -379,6 +394,7 @@ namespace ShaderGraph {
                     if (newNode) {
                         ImVec2 dropPos = ScreenToWorld(ImGui::GetMousePos().x, ImGui::GetMousePos().y);
                         newNode->SetPosition(dropPos.x, dropPos.y);
+                        m_Graph->MarkDirty();
                     }
                 }
             }
@@ -400,8 +416,12 @@ namespace ShaderGraph {
         if (m_Graph) DrawLinks();
 
         s_PendingDeleteNodeIds.clear();
+        m_State.hoveredNodeId = 0;
+        m_State.showNodePreview = false;
         if (m_Graph) {
+            DrawRerouteNodes();
             for (auto& [id, node] : m_Graph->GetNodes()) {
+                if (node->GetCategory() == NodeCategory::Reroute) continue;
                 DrawNode(node.get());
             }
         }
@@ -430,6 +450,7 @@ namespace ShaderGraph {
         }
 
         HandleLinkDragging();
+        HandleQuickSearch();
 
         // 中键 / Alt 平移
         if (isCanvasActive || io.KeyAlt) {
@@ -450,6 +471,7 @@ namespace ShaderGraph {
         s_PendingDeleteNodeIds.clear();
 
         drawList->PopClipRect();
+        DrawQuickSearchOverlay(m_CanvasScreenPos);
         DrawCreateNodeMenu();
     }
 
@@ -573,50 +595,8 @@ namespace ShaderGraph {
         }
 
         // 引脚
-        auto drawPins = [&](const std::vector<Pin>& pins, float px, bool isInput) {
-            for (size_t i = 0; i < pins.size(); ++i) {
-                float py = pos.y + pinStartY + i * pinSpacing;
-                ImU32 pinColor = GetPinColor(pins[i].type, pins[i].isConnected);
-                float pinRadius = (showDetail ? 5.0f : 6.5f) * scale;
-                
-                if (pins[i].isConnected) {
-                    drawList->AddCircleFilled(ImVec2(px, py), pinRadius, pinColor);
-                } else {
-                    drawList->AddCircleFilled(ImVec2(px, py), pinRadius, ColorFromInt(30, 30, 30, 255));
-                    drawList->AddCircle(ImVec2(px, py), pinRadius, pinColor, 0, 1.5f * scale);
-                }
-
-                if (showDetail) {
-                    ImVec2 textSize = ImGui::CalcTextSize(pins[i].name.c_str());
-                    if (isInput) drawList->AddText(ImVec2(px + 12 * scale, py - textSize.y * 0.5f), ColorFromInt(200, 200, 200), pins[i].name.c_str());
-                    else drawList->AddText(ImVec2(px - textSize.x - 12 * scale, py - textSize.y * 0.5f), ColorFromInt(200, 200, 200), pins[i].name.c_str());
-                }
-
-                // 右键菜单 — 断开连接
-                if (pins[i].isConnected) {
-                    ImGui::PushID(pins[i].id);
-                    ImGui::SetCursorScreenPos(ImVec2(px - pinRadius * 2, py - pinRadius * 2));
-                    ImGui::InvisibleButton("pin_hit", ImVec2(pinRadius * 4, pinRadius * 4));
-                    if (ImGui::BeginPopupContextItem("PinCtxMenu")) {
-                        if (ImGui::MenuItem(ICON_FA_TIMES " Break Links")) {
-                            // 在 GraphPanel 级别处理或者在 Graph 里实现 (安全起见，循环收集或调用)
-                            // 由于我们没有 m_Graph->RemoveLinksConnectedToPin 的 API，
-                            // 使用简单的遍历来删除：
-                            for (size_t l = m_Graph->GetLinks().size(); l-- > 0; ) {
-                                auto& link = m_Graph->GetLinks()[l];
-                                if (link.outputPinId == pins[i].id || link.inputPinId == pins[i].id) {
-                                    m_Graph->RemoveLink(link.id);
-                                }
-                            }
-                        }
-                        ImGui::EndPopup();
-                    }
-                    ImGui::PopID();
-                }
-            }
-        };
-        drawPins(node->GetInputPins(), pos.x, true);
-        drawPins(node->GetOutputPins(), pos.x + nodeW, false);
+        DrawNodePins(node, true);
+        DrawNodePins(node, false);
 
         // 连线拖拽判定
         bool mouseInCanvasLocal = ImGui::IsMouseHoveringRect(m_CanvasScreenPos, ImVec2(m_CanvasScreenPos.x + m_CanvasSize.x, m_CanvasScreenPos.y + m_CanvasSize.y));
@@ -644,6 +624,8 @@ namespace ShaderGraph {
         ImGui::SetCursorScreenPos(r0);
         ImGui::PushID(node->GetId());
         ImGui::InvisibleButton("node_body", ImVec2(nodeW, nodeH));
+        const bool hoveredForPreview =
+            ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort);
 
         if (!m_State.isDraggingLink) {
             if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -678,6 +660,11 @@ namespace ShaderGraph {
                 }
                 if (m_Graph) m_Graph->MarkDirty();
             }
+        }
+
+        if (hoveredForPreview && !m_State.isDraggingLink &&
+            !ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+            DrawNodeMiniPreview(node, ImVec2(r1.x + 8.0f, r0.y));
         }
 
         // 右键菜单
@@ -827,14 +814,9 @@ namespace ShaderGraph {
             auto factoryList = GetNodeFactoryList();
             for (auto& entry : factoryList) {
                 if (ImGui::MenuItem(entry.name)) {
-                    if (m_Graph) {
-                        uint32 newId = m_Graph->AddNode(entry.factory(0));
-                        auto* newNode = m_Graph->GetNode(newId);
-                        if (newNode) {
-                            ImVec2 wp = ScreenToWorld(m_State.quickSearchPosX, m_State.quickSearchPosY);
-                            newNode->SetPosition(wp.x, wp.y);
-                        }
-                    }
+                    CreateShaderNodeAt(
+                        entry, ImVec2(m_State.quickSearchPosX,
+                                      m_State.quickSearchPosY));
                     ImGui::CloseCurrentPopup();
                 }
             }
@@ -1113,6 +1095,423 @@ namespace ShaderGraph {
         m_State.textureSampleCount = texCount;
         outCode = ss.str();
         return true;
+    }
+
+    // ============================================================
+    // 9.569 audit completion: layout, quick search, grid, reroute, stats
+    // ============================================================
+
+    void ShaderGraphPanel::CreateShaderNodeAt(const NodeFactoryEntry& entry,
+                                              const ImVec2& screenPos) {
+        if (!m_Graph || !entry.factory) return;
+        const uint32 newId = m_Graph->AddNode(entry.factory(0));
+        auto* node = m_Graph->GetNode(newId);
+        if (!node) return;
+        const ImVec2 world = ScreenToWorld(screenPos.x, screenPos.y);
+        node->SetPosition(world.x, world.y);
+        m_State.selectedNodeId = newId;
+        m_State.selectedLinkId = 0;
+        m_State.multiSelectedNodeIds.clear();
+        m_State.multiSelectedNodeIds.push_back(newId);
+        m_Graph->MarkDirty();
+    }
+
+    bool ShaderGraphPanel::IsMouseNearPin(ImVec2 pinPos, float threshold) const {
+        const ImVec2 mouse = ImGui::GetMousePos();
+        const float radius = threshold * m_CanvasScale;
+        return ImLengthSqr(ImVec2(mouse.x - pinPos.x, mouse.y - pinPos.y)) <=
+               radius * radius;
+    }
+
+    void ShaderGraphPanel::DrawDotGrid(ImDrawList* drawList,
+                                       const ImVec2& canvasPos,
+                                       const ImVec2& size) {
+        if (!drawList) return;
+        float step = 20.0f * m_CanvasScale;
+        while (step < 12.0f) step *= 2.0f;
+        const float majorStep = step * 5.0f;
+        const ImVec2 origin(canvasPos.x + m_CanvasOrigin.x * m_CanvasScale,
+                            canvasPos.y + m_CanvasOrigin.y * m_CanvasScale);
+        auto positiveMod = [](float value, float period) {
+            float result = std::fmod(value, period);
+            if (result < 0.0f) result += period;
+            return result;
+        };
+        const float offsetX = positiveMod(origin.x - canvasPos.x, step);
+        const float offsetY = positiveMod(origin.y - canvasPos.y, step);
+        const float majorOffsetX = positiveMod(origin.x - canvasPos.x, majorStep);
+        const float majorOffsetY = positiveMod(origin.y - canvasPos.y, majorStep);
+        const float dotRadius = std::clamp(m_CanvasScale, 0.6f, 1.4f);
+        const ImU32 dotColor = ColorFromInt(65, 65, 72, 140);
+        const ImU32 majorColor = ColorFromInt(100, 100, 112, 190);
+        for (float y = offsetY; y < size.y; y += step) {
+            for (float x = offsetX; x < size.x; x += step) {
+                drawList->AddCircleFilled(
+                    ImVec2(canvasPos.x + x, canvasPos.y + y), dotRadius,
+                    dotColor);
+            }
+        }
+        for (float y = majorOffsetY; y < size.y; y += majorStep) {
+            for (float x = majorOffsetX; x < size.x; x += majorStep) {
+                drawList->AddCircleFilled(
+                    ImVec2(canvasPos.x + x, canvasPos.y + y),
+                    dotRadius + 0.8f, majorColor);
+            }
+        }
+    }
+
+    void ShaderGraphPanel::DrawNodePins(ShaderNode* node, bool isInput) {
+        if (!node) return;
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        const float scale = m_CanvasScale;
+        const bool showDetail = scale > 0.7f;
+        const ImVec2 pos = WorldToScreen(node->GetPosX(), node->GetPosY());
+        const float nodeW = node->GetSizeX() * scale;
+        const float pinStartY = 28.0f * scale + 8.0f * scale;
+        const float pinSpacing = 22.0f * scale;
+        const float px = pos.x + (isInput ? 0.0f : nodeW);
+        const auto& pins = isInput ? node->GetInputPins()
+                                   : node->GetOutputPins();
+        for (size_t i = 0; i < pins.size(); ++i) {
+            const float py = pos.y + pinStartY + i * pinSpacing;
+            const ImU32 pinColor = GetPinColor(pins[i].type, pins[i].isConnected);
+            const float pinRadius = (showDetail ? 5.0f : 6.5f) * scale;
+            if (pins[i].isConnected) {
+                drawList->AddCircleFilled(ImVec2(px, py), pinRadius, pinColor);
+            } else {
+                drawList->AddCircleFilled(ImVec2(px, py), pinRadius,
+                                          ColorFromInt(30, 30, 30, 255));
+                drawList->AddCircle(ImVec2(px, py), pinRadius, pinColor, 0,
+                                    1.5f * scale);
+            }
+            if (showDetail) {
+                const ImVec2 textSize = ImGui::CalcTextSize(pins[i].name.c_str());
+                if (isInput)
+                    drawList->AddText(
+                        ImVec2(px + 12 * scale, py - textSize.y * 0.5f),
+                        ColorFromInt(200, 200, 200), pins[i].name.c_str());
+                else
+                    drawList->AddText(
+                        ImVec2(px - textSize.x - 12 * scale,
+                               py - textSize.y * 0.5f),
+                        ColorFromInt(200, 200, 200), pins[i].name.c_str());
+            }
+            if (pins[i].isConnected && m_Graph) {
+                ImGui::PushID(static_cast<int>(pins[i].id));
+                ImGui::SetCursorScreenPos(
+                    ImVec2(px - pinRadius * 2, py - pinRadius * 2));
+                ImGui::InvisibleButton("pin_hit",
+                                       ImVec2(pinRadius * 4, pinRadius * 4));
+                if (ImGui::BeginPopupContextItem("PinCtxMenu")) {
+                    if (ImGui::MenuItem(ICON_FA_TIMES " Break Links")) {
+                        for (size_t l = m_Graph->GetLinks().size(); l-- > 0;) {
+                            const NodeLink link = m_Graph->GetLinks()[l];
+                            if (link.outputPinId == pins[i].id ||
+                                link.inputPinId == pins[i].id)
+                                m_Graph->RemoveLink(link.id);
+                        }
+                    }
+                    ImGui::EndPopup();
+                }
+                ImGui::PopID();
+            }
+        }
+    }
+
+    void ShaderGraphPanel::DrawRerouteNodes() {
+        if (!m_Graph) return;
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        const float scale = m_CanvasScale;
+        const bool mouseInCanvas = ImGui::IsMouseHoveringRect(
+            m_CanvasScreenPos,
+            ImVec2(m_CanvasScreenPos.x + m_CanvasSize.x,
+                   m_CanvasScreenPos.y + m_CanvasSize.y));
+        for (auto& [id, node] : m_Graph->GetNodes()) {
+            if (node->GetCategory() != NodeCategory::Reroute) continue;
+            const ImVec2 pos = WorldToScreen(node->GetPosX(), node->GetPosY());
+            const ImVec2 center = WorldToScreen(
+                node->GetPosX() + node->GetSizeX() * 0.5f,
+                node->GetPosY() + node->GetSizeY() * 0.5f);
+            const bool inMulti =
+                std::find(m_State.multiSelectedNodeIds.begin(),
+                          m_State.multiSelectedNodeIds.end(),
+                          id) != m_State.multiSelectedNodeIds.end();
+            const bool selected = (m_State.selectedNodeId == id) || inMulti;
+            const float radius = 9.0f * scale;
+            ImU32 fill = ColorFromInt(65, 75, 95, 255);
+            if (!node->GetOutputPins().empty() &&
+                node->GetOutputPins()[0].isConnected)
+                fill = ColorFromInt(80, 130, 170, 255);
+            drawList->AddCircleFilled(center, radius + 2.0f * scale,
+                                      ColorFromInt(15, 15, 20, 230));
+            drawList->AddCircleFilled(center, radius, fill);
+            drawList->AddCircle(
+                center, radius,
+                selected ? ColorFromInt(255, 165, 0, 255)
+                         : ColorFromInt(170, 175, 195, 255),
+                0, (selected ? 2.0f : 1.5f) * scale);
+            for (const Pin& pin : node->GetInputPins()) {
+                const ImVec2 p = GetPinPosition(node.get(), pin);
+                drawList->AddCircleFilled(p, 3.5f * scale,
+                                          GetPinColor(pin.type, pin.isConnected));
+            }
+            for (const Pin& pin : node->GetOutputPins()) {
+                const ImVec2 p = GetPinPosition(node.get(), pin);
+                drawList->AddCircleFilled(p, 3.5f * scale,
+                                          GetPinColor(pin.type, pin.isConnected));
+            }
+            (void)pos;
+            if (mouseInCanvas && !m_State.isDraggingLink &&
+                ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                auto beginDrag = [&](const std::vector<Pin>& pins) {
+                    for (const Pin& pin : pins) {
+                        const ImVec2 p = GetPinPosition(node.get(), pin);
+                        if (!IsMouseNearPin(p, 12.0f)) continue;
+                        m_State.isDraggingLink = true;
+                        m_State.draggingFromNodeId = id;
+                        m_State.draggingFromPinId = pin.id;
+                        m_State.draggingFromDir = pin.direction;
+                        return true;
+                    }
+                    return false;
+                };
+                if (beginDrag(node->GetInputPins())) continue;
+                if (beginDrag(node->GetOutputPins())) continue;
+            }
+            ImGui::SetCursorScreenPos(
+                ImVec2(center.x - radius * 1.5f, center.y - radius * 1.5f));
+            ImGui::PushID(static_cast<int>(id));
+            ImGui::InvisibleButton("reroute_body",
+                                   ImVec2(radius * 3.0f, radius * 3.0f));
+            if (ImGui::IsItemHovered() &&
+                ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                if (ImGui::GetIO().KeyCtrl) {
+                    if (inMulti) {
+                        m_State.multiSelectedNodeIds.erase(
+                            std::remove(m_State.multiSelectedNodeIds.begin(),
+                                        m_State.multiSelectedNodeIds.end(),
+                                        id),
+                            m_State.multiSelectedNodeIds.end());
+                    } else {
+                        m_State.multiSelectedNodeIds.push_back(id);
+                    }
+                } else if (!inMulti) {
+                    m_State.multiSelectedNodeIds.clear();
+                    m_State.multiSelectedNodeIds.push_back(id);
+                }
+                m_State.selectedNodeId = id;
+                m_State.selectedLinkId = 0;
+            }
+            if (ImGui::IsItemActive() &&
+                ImGui::IsMouseDragging(ImGuiMouseButton_Left) &&
+                !m_State.isDraggingLink) {
+                const ImVec2 delta(ImGui::GetIO().MouseDelta.x / scale,
+                                   ImGui::GetIO().MouseDelta.y / scale);
+                if (inMulti) {
+                    for (uint32 selId : m_State.multiSelectedNodeIds) {
+                        if (auto* sel = m_Graph->GetNode(selId))
+                            sel->SetPosition(sel->GetPosX() + delta.x,
+                                             sel->GetPosY() + delta.y);
+                    }
+                } else {
+                    node->SetPosition(node->GetPosX() + delta.x,
+                                      node->GetPosY() + delta.y);
+                }
+                m_Graph->MarkDirty();
+            }
+            if (ImGui::BeginPopupContextItem("RerouteCtx")) {
+                if (ImGui::MenuItem(ICON_FA_TRASH " Delete Node")) {
+                    s_PendingDeleteNodeIds.push_back(id);
+                    m_State.selectedNodeId = 0;
+                }
+                ImGui::EndPopup();
+            }
+            if (selected && ImGui::IsKeyPressed(ImGuiKey_Delete)) {
+                s_PendingDeleteNodeIds.push_back(id);
+                m_State.selectedNodeId = 0;
+            }
+            ImGui::PopID();
+        }
+    }
+
+    void ShaderGraphPanel::HandleQuickSearch() {
+        if (!m_Graph) return;
+        ImGuiIO& io = ImGui::GetIO();
+        if (io.WantTextInput ||
+            !ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows))
+            return;
+        if (m_State.showQuickSearch) return;
+        if (!ImGui::IsKeyPressed(ImGuiKey_Space)) return;
+        m_State.showQuickSearch = true;
+        m_State.quickSearchBuf[0] = '\0';
+        m_QuickSearchSelection = 0;
+        m_QuickSearchFocusPending = true;
+        ImVec2 mouse = ImGui::GetMousePos();
+        if (mouse.x < m_CanvasScreenPos.x ||
+            mouse.x > m_CanvasScreenPos.x + m_CanvasSize.x ||
+            mouse.y < m_CanvasScreenPos.y ||
+            mouse.y > m_CanvasScreenPos.y + m_CanvasSize.y) {
+            mouse = ImVec2(m_CanvasScreenPos.x + m_CanvasSize.x * 0.5f,
+                           m_CanvasScreenPos.y + m_CanvasSize.y * 0.25f);
+        }
+        m_State.quickSearchPosX = mouse.x;
+        m_State.quickSearchPosY = mouse.y;
+    }
+
+    void ShaderGraphPanel::DrawQuickSearchOverlay(const ImVec2& canvasPos) {
+        if (!m_State.showQuickSearch) return;
+        const ImVec2 canvasMax(canvasPos.x + m_CanvasSize.x,
+                               canvasPos.y + m_CanvasSize.y);
+        const float x = std::clamp(m_State.quickSearchPosX, canvasPos.x,
+                                   (std::max)(canvasPos.x, canvasMax.x - 320.0f));
+        const float y = std::clamp(m_State.quickSearchPosY, canvasPos.y,
+                                   (std::max)(canvasPos.y, canvasMax.y - 80.0f));
+        ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
+        if (m_QuickSearchFocusPending) ImGui::SetNextWindowFocus();
+        bool hovered = false;
+        if (ImGui::Begin("##ShaderQuickSearch", nullptr,
+                         ImGuiWindowFlags_NoTitleBar |
+                             ImGuiWindowFlags_NoResize |
+                             ImGuiWindowFlags_NoMove |
+                             ImGuiWindowFlags_AlwaysAutoResize |
+                             ImGuiWindowFlags_NoSavedSettings)) {
+            hovered = ImGui::IsWindowHovered(
+                ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+            if (m_QuickSearchFocusPending) {
+                ImGui::SetKeyboardFocusHere();
+                m_QuickSearchFocusPending = false;
+            }
+            const bool enterPressed = ImGui::InputTextWithHint(
+                "##ShaderQuickSearchInput", "Search nodes... (Enter to add)",
+                m_State.quickSearchBuf, sizeof(m_State.quickSearchBuf),
+                ImGuiInputTextFlags_EnterReturnsTrue);
+            auto catalog = GetNodeFactoryList();
+            auto matches = FilterShaderGraphNodeCatalog(
+                catalog, m_State.quickSearchBuf);
+            bool created = false;
+            if (matches.empty()) {
+                ImGui::TextDisabled("No matching nodes");
+                m_QuickSearchSelection = 0;
+            } else {
+                if (m_QuickSearchSelection < 0 ||
+                    m_QuickSearchSelection >= static_cast<int>(matches.size()))
+                    m_QuickSearchSelection = 0;
+                const int visible =
+                    (std::min)(static_cast<int>(matches.size()), 8);
+                for (int i = 0; i < visible; ++i) {
+                    const NodeFactoryEntry& entry = catalog[matches[i]];
+                    const std::string label =
+                        std::string(entry.name) + "  [" +
+                        NodeCategoryName(entry.category) + "]";
+                    if (ImGui::Selectable(label.c_str(),
+                                          i == m_QuickSearchSelection)) {
+                        CreateShaderNodeAt(
+                            entry, ImVec2(m_State.quickSearchPosX,
+                                          m_State.quickSearchPosY));
+                        m_State.showQuickSearch = false;
+                        created = true;
+                        break;
+                    }
+                }
+                if (!created && enterPressed) {
+                    const NodeFactoryEntry& entry =
+                        catalog[matches[m_QuickSearchSelection]];
+                    CreateShaderNodeAt(entry,
+                                       ImVec2(m_State.quickSearchPosX,
+                                              m_State.quickSearchPosY));
+                    m_State.showQuickSearch = false;
+                    created = true;
+                }
+            }
+            (void)created;
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+                m_State.showQuickSearch = false;
+        }
+        ImGui::End();
+        if (m_State.showQuickSearch && !hovered &&
+            (ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
+             ImGui::IsMouseClicked(ImGuiMouseButton_Right)))
+            m_State.showQuickSearch = false;
+    }
+
+    void ShaderGraphPanel::DrawInstructionStats() {
+        if (!m_State.showInstructionCount) return;
+        ImGui::TextDisabled("|  Instr: %u  |  Tex: %u",
+                            m_State.instructionCount,
+                            m_State.textureSampleCount);
+    }
+
+    void ShaderGraphPanel::AlignNodesTop() {
+        if (!m_Graph) return;
+        AlignShaderGraphNodesTop(*m_Graph, m_State.multiSelectedNodeIds);
+    }
+
+    void ShaderGraphPanel::AlignNodesLeft() {
+        if (!m_Graph) return;
+        AlignShaderGraphNodesLeft(*m_Graph, m_State.multiSelectedNodeIds);
+    }
+
+    void ShaderGraphPanel::DistributeNodesHorizontally() {
+        if (!m_Graph) return;
+        DistributeShaderGraphNodesHorizontally(
+            *m_Graph, m_State.multiSelectedNodeIds);
+    }
+
+    void ShaderGraphPanel::DistributeNodesVertically() {
+        if (!m_Graph) return;
+        DistributeShaderGraphNodesVertically(
+            *m_Graph, m_State.multiSelectedNodeIds);
+    }
+
+    void ShaderGraphPanel::DrawNodeMiniPreview(ShaderNode* node,
+                                               const ImVec2& nodePos) {
+        if (!node) return;
+        m_State.hoveredNodeId = node->GetId();
+        m_State.showNodePreview = true;
+        ImGui::SetNextWindowPos(ImVec2(nodePos.x + 12.0f, nodePos.y),
+                                ImGuiCond_Always);
+        if (ImGui::BeginTooltip()) {
+            ImGui::TextUnformatted(node->GetName().c_str());
+            ImGui::TextDisabled("%s", NodeCategoryName(node->GetCategory()));
+            ImGui::Separator();
+            std::unordered_map<uint32, std::string> pinOutputs;
+            for (const Pin& pin : node->GetInputPins()) {
+                if (pin.type == PinType::Float) {
+                    char buffer[32];
+                    std::snprintf(buffer, sizeof(buffer), "%.3g",
+                                  pin.defaultValue.f[0]);
+                    pinOutputs[pin.id] = buffer;
+                } else if (pin.type == PinType::Boolean) {
+                    pinOutputs[pin.id] = pin.defaultValue.b ? "true" : "false";
+                } else if (pin.type == PinType::Float2 ||
+                           pin.type == PinType::Float3 ||
+                           pin.type == PinType::Float4 ||
+                           pin.type == PinType::Color) {
+                    const int dimension =
+                        pin.type == PinType::Float2 ? 2
+                        : pin.type == PinType::Float3 ? 3
+                                                      : 4;
+                    std::string value =
+                        "float" + std::to_string(dimension) + "(";
+                    for (int i = 0; i < dimension; ++i) {
+                        char buffer[32];
+                        std::snprintf(buffer, sizeof(buffer), "%.3g",
+                                      pin.defaultValue.f[i]);
+                        if (i > 0) value += ", ";
+                        value += buffer;
+                    }
+                    value += ")";
+                    pinOutputs[pin.id] = std::move(value);
+                }
+            }
+            const std::string expression = node->GenerateHLSL(pinOutputs);
+            if (!expression.empty())
+                ImGui::TextWrapped("= %s", expression.c_str());
+            ImGui::TextDisabled("Inputs %zu | Outputs %zu",
+                                node->GetInputPins().size(),
+                                node->GetOutputPins().size());
+            ImGui::EndTooltip();
+        }
     }
 
 }} // namespace Engine::ShaderGraph
