@@ -766,6 +766,18 @@ cmake --build build --target AudioPhysicsSandbox
 
 - 测试：`test_viewport_gizmo` 新增 2 个测试（`EditorAssetDatabase.PersistsAllImportSettingsAndSaveAllMetaFiles`、`EditorAssetDatabase.FileWatchingUpdateHandlesModifyNewMoveDelete`），总数 337→339；339/339 通过。
 
+#### 新一轮审计对齐（9.572）
+
+审计发现场景查看器面板 `CategorizeScene`/`DrawCategoryGroup` 仅有声明未定义；搜索框输入完全不过滤列表；运行时热力图仅为占位文字；`HighlightGroup` 写入的高亮集从未在列表或 3D Overlay 中显示；`OnOverlay` 仅绘制标签而不绘制 AABB 包围盒，并忽略 Distances/Load Volumes 选项；场景选择回调从未触发，注入编辑场景恒归为 Gameplay：
+
+| 组件 | 说明 |
+|------|------|
+| `EditorSceneViewerTools.h` · 纯工具 | `MapLevelCategoryToViewerGroup` 将 Level 分类映射到查看器分组；`GuessSceneCategoryFromName` 对未注册场景按名称确定性回退（Debug/Cinematic/UI/Persistent/Environment/Gameplay）；`SceneViewerNameMatchesSearch` 做空白裁剪 + 不区分大小写子串匹配；`ProjectSceneViewerPoint` 按列主序矩阵投影世界点到视口像素（校验有限矩阵/坐标/视口尺寸，w<=1e-4 背面剔除） |
+| `Editor/SceneViewerPanel.h/.cpp` · 分类/搜索/高亮/热力图 | 实现 `CategorizeScene`（优先读取已注册 Level 分类，否则名称回退）与 `DrawCategoryGroup`（分组色标题、匹配计数、按搜索过滤条目）；层级树使用纯搜索函数并在无匹配时提示；刷新数据复制 LoadProfile 的 IO/反序列化/初始化/总耗时；热力图改为真实表格（场景/生命周期状态/对象数比例条/包围盒尺寸/加载耗时与可见场景、总对象、总耗时统计）；`DrawSceneEntry` 高亮行显示金色 `*` 前缀并在选中时触发 `SceneSelectCallback`；工具栏新增 Distances 与 Load Volumes 开关；新增 `IsSceneHighlighted` |
+| `Editor/SceneViewerPanel.cpp` · 3D Overlay/编辑场景 | `OnOverlay` 改写为基于 `ProjectSceneViewerPoint`：按 `m_BoundsOpacity` 绘制场景 AABB 线框（高亮场景金色加粗）、Load Volumes 开关绘制外扩 2m 加载触发盒、`m_ShowDistances` 控制标签距离行，并给高亮标签金色底/描边与文字；`SetEditorScene` 使用 `CategorizeScene` 分组并采用对应分组颜色 |
+
+- 测试：`test_viewport_gizmo` 新增 2 个测试（`SceneViewerTools.ClassifiesScenesMatchesSearchAndProjectsPoints`、`SceneViewerPanel.CategorizesLevelsAndHighlightsGroups`），总数 339→341；341/341 通过。
+
 #### 网格编辑增强（9.445–9.544 对象级延伸）
 
 | 组件 | 说明 |
@@ -1081,13 +1093,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.571）
+### Native / DCC 编辑器验证（本地 Debug，9.572）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **339/339** 通过（覆盖共享基础层、资产数据库文件监视/元数据全字段持久化、VFX Block 搜索/上下文拖放/编译/预览/撤销、ShaderGraph 节点对齐/分布与快速搜索、资产浏览器 VFS 导航/挂载扫描/搜索过滤/列表视图、场景组编辑/校验/持久化、资产数据库复制与 UV 选区归一化、层级面板子树复制保留变换/组件与撤销、材质图 Min/Max/Append、时间线播放事件回调、ShaderGraph Reroute/Custom HLSL/Subgraph 与持久化、按材质选面纯函数、材质图 ComponentMask/Swizzle、标准视图清除 Roll、UV Pack 旋转岛、雕刻 Symmetrize、比例编辑 Connected Only、VFX 编译输出 Block 属性与 Spawn/Output 上下文、蒙皮全量权重归一化、网格边吸附、VFX 全类别 Block 注册与生成、网格 Recalculate Outside 与内部面清理、相机书签全状态恢复、UV 通道拷贝/交换/清空、岛平均缩放/球面投影、More/Less 与重叠/退化/合并选择、材质图含 Fresnel/Checker/Abs/Saturate/Step、雕刻遮罩 Grow/Shrink、VFX Vortex/Collision/Trail/Light 块编译与 JSON 往返、ShaderGraph Vector4/Gradient/TexelSize 与 Clone 默认值保留、时间线含关键帧/标记跳转/播放子区间/自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **341/341** 通过（覆盖共享基础层、场景查看器分类/搜索/热力图/高亮/叠加包围盒、资产数据库文件监视/元数据全字段持久化、VFX Block 搜索/上下文拖放/编译/预览/撤销、ShaderGraph 节点对齐/分布与快速搜索、资产浏览器 VFS 导航/挂载扫描/搜索过滤/列表视图、场景组编辑/校验/持久化、资产数据库复制与 UV 选区归一化、层级面板子树复制保留变换/组件与撤销、材质图 Min/Max/Append、时间线播放事件回调、ShaderGraph Reroute/Custom HLSL/Subgraph 与持久化、按材质选面纯函数、材质图 ComponentMask/Swizzle、标准视图清除 Roll、UV Pack 旋转岛、雕刻 Symmetrize、比例编辑 Connected Only、VFX 编译输出 Block 属性与 Spawn/Output 上下文、蒙皮全量权重归一化、网格边吸附、VFX 全类别 Block 注册与生成、网格 Recalculate Outside 与内部面清理、相机书签全状态恢复、UV 通道拷贝/交换/清空、岛平均缩放/球面投影、More/Less 与重叠/退化/合并选择、材质图含 Fresnel/Checker/Abs/Saturate/Step、雕刻遮罩 Grow/Shrink、VFX Vortex/Collision/Trail/Light 块编译与 JSON 往返、ShaderGraph Vector4/Gradient/TexelSize 与 Clone 默认值保留、时间线含关键帧/标记跳转/播放子区间/自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过（9.545 编译优化 + 9.546 头文件依赖收敛：全部 32 测试目标 / 36 sandbox 目标构建通过；`Scene.h`/`Config.h`/`UndoSystem.h`/`Prefab*`/`SceneSerializerV1.h`/`EngineEditor.h` 等公共头不再包含 `nlohmann/json.hpp`，`ViewportPanel.h` 已前置声明并移出网格辅助头） |

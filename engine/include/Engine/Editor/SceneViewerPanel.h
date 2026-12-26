@@ -158,6 +158,15 @@ namespace Engine {
         /** 清除所有高亮 */
         void ClearHighlights();
 
+        /// True when @p sceneName belongs to the highlighted group.
+        bool IsSceneHighlighted(const std::string& sceneName) const {
+            return m_HighlightedScenes.count(sceneName) > 0;
+        }
+
+        /// Classifies a scene by its registered Level category, falling back
+        /// to deterministic name-based grouping for editor-only scenes.
+        SceneCategoryGroup CategorizeScene(const std::string& name) const;
+
         // ── 回调 ──
         using SceneSelectCallback = std::function<void(const std::string& sceneName)>;
         void SetSceneSelectCallback(SceneSelectCallback cb) { m_OnSceneSelect = std::move(cb); }
@@ -170,7 +179,7 @@ namespace Engine {
         void DrawToolbar();
         void DrawHierarchyTree();
         void DrawCategoryGroup(SceneCategoryGroup category,
-                               const std::vector<SceneViewerEntry>& entries);
+                               std::vector<SceneViewerEntry>& entries);
         void DrawSceneEntry(SceneViewerEntry& entry);
 
         // ── 运行时热力图 ──
@@ -178,9 +187,6 @@ namespace Engine {
 
         // ── 数据刷新 ──
         void RefreshSceneData();
-
-        // ── 查找场景类别 ──
-        SceneCategoryGroup CategorizeScene(const std::string& name) const;
 
         // ── 数据 ──
         bool m_Visible = true;

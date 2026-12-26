@@ -8,7 +8,9 @@
 #include "Engine/Editor/AssetDatabase.h"
 #include "Engine/Editor/EditorAssetBrowserTools.h"
 #include "Engine/Editor/EditorSceneGroupTools.h"
+#include "Engine/Editor/EditorSceneViewerTools.h"
 #include "Engine/Editor/SceneManagerPanel.h"
+#include "Engine/Editor/SceneViewerPanel.h"
 #include "Engine/Editor/ShaderGraph/ShaderGraphLayoutTools.h"
 #include "Engine/Editor/UndoSystem.h"
 #include "Engine/Core/GameObject/LightComponent.h"
@@ -3180,6 +3182,108 @@ TEST(EditorAssetDatabase, FileWatchingUpdateHandlesModifyNewMoveDelete) {
     db.EnableFileWatching(false);
     std::filesystem::remove_all(root, ec);
     EXPECT_FALSE(ec);
+}
+
+TEST(SceneViewerTools, ClassifiesScenesMatchesSearchAndProjectsPoints) {
+    using namespace Engine;
+    EXPECT_EQ(MapLevelCategoryToViewerGroup(LevelCategory::Persistent),
+              SceneCategoryGroup::Persistent);
+    EXPECT_EQ(MapLevelCategoryToViewerGroup(LevelCategory::Main),
+              SceneCategoryGroup::Gameplay);
+    EXPECT_EQ(MapLevelCategoryToViewerGroup(LevelCategory::SubLevel),
+              SceneCategoryGroup::Environment);
+    EXPECT_EQ(MapLevelCategoryToViewerGroup(LevelCategory::Streaming),
+              SceneCategoryGroup::Environment);
+    EXPECT_EQ(MapLevelCategoryToViewerGroup(LevelCategory::Cinematic),
+              SceneCategoryGroup::Cinematic);
+    EXPECT_EQ(MapLevelCategoryToViewerGroup(LevelCategory::Debug),
+              SceneCategoryGroup::Debug);
+
+    EXPECT_EQ(GuessSceneCategoryFromName("MenuUI"), SceneCategoryGroup::UI);
+    EXPECT_EQ(GuessSceneCategoryFromName("Cutscene_Intro"),
+              SceneCategoryGroup::Cinematic);
+    EXPECT_EQ(GuessSceneCategoryFromName("Debug_Arena"),
+              SceneCategoryGroup::Debug);
+    EXPECT_EQ(GuessSceneCategoryFromName("Persistent_Core"),
+              SceneCategoryGroup::Persistent);
+    EXPECT_EQ(GuessSceneCategoryFromName("Forest_Streaming"),
+              SceneCategoryGroup::Environment);
+    EXPECT_EQ(GuessSceneCategoryFromName("Level1_Main"),
+              SceneCategoryGroup::Gameplay);
+    EXPECT_EQ(GuessSceneCategoryFromName(""), SceneCategoryGroup::Gameplay);
+
+    EXPECT_TRUE(SceneViewerNameMatchesSearch("Level1_Main", ""));
+    EXPECT_TRUE(SceneViewerNameMatchesSearch("Level1_Main", "  level1 "));
+    EXPECT_TRUE(SceneViewerNameMatchesSearch("MenuUI", "menu"));
+    EXPECT_FALSE(SceneViewerNameMatchesSearch("Level1_Main", "npc"));
+
+    const Mat4 identity;
+    float x = 0.0f, y = 0.0f, w = 0.0f;
+    ASSERT_TRUE(ProjectSceneViewerPoint(identity, Vec3(0.0f, 0.0f, 0.0f),
+                                        800.0f, 600.0f, x, y, w));
+    EXPECT_NEAR(x, 400.0f, 1e-3f);
+    EXPECT_NEAR(y, 300.0f, 1e-3f);
+    EXPECT_NEAR(w, 1.0f, 1e-4f);
+    ASSERT_TRUE(ProjectSceneViewerPoint(identity, Vec3(1.0f, 1.0f, -2.0f),
+                                        800.0f, 600.0f, x, y, w));
+    EXPECT_NEAR(x, 800.0f, 1e-3f);
+    EXPECT_NEAR(y, 0.0f, 1e-3f);
+    Mat4 behind;
+    behind.data[15] = -1.0f;
+    EXPECT_FALSE(ProjectSceneViewerPoint(behind, Vec3(0.0f, 0.0f, 0.0f),
+                                         800.0f, 600.0f, x, y, w));
+    EXPECT_FALSE(ProjectSceneViewerPoint(
+        identity, Vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f),
+        800.0f, 600.0f, x, y, w));
+    EXPECT_FALSE(ProjectSceneViewerPoint(identity, Vec3(0.0f, 0.0f, 0.0f),
+                                         0.0f, 600.0f, x, y, w));
+}
+
+TEST(SceneViewerPanel, CategorizesLevelsAndHighlightsGroups) {
+    using namespace Engine;
+    SceneManagerTestGuard guard;
+    LevelInfo persistentInfo;
+    persistentInfo.name = "Persistent_World";
+    persistentInfo.category = LevelCategory::Persistent;
+    SceneManager::RegisterLevel(persistentInfo);
+    LevelInfo streamingInfo;
+    streamingInfo.name = "Streaming_Forest";
+    streamingInfo.category = LevelCategory::Streaming;
+    SceneManager::RegisterLevel(streamingInfo);
+    SceneViewerPanel panel;
+    EXPECT_EQ(panel.CategorizeScene("Persistent_World"),
+              SceneCategoryGroup::Persistent);
+    EXPECT_EQ(panel.CategorizeScene("Streaming_Forest"),
+              SceneCategoryGroup::Environment);
+    EXPECT_EQ(panel.CategorizeScene("MenuUI"), SceneCategoryGroup::UI);
+    EXPECT_EQ(panel.CategorizeScene("Cutscene_01"),
+              SceneCategoryGroup::Cinematic);
+    EXPECT_EQ(panel.CategorizeScene("Debug_Room"),
+              SceneCategoryGroup::Debug);
+    EXPECT_EQ(panel.CategorizeScene("Level1_Main"),
+              SceneCategoryGroup::Gameplay);
+
+    const std::string groupsJson = R"({
+        "groups": [
+            {
+                "groupName": "Alpha",
+                "masterScene": "Alpha_Main",
+                "subScenes": [
+                    {"sceneName": "Alpha_Sub", "loadPriority": 10}
+                ]
+            }
+        ]
+    })";
+    ASSERT_TRUE(SceneManager::LoadGroupConfigFromString(groupsJson));
+    panel.HighlightGroup("Alpha");
+    EXPECT_TRUE(panel.IsSceneHighlighted("Alpha_Main"));
+    EXPECT_TRUE(panel.IsSceneHighlighted("Alpha_Sub"));
+    EXPECT_FALSE(panel.IsSceneHighlighted("Beta_Main"));
+    panel.HighlightGroup("Missing");
+    EXPECT_FALSE(panel.IsSceneHighlighted("Alpha_Main"));
+    panel.HighlightGroup("Alpha");
+    panel.ClearHighlights();
+    EXPECT_FALSE(panel.IsSceneHighlighted("Alpha_Main"));
 }
 
 } // namespace

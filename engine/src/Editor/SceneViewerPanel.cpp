@@ -1,4 +1,5 @@
 #include "Engine/Editor/SceneViewerPanel.h"
+#include "Engine/Editor/EditorSceneViewerTools.h"
 #include "Engine/Core/Scene/SceneManager.h"
 #include "Engine/Core/Scene/SceneContext.h"
 #include "Engine/Core/Scene/SceneTypes.h"
@@ -11,6 +12,7 @@
 
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <cstring>
 
 #define GLM_ENABLE_EXPERIMENTAL
 #include <glm/glm.hpp>
@@ -87,19 +89,15 @@ namespace Engine {
 
             for (const auto& profile : profiles) {
                 if (profile.sceneName == name) {
+                    entry.ioTimeMs = profile.ioTimeMs;
+                    entry.deserializeTimeMs = profile.deserializeTimeMs;
+                    entry.initTimeMs = profile.initTimeMs;
                     entry.totalTimeMs = profile.totalTimeMs;
                     break;
                 }
             }
 
-            // 【核心修复】：不再用字符串乱猜，直接读取 Level 的分类枚举
-            LevelCategory lvlCat = level->GetInfo().category;
-            SceneCategoryGroup groupCat = SceneCategoryGroup::Gameplay;
-            if (lvlCat == LevelCategory::Persistent) groupCat = SceneCategoryGroup::Persistent;
-            else if (lvlCat == LevelCategory::Streaming) groupCat = SceneCategoryGroup::Environment;
-            else if (lvlCat == LevelCategory::Cinematic) groupCat = SceneCategoryGroup::Cinematic;
-            else if (lvlCat == LevelCategory::Debug) groupCat = SceneCategoryGroup::Debug;
-
+            const SceneCategoryGroup groupCat = CategorizeScene(name);
             m_SceneEntries[groupCat].push_back(entry);
 
             uint8 colorIdx = static_cast<uint8>(groupCat) % 8;
@@ -169,8 +167,10 @@ namespace Engine {
 
         ImGui::Checkbox("Heatmap", &m_ShowHeatmap); ImGui::SameLine();
         ImGui::Checkbox("3D Bounds", &m_ShowBounds); ImGui::SameLine();
+        ImGui::Checkbox("Distances", &m_ShowDistances); ImGui::SameLine();
+        ImGui::Checkbox("Load Volumes", &m_ShowLoadingVolumes); ImGui::SameLine();
 
-        float rightOffset = ImGui::GetWindowWidth() - 150.0f;
+        float rightOffset = (std::max)(0.0f, ImGui::GetWindowWidth() - 150.0f);
         ImGui::SameLine(rightOffset);
 
         if (m_SoloModeActive) {
@@ -199,25 +199,59 @@ namespace Engine {
             ImGui::TextDisabled("No scenes loaded.");
             return;
         }
-
+        bool anyDisplayed = false;
         for (auto& [cat, entries] : m_SceneEntries) {
             if (entries.empty()) continue;
-
-            uint8 colorIdx = static_cast<uint8>(cat) % 8;
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(k_SceneColors[colorIdx].x, k_SceneColors[colorIdx].y, k_SceneColors[colorIdx].z, 1.0f));
-            
-            char groupLabel[128];
-            snprintf(groupLabel, sizeof(groupLabel), "%s (%zu)###cat_%d", SceneCategoryGroupName(cat), entries.size(), (int)cat);
-            bool treeOpen = ImGui::TreeNodeEx(groupLabel, ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth);
-            ImGui::PopStyleColor();
-
-            if (treeOpen) {
-                for (auto& entry : entries) {
-                    DrawSceneEntry(entry);
-                }
-                ImGui::TreePop();
+            size_t matched = 0;
+            for (const auto& entry : entries) {
+                if (SceneViewerNameMatchesSearch(entry.displayName,
+                                                 m_SearchBuffer))
+                    ++matched;
             }
+            if (matched == 0) continue;
+            anyDisplayed = true;
+            DrawCategoryGroup(cat, entries);
         }
+        if (!anyDisplayed)
+            ImGui::TextDisabled("No scenes match the current filter.");
+    }
+
+    void SceneViewerPanel::DrawCategoryGroup(
+        SceneCategoryGroup category,
+        std::vector<SceneViewerEntry>& entries) {
+        size_t matched = 0;
+        for (const auto& entry : entries) {
+            if (SceneViewerNameMatchesSearch(entry.displayName,
+                                             m_SearchBuffer))
+                ++matched;
+        }
+        if (matched == 0) return;
+        const uint8 colorIdx = static_cast<uint8>(category) % 8;
+        const Vec4& color = k_SceneColors[colorIdx];
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              ImVec4(color.x, color.y, color.z, 1.0f));
+        char groupLabel[160];
+        snprintf(groupLabel, sizeof(groupLabel), "%s (%zu)###cat_%d",
+                 SceneCategoryGroupName(category), matched, (int)category);
+        const bool treeOpen = ImGui::TreeNodeEx(
+            groupLabel, ImGuiTreeNodeFlags_DefaultOpen |
+                            ImGuiTreeNodeFlags_SpanAvailWidth);
+        ImGui::PopStyleColor();
+        if (!treeOpen) return;
+        for (auto& entry : entries) {
+            if (!SceneViewerNameMatchesSearch(entry.displayName,
+                                              m_SearchBuffer))
+                continue;
+            DrawSceneEntry(entry);
+        }
+        ImGui::TreePop();
+    }
+
+    SceneCategoryGroup SceneViewerPanel::CategorizeScene(
+        const std::string& name) const {
+        if (Level* level = SceneManager::FindLevel(name))
+            return MapLevelCategoryToViewerGroup(level->GetInfo().category);
+        return GuessSceneCategoryFromName(name);
     }
 
     void SceneViewerPanel::DrawSceneEntry(SceneViewerEntry& entry) {
@@ -235,12 +269,21 @@ namespace Engine {
         }
         ImGui::SameLine();
 
+        const bool highlighted =
+            m_HighlightedScenes.count(entry.displayName) > 0;
         ImVec4 textColor = isActive ? ImVec4(0.2f, 1.0f, 0.2f, 1.0f) : ImVec4(0.8f, 0.8f, 0.8f, 1.0f);
-        if (!isVisible) textColor = ImVec4(0.4f, 0.4f, 0.4f, 1.0f);
-        
+        if (highlighted) textColor = ImVec4(1.0f, 0.85f, 0.25f, 1.0f);
+        if (!isVisible && !highlighted) textColor = ImVec4(0.4f, 0.4f, 0.4f, 1.0f);
+
+        std::string displayLabel = entry.displayName;
+        if (highlighted) displayLabel = "* " + displayLabel;
         ImGui::PushStyleColor(ImGuiCol_Text, textColor);
-        ImGui::Selectable(entry.displayName.c_str(), isActive, ImGuiSelectableFlags_SpanAllColumns);
+        const bool selected =
+            ImGui::Selectable(displayLabel.c_str(), isActive,
+                              ImGuiSelectableFlags_SpanAllColumns);
         ImGui::PopStyleColor();
+        if (selected && m_OnSceneSelect)
+            m_OnSceneSelect(entry.displayName);
 
         // 右键菜单
         if (ImGui::BeginPopupContextItem("SceneEntryContext")) {
@@ -274,65 +317,215 @@ namespace Engine {
     }
 
     void SceneViewerPanel::DrawHeatmapPanel() {
-        // [原有 Heatmap 逻辑保持不变，只需将文字替换为 ImGui::Table 即可]
-        // 这里为了节省空间，省略纯展示向的表格代码
-        ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.8f, 1.0f), ICON_FA_EXCLAMATION_TRIANGLE " Runtime Resource Heatmap");
+        ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.8f, 1.0f),
+                           ICON_FA_EXCLAMATION_TRIANGLE " Runtime Resource Heatmap");
         ImGui::Separator();
-        ImGui::TextDisabled("Heatmap rendering active...");
+        uint32 totalObjects = 0;
+        double totalLoadMs = 0.0;
+        size_t sceneCount = 0;
+        for (const auto& [category, entries] : m_SceneEntries) {
+            (void)category;
+            for (const auto& entry : entries) {
+                totalObjects += entry.objectCount;
+                totalLoadMs += entry.totalTimeMs;
+                if (entry.visible) ++sceneCount;
+            }
+        }
+        ImGui::Text("Scenes: %zu visible | Objects: %u | Load time: %.2f ms",
+                    sceneCount, totalObjects, totalLoadMs);
+        ImGui::Separator();
+        uint32 maxObjects = 1;
+        for (const auto& [category, entries] : m_SceneEntries) {
+            (void)category;
+            for (const auto& entry : entries)
+                maxObjects = (std::max)(maxObjects, entry.objectCount);
+        }
+        if (ImGui::BeginTable("SceneHeatmapTable", 5,
+                              ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                                  ImGuiTableFlags_Resizable)) {
+            ImGui::TableSetupColumn("Scene",
+                                    ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("State",
+                                    ImGuiTableColumnFlags_WidthFixed, 80.0f);
+            ImGui::TableSetupColumn("Objects",
+                                    ImGuiTableColumnFlags_WidthFixed, 130.0f);
+            ImGui::TableSetupColumn("Bounds",
+                                    ImGuiTableColumnFlags_WidthFixed, 140.0f);
+            ImGui::TableSetupColumn("Load ms",
+                                    ImGuiTableColumnFlags_WidthFixed, 80.0f);
+            ImGui::TableHeadersRow();
+            for (const auto& [category, entries] : m_SceneEntries) {
+                for (const auto& entry : entries) {
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImVec4 nameColor =
+                        (category == SceneCategoryGroup::Debug)
+                            ? ImVec4(1.0f, 0.45f, 0.45f, 1.0f)
+                            : (entry.visible ? ImVec4(0.85f, 0.9f, 1.0f, 1.0f)
+                                             : ImVec4(0.45f, 0.45f, 0.45f, 1.0f));
+                    ImGui::TextColored(nameColor, "%s", entry.displayName.c_str());
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(entry.level
+                                               ? entry.level->GetStateString()
+                                               : "Editor");
+                    ImGui::TableNextColumn();
+                    const float ratio =
+                        maxObjects > 0
+                            ? static_cast<float>(entry.objectCount) /
+                                  static_cast<float>(maxObjects)
+                            : 0.0f;
+                    char overlay[32];
+                    snprintf(overlay, sizeof(overlay), "%u", entry.objectCount);
+                    ImVec4 barColor =
+                        ratio < 0.34f
+                            ? ImVec4(0.25f, 0.75f, 0.35f, 0.8f)
+                            : ratio < 0.67f
+                                  ? ImVec4(0.85f, 0.7f, 0.2f, 0.8f)
+                                  : ImVec4(0.85f, 0.3f, 0.25f, 0.8f);
+                    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, barColor);
+                    ImGui::ProgressBar(ratio, ImVec2(-FLT_MIN, 0),
+                                       overlay);
+                    ImGui::PopStyleColor();
+                    ImGui::TableNextColumn();
+                    if (entry.bounds.IsValid()) {
+                        const Vec3 extent =
+                            entry.bounds.max - entry.bounds.min;
+                        ImGui::Text("%.1f x %.1f x %.1f", extent.x, extent.y,
+                                    extent.z);
+                    } else {
+                        ImGui::TextDisabled("-");
+                    }
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%.2f", entry.totalTimeMs);
+                }
+            }
+            ImGui::EndTable();
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════
     // 3. 真正的 3D 投射 Overlay (工业级空间 UI)
     // ═══════════════════════════════════════════════════════════════
     void SceneViewerPanel::OnOverlay(float32 dt, const EditorCamera* camera) {
-        if (!m_Visible || !m_ShowBounds || m_OverlayCache.empty() || !camera) return;
+        (void)dt;
+        if (!m_Visible || m_OverlayCache.empty() || !camera ||
+            (!m_ShowBounds && !m_ShowDistances && !m_ShowLoadingVolumes))
+            return;
 
         ImDrawList* drawList = ImGui::GetWindowDrawList();
-        ImVec2 viewportMin = ImGui::GetWindowContentRegionMin();
-        ImVec2 viewportPos = ImGui::GetWindowPos();
-        ImVec2 vpOrigin = ImVec2(viewportMin.x + viewportPos.x, viewportMin.y + viewportPos.y);
-        ImVec2 vpSize = ImGui::GetContentRegionAvail();
+        const ImVec2 viewportMin = ImGui::GetWindowContentRegionMin();
+        const ImVec2 viewportPos = ImGui::GetWindowPos();
+        const ImVec2 vpOrigin(viewportMin.x + viewportPos.x,
+                              viewportMin.y + viewportPos.y);
+        const ImVec2 vpSize = ImGui::GetContentRegionAvail();
+        if (vpSize.x <= 1.0f || vpSize.y <= 1.0f) return;
 
-        glm::mat4 view = glm::make_mat4(camera->GetViewMatrixPtr());
-        glm::mat4 proj = glm::make_mat4(camera->GetProjectionMatrixPtr());
-        glm::mat4 viewProj = proj * view;
-        Vec3 camPos = camera->GetPosition();
+        Mat4 viewProj;
+        std::memcpy(viewProj.data, camera->GetViewProjectionMatrixPtr(),
+                    sizeof(float32) * 16);
+        const Vec3 camPos = camera->GetPosition();
+        const float boundsAlpha =
+            std::clamp(m_BoundsOpacity, 0.0f, 1.0f);
+
+        auto projectToScreen = [&](const Vec3& world, ImVec2& outScreen) {
+            float localX = 0.0f;
+            float localY = 0.0f;
+            float clipW = 0.0f;
+            if (!ProjectSceneViewerPoint(viewProj, world, vpSize.x, vpSize.y,
+                                         localX, localY, clipW))
+                return false;
+            outScreen = ImVec2(vpOrigin.x + localX, vpOrigin.y + localY);
+            return true;
+        };
+        const int edges[12][2] = {
+            {0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
+            {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+        auto drawBoxWireframe = [&](const AABB& bounds, ImU32 color,
+                                    float thickness) {
+            if (!bounds.IsValid()) return;
+            const Vec3 corners[8] = {
+                Vec3(bounds.min.x, bounds.min.y, bounds.min.z),
+                Vec3(bounds.max.x, bounds.min.y, bounds.min.z),
+                Vec3(bounds.max.x, bounds.max.y, bounds.min.z),
+                Vec3(bounds.min.x, bounds.max.y, bounds.min.z),
+                Vec3(bounds.min.x, bounds.min.y, bounds.max.z),
+                Vec3(bounds.max.x, bounds.min.y, bounds.max.z),
+                Vec3(bounds.max.x, bounds.max.y, bounds.max.z),
+                Vec3(bounds.min.x, bounds.max.y, bounds.max.z)};
+            ImVec2 projected[8];
+            bool valid[8] = {};
+            for (int i = 0; i < 8; ++i)
+                valid[i] = projectToScreen(corners[i], projected[i]);
+            for (const auto& edge : edges) {
+                if (!valid[edge[0]] || !valid[edge[1]]) continue;
+                drawList->AddLine(projected[edge[0]], projected[edge[1]],
+                                  color, thickness);
+            }
+        };
 
         for (auto& cache : m_OverlayCache) {
-            // 计算相机到场景中心的距离
-            Vec3 diff = cache.sceneCenter - camPos;
-            cache.distance = std::sqrt(diff.x * diff.x + diff.y * diff.y + diff.z * diff.z);
+            const Vec3 diff = cache.sceneCenter - camPos;
+            cache.distance = std::sqrt(diff.x * diff.x + diff.y * diff.y +
+                                       diff.z * diff.z);
+            if (cache.distance > 1000.0f) continue;
+            const bool highlighted =
+                m_HighlightedScenes.count(cache.name) > 0;
 
-            if (cache.distance > 1000.0f) continue; // 太远直接剔除
+            if (m_ShowBounds && cache.sceneBounds.IsValid()) {
+                const ImVec4 line = highlighted
+                                        ? ImVec4(1.0f, 0.85f, 0.25f, boundsAlpha)
+                                        : ImVec4(cache.color.x, cache.color.y,
+                                                 cache.color.z, boundsAlpha);
+                drawBoxWireframe(
+                    cache.sceneBounds,
+                    ImGui::ColorConvertFloat4ToU32(line),
+                    highlighted ? 2.0f : 1.4f);
+            }
+            if (m_ShowLoadingVolumes && cache.sceneBounds.IsValid()) {
+                AABB inflated = cache.sceneBounds;
+                inflated.min.x -= 2.0f;
+                inflated.min.y -= 2.0f;
+                inflated.min.z -= 2.0f;
+                inflated.max.x += 2.0f;
+                inflated.max.y += 2.0f;
+                inflated.max.z += 2.0f;
+                const ImVec4 volume(
+                    highlighted ? 1.0f : cache.color.x,
+                    highlighted ? 0.7f : cache.color.y,
+                    highlighted ? 0.3f : cache.color.z,
+                    (std::max)(0.12f, boundsAlpha * 0.6f));
+                drawBoxWireframe(inflated,
+                                 ImGui::ColorConvertFloat4ToU32(volume), 1.0f);
+            }
 
-            // ── 核心：将 3D 坐标投影到 2D 屏幕空间 ──
-            glm::vec4 clipPos = viewProj * glm::vec4(cache.sceneCenter.x, cache.sceneCenter.y, cache.sceneCenter.z, 1.0f);
-            
-            // 如果在摄像机背面，则不绘制
-            if (clipPos.w < 0.1f) continue; 
-
-            // 透视除法转 NDC [-1, 1]
-            glm::vec3 ndcPos = glm::vec3(clipPos) / clipPos.w;
-
-            // NDC 转屏幕坐标 (0 -> Width/Height)
-            float screenX = vpOrigin.x + (ndcPos.x + 1.0f) * 0.5f * vpSize.x;
-            // 注意 OpenGL Y 轴向上，而屏幕坐标 Y 轴向下，需要翻转
-            float screenY = vpOrigin.y + (1.0f - ndcPos.y) * 0.5f * vpSize.y; 
-
-            // 绘制标签背景和文字
-            char label[128];
-            snprintf(label, sizeof(label), "%s\n%.1fm", cache.name.c_str(), cache.distance);
-            ImVec2 textSize = ImGui::CalcTextSize(label);
-            
-            ImVec2 textPos(screenX - textSize.x * 0.5f, screenY - textSize.y * 0.5f);
-            
-            // 背景框
-            drawList->AddRectFilled(ImVec2(textPos.x - 4, textPos.y - 2), 
-                                    ImVec2(textPos.x + textSize.x + 4, textPos.y + textSize.y + 2), 
-                                    IM_COL32(20, 20, 20, 200), 4.0f);
-            
-            // 文字
-            ImU32 textColor = ImGui::ColorConvertFloat4ToU32(ImVec4(cache.color.x, cache.color.y, cache.color.z, 1.0f));
+            ImVec2 screenPos;
+            if (!projectToScreen(cache.sceneCenter, screenPos)) continue;
+            char label[160];
+            if (m_ShowDistances)
+                snprintf(label, sizeof(label), "%s\n%.1fm",
+                         cache.name.c_str(), cache.distance);
+            else
+                snprintf(label, sizeof(label), "%s", cache.name.c_str());
+            const ImVec2 textSize = ImGui::CalcTextSize(label);
+            const ImVec2 textPos(screenPos.x - textSize.x * 0.5f,
+                                 screenPos.y - textSize.y * 0.5f);
+            const ImVec2 bgMin(textPos.x - 4.0f, textPos.y - 2.0f);
+            const ImVec2 bgMax(textPos.x + textSize.x + 4.0f,
+                               textPos.y + textSize.y + 2.0f);
+            drawList->AddRectFilled(
+                bgMin, bgMax,
+                highlighted ? IM_COL32(72, 56, 16, 225)
+                            : IM_COL32(20, 20, 20, 200),
+                4.0f);
+            if (highlighted)
+                drawList->AddRect(bgMin, bgMax, IM_COL32(255, 215, 90, 230),
+                                  4.0f, 0, 1.5f);
+            const ImU32 textColor =
+                highlighted
+                    ? IM_COL32(255, 225, 130, 255)
+                    : ImGui::ColorConvertFloat4ToU32(
+                          ImVec4(cache.color.x, cache.color.y, cache.color.z,
+                                 1.0f));
             drawList->AddText(textPos, textColor, label);
         }
     }
@@ -376,8 +569,11 @@ namespace Engine {
         entry.bounds = sceneBounds;
         entry.center = sceneBounds.Center();
 
-        m_SceneEntries[SceneCategoryGroup::Gameplay].push_back(entry);
-        m_OverlayCache.push_back({ entry.center, entry.bounds, k_SceneColors[static_cast<uint8>(SceneCategoryGroup::Gameplay) % 8], entry.displayName, 0.0f });
+        const SceneCategoryGroup category = CategorizeScene(entry.displayName);
+        m_SceneEntries[category].push_back(entry);
+        m_OverlayCache.push_back({entry.center, entry.bounds,
+                                  k_SceneColors[static_cast<uint8>(category) % 8],
+                                  entry.displayName, 0.0f});
     }
 
     void SceneViewerPanel::HighlightGroup(const std::string& groupName) {
