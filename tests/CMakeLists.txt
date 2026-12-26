@@ -620,8 +620,27 @@ target_link_libraries(test_engine_agent PRIVATE EngineAgent EngineCore GTest::gt
 if(TARGET EngineAgentNative)
   add_dependencies(test_engine_agent EngineAgentNative)
 endif()
+if(TARGET engine_agent_py)
+  add_dependencies(test_engine_agent engine_agent_py)
+endif()
 add_test(NAME test_engine_agent COMMAND test_engine_agent)
 set_tests_properties(test_engine_agent PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+if(TARGET engine_agent_py)
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_Interpreter_FOUND)
+    execute_process(
+      COMMAND "${Python3_EXECUTABLE}" -c "import pytest, numpy"
+      RESULT_VARIABLE ENGINE_AGENT_PYTEST_DEPS
+      OUTPUT_QUIET ERROR_QUIET)
+    if(ENGINE_AGENT_PYTEST_DEPS EQUAL 0)
+      add_test(NAME test_engine_agent_py
+        COMMAND "${Python3_EXECUTABLE}" -m pytest
+                "${CMAKE_SOURCE_DIR}/agent/python/tests/test_engine_agent_py.py" -q)
+      set_tests_properties(test_engine_agent_py PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    endif()
+  endif()
+endif()
 
 # ── 共享 PCH：多源测试 target ≥3 个源文件才启用 ──
 # 用例目标共 30+ 个、大多为 1–2 个源文件；只为 PCH 可摊薄的
