@@ -134,8 +134,9 @@ namespace Animation {
         float ScreenToTime(float screenX, float startX) const;
         float ValueToScreen(float value, float centerY) const;
         float ScreenToValue(float screenY, float centerY) const;
-        void DrawBezierCurve(ImDrawList* drawList, const Keyframe& kf1, const Keyframe& kf2,
-                             float minV, float maxV, float yBase, float height);
+        void DrawBezierCurve(ImDrawList* drawList, const Keyframe& kf1,
+                             const Keyframe& kf2, float startX, float centerY,
+                             ImU32 color, float thickness) const;
     };
 
 }} // namespace Engine::Animation
