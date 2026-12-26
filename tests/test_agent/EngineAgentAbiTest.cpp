@@ -12,6 +12,8 @@
 #include "engine_agent/AgentFrameObservation.h"
 #include "engine_agent/AgentBatchTools.h"
 #include "engine_agent/AgentPieControl.h"
+#include "engine_agent/AgentUvAdapter.h"
+#include "engine_agent/AgentMaterialGraphAdapter.h"
 #include "engine_agent/capi.h"
 #include "Engine/Editor/UndoSystem.h"
 #include "Engine/Scripting/LuaEngine.h"
@@ -3187,6 +3189,174 @@ TEST(EngineAgentSecurity, ScriptInfiniteLoopGuardAbortsWithinBudget) {
     EXPECT_LT(elapsedMs, 2000.0);
     EXPECT_EQ(lua.GetInstructionBudget(), 100000u);
     lua.Shutdown();
+}
+
+TEST(EngineAgentUvAdapter, AnalyzeUnwrapPackPinAndRepair) {
+    using namespace Engine;
+    Mesh mesh;
+    mesh.SetVertices({
+        Vertex3D{Vec3(0, 0, 0), Vec3(0, 0, 1), Vec2(0, 0)},
+        Vertex3D{Vec3(1, 0, 0), Vec3(0, 0, 1), Vec2(0, 0)},
+        Vertex3D{Vec3(1, 1, 0), Vec3(0, 0, 1), Vec2(0, 0)},
+        Vertex3D{Vec3(0, 1, 0), Vec3(0, 0, 1), Vec2(0, 0)},
+    });
+    mesh.SetIndices({0, 1, 2, 0, 2, 3});
+    UvDocument doc;
+    ASSERT_TRUE(ExtractUvDocument(mesh, 0, doc));
+
+    AgentUvAdapter adapter(mesh, doc);
+    EXPECT_TRUE(adapter.IsValid());
+    AgentUvMetrics metrics;
+    ASSERT_TRUE(adapter.Analyze(metrics));
+    EXPECT_GT(metrics.degenerateFaces, 0u);
+    EXPECT_FALSE(AgentUvMetricsWithin(metrics));
+
+    ASSERT_TRUE(adapter.Repair(AgentUvProjection::PlanarZ, 0.01f, &metrics));
+    EXPECT_TRUE(AgentUvMetricsWithin(metrics));
+    EXPECT_EQ(metrics.degenerateFaces, 0u);
+    EXPECT_EQ(metrics.overlappingFaces, 0u);
+    const UvDocument repairedDoc = doc;
+    ASSERT_TRUE(adapter.WriteToMesh(0));
+    UvDocument written;
+    ASSERT_TRUE(ExtractUvDocument(mesh, 0, written));
+    ASSERT_EQ(written.uvs.size(), repairedDoc.uvs.size());
+    for (size_t i = 0; i < written.uvs.size(); ++i) {
+        EXPECT_NEAR(written.uvs[i].x, repairedDoc.uvs[i].x, 1e-5f);
+        EXPECT_NEAR(written.uvs[i].y, repairedDoc.uvs[i].y, 1e-5f);
+    }
+    EXPECT_FALSE(adapter.WriteToMesh(3));
+
+    // Pins protect vertices from layout and block destructive unwrap/pack.
+    ASSERT_TRUE(adapter.PinVertices({0, 3}));
+    ASSERT_EQ(adapter.PinnedVertices().size(), 2u);
+    EXPECT_FALSE(adapter.Unwrap(AgentUvProjection::PlanarZ));
+    EXPECT_FALSE(adapter.Pack(0.01f));
+    const Vec2 pinned0 = doc.uvs[0];
+    const Vec2 pinned3 = doc.uvs[3];
+    float unpinnedMaxV = -std::numeric_limits<float>::infinity();
+    for (uint32 i = 0; i < doc.uvs.size(); ++i) {
+        if (i == 0 || i == 3) continue;
+        unpinnedMaxV = (std::max)(unpinnedMaxV, doc.uvs[i].y);
+    }
+    ASSERT_TRUE(adapter.AlignUnpinned(UvAlignAxis::V, UvAlignMode::Max));
+    EXPECT_FLOAT_EQ(doc.uvs[0].x, pinned0.x);
+    EXPECT_FLOAT_EQ(doc.uvs[0].y, pinned0.y);
+    EXPECT_FLOAT_EQ(doc.uvs[3].x, pinned3.x);
+    EXPECT_FLOAT_EQ(doc.uvs[3].y, pinned3.y);
+    // Unpinned vertices end at the max of the unpinned set before align.
+    EXPECT_FLOAT_EQ(doc.uvs[1].y, unpinnedMaxV);
+    EXPECT_FLOAT_EQ(doc.uvs[2].y, unpinnedMaxV);
+    EXPECT_FALSE(adapter.PinVertices({99}));
+    EXPECT_FALSE(adapter.PinVertices({}));
+    adapter.ClearPins();
+    EXPECT_TRUE(adapter.PinnedVertices().empty());
+    EXPECT_TRUE(adapter.Pack(0.01f));
+    EXPECT_TRUE(adapter.Repair(AgentUvProjection::Box, 0.01f, &metrics));
+    EXPECT_TRUE(AgentUvMetricsWithin(metrics));
+
+    const UvDocument beforeInvalid = doc;
+    EXPECT_FALSE(adapter.Unwrap(static_cast<AgentUvProjection>(255)));
+    EXPECT_FALSE(adapter.Unwrap(AgentUvProjection::PlanarZ, 0.0f));
+    EXPECT_FALSE(adapter.Unwrap(AgentUvProjection::PlanarZ, -1.0f));
+    EXPECT_EQ(doc.uvs.size(), beforeInvalid.uvs.size());
+    EXPECT_FLOAT_EQ(doc.uvs[0].x, beforeInvalid.uvs[0].x);
+}
+
+TEST(EngineAgentMaterialGraphAdapter, DagCompileAutoRepairAndPreview) {
+    using namespace Engine;
+    using namespace Engine::MaterialGraph;
+
+    // 缺少 Output：编译报 compile.output.missing，自动修复新增 Output。
+    AgentMaterialGraphAdapter empty;
+    MaterialCompiledShader shader;
+    EXPECT_FALSE(empty.Compile(shader));
+    ASSERT_FALSE(shader.issues.empty());
+    EXPECT_EQ(shader.issues[0].code, "compile.output.missing");
+    std::vector<uint32> repaired;
+    ASSERT_TRUE(empty.AutoRepairCompile(&repaired, &shader));
+    ASSERT_EQ(repaired.size(), 1u);
+    EXPECT_NE(FindMaterialOutputNode(empty.Graph()), nullptr);
+    EXPECT_FALSE(shader.glsl.empty());
+
+    // 缺少 texture path：编译错误携带精确 NodeId，自动修复指定节点。
+    AgentMaterialGraphAdapter texGraph;
+    const uint32 outId = texGraph.AddNode(MaterialNodeKind::Output, {0, 0});
+    const uint32 texId =
+        texGraph.AddNode(MaterialNodeKind::TextureSample, {-220, 0});
+    ASSERT_NE(outId, 0u);
+    ASSERT_NE(texId, 0u);
+    ASSERT_NE(texGraph.AddLink(texId, 0, outId, 0), 0u);
+    EXPECT_EQ(texGraph.AddLink(texId, 0, outId, 0), 0u);  // occupied input
+    EXPECT_EQ(texGraph.AddLink(texId, 0, texId, 0), 0u);  // self link
+    EXPECT_EQ(texGraph.AddLink(outId, 0, texId, 0), 0u);  // no output pin
+    EXPECT_FALSE(texGraph.Compile(shader));
+    ASSERT_FALSE(shader.issues.empty());
+    const auto missingPath = std::find_if(
+        shader.issues.begin(), shader.issues.end(),
+        [](const MaterialGraphIssue& issue) {
+            return issue.severity == MaterialIssueSeverity::Error &&
+                   issue.code == "compile.texture.missingPath";
+        });
+    ASSERT_NE(missingPath, shader.issues.end());
+    EXPECT_EQ(missingPath->nodeId, texId);
+    repaired.clear();
+    ASSERT_TRUE(texGraph.AutoRepairCompile(&repaired, &shader));
+    ASSERT_EQ(repaired.size(), 1u);
+    EXPECT_EQ(repaired[0], texId);
+    const MaterialNode* fixedNode =
+        FindMaterialNode(texGraph.Graph(), texId);
+    ASSERT_NE(fixedNode, nullptr);
+    EXPECT_EQ(fixedNode->texturePath,
+              AgentMaterialGraphAdapter::kDefaultTexturePath);
+    EXPECT_FALSE(shader.glsl.empty());
+
+    // 预览确定性：相同设置两次结果逐字节一致；颜色变化导致像素差异。
+    AgentMaterialGraphAdapter colorGraph;
+    const uint32 cOut = colorGraph.AddNode(MaterialNodeKind::Output, {0, 0});
+    const uint32 color = colorGraph.AddNode(MaterialNodeKind::Color, {-200, 0});
+    ASSERT_NE(cOut, 0u);
+    ASSERT_NE(color, 0u);
+    ASSERT_NE(colorGraph.AddLink(color, 0, cOut, 0), 0u);
+    ASSERT_TRUE(colorGraph.SetNodeValues(color, {1.0f, 0.0f, 0.0f, 1.0f}));
+    EXPECT_FALSE(colorGraph.SetNodeValues(
+        color, {std::numeric_limits<float>::quiet_NaN(), 0, 0, 1}));
+    MaterialPreviewSettings settings;
+    settings.width = 32;
+    settings.height = 32;
+    MaterialPreviewImage redA;
+    MaterialPreviewImage redB;
+    ASSERT_TRUE(colorGraph.RenderPreview(settings, redA));
+    ASSERT_TRUE(colorGraph.RenderPreview(settings, redB));
+    EXPECT_TRUE(redA.Valid());
+    EXPECT_EQ(redA.rgba, redB.rgba);
+    MaterialPreviewImage afterRepair;
+    ASSERT_TRUE(texGraph.RenderPreview(settings, afterRepair));
+    EXPECT_TRUE(afterRepair.Valid());
+
+    ASSERT_TRUE(colorGraph.SetNodeValues(color, {0.0f, 1.0f, 0.0f, 1.0f}));
+    MaterialPreviewImage green;
+    ASSERT_TRUE(colorGraph.RenderPreview(settings, green));
+    EXPECT_NE(redA.rgba, green.rgba);
+
+    // 节点删除清理关联 Link；无效图恢复/替换失败关闭。
+    const uint32 colorLink =
+        FindMaterialInputLink(colorGraph.Graph(), cOut, 0)->id;
+    EXPECT_TRUE(colorGraph.RemoveLink(colorLink));
+    EXPECT_TRUE(colorGraph.RemoveNode(color));
+    EXPECT_TRUE(colorGraph.Graph().links.empty());
+    EXPECT_FALSE(colorGraph.RemoveNode(color));
+    std::vector<MaterialGraphIssue> issues;
+    Engine::MaterialGraph::MaterialGraph duplicateOutputs;
+    MaterialNode outA;
+    outA.id = 1;
+    outA.kind = MaterialNodeKind::Output;
+    MaterialNode outB = outA;
+    outB.id = 2;
+    duplicateOutputs.nodes = {outA, outB};
+    duplicateOutputs.nextNodeId = 3;
+    duplicateOutputs.nextLinkId = 1;
+    EXPECT_FALSE(texGraph.SetGraph(duplicateOutputs));
+    EXPECT_FALSE(texGraph.RemoveNode(9999));
 }
 
 }  // namespace
