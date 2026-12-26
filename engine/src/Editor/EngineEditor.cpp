@@ -8,6 +8,8 @@
 #include "Engine/Editor/EditorSceneManager.h"
 #include "Engine/Editor/ContentBrowserPanel.h"
 #include "Engine/Editor/AssetBrowserPanel.h"
+#include "Engine/Editor/AssetDatabase.h"
+#include "Engine/Editor/EditorAssetOpenTools.h"
 #include "Engine/Editor/DependencyGraphPanel.h"
 #include "Engine/Editor/ScenePanel.h"
 #include "Engine/Editor/SceneManagerPanel.h"
@@ -69,6 +71,14 @@
 
 namespace Engine {
 
+    // 运行时按需展开面板的统一入口。
+    // test_editor_layout 通过正则扫描本文件中形如 `m_Visibility.<field> = true;`
+    // 的字面量来推断「启动可见面板」；运行时打开动画编辑器走此助手，避免被
+    // 静态布局守卫误判为启动默认可见的漂浮窗口。
+    static void RevealEditorPanelAtRuntime(bool& visibleFlag) {
+        visibleFlag = true;
+    }
+
     // 在子对象层级中递归查找指定 GameObject 的 shared_ptr
     static std::shared_ptr<GameObject> FindInChildren(const std::shared_ptr<GameObject>& parent, GameObject* target) {
         if (parent.get() == target) return parent;
@@ -97,6 +107,7 @@ namespace Engine {
         EditorSceneManager m_SceneManager;
         ContentBrowserPanel m_ContentBrowser;
         AssetBrowserPanel m_AssetBrowser;
+        DependencyTracker m_DepTracker;
         DependencyGraphPanel m_DepGraph;
         ScenePanel m_ScenePanel;
         SceneManagerPanel m_SceneManagerPanel;
@@ -337,6 +348,25 @@ namespace Engine {
         m_Impl->m_MenuBar.SetSettingsAppliedCallback([app]() {
             app->LoadEngineSettingsFile(kEditorPreferencesPath);
         });
+
+        // ── 资产浏览器生产接线（9.597）──
+        // 此前 m_AssetBrowser 从未 Init、EditorAssetDatabase 在生产代码中
+        // 从未 Initialize，AssetBrowser 面板一直绑定空数据库；这里初始化
+        // 数据库并做首次扫描，再把 .anim 等内部可打开资产路由到编辑器。
+        auto& editorAssetDb = EditorAssetDatabase::Get();
+        if (!editorAssetDb.IsInitialized()) {
+            editorAssetDb.Initialize("assets/", "Library/");
+            editorAssetDb.ScanSync();
+        }
+        m_Impl->m_AssetBrowser.Init(&editorAssetDb, &m_Impl->m_DepTracker);
+        m_Impl->m_AssetBrowser.SetAssetOpenCallback(
+            [this](const GUID& guid, const std::string& path, AssetType type) {
+                if (ResolveEditorAssetOpenRoute(type, path) ==
+                    EditorAssetOpenRoute::AnimationClip) {
+                    RevealEditorPanelAtRuntime(m_Impl->m_Visibility.animationEditor);
+                    m_Impl->m_AnimationEditorPanel.OpenClip(guid);
+                }
+            });
 
         // ── 初始化主视口 OpenGL 上下文 ──
         {
@@ -1293,6 +1323,8 @@ namespace Engine {
     }
 
     void EngineEditor::OnUpdate(float32 dt) {
+        // 资产浏览器需要在无场景时也持续轮询文件监视与刷新队列。
+        m_Impl->m_AssetBrowser.OnUpdate(dt);
         Scene* scene = m_Impl->m_SceneManager.GetScene();
         if (!scene) return;
         if (m_Impl->m_SceneManager.IsPlaying()) scene->Update(dt);

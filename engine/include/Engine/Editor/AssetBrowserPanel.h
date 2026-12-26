@@ -72,6 +72,8 @@ namespace Engine {
         void SetAssetSelectCallback(AssetSelectCallback cb) { m_OnAssetSelect = std::move(cb); }
         using AssetDragCallback = std::function<void(const GUID& guid, const std::string& path)>;
         void SetAssetDragCallback(AssetDragCallback cb) { m_OnAssetDrag = std::move(cb); }
+        using AssetOpenCallback = std::function<void(const GUID& guid, const std::string& path, AssetType type)>;
+        void SetAssetOpenCallback(AssetOpenCallback cb) { m_OnAssetOpen = std::move(cb); }
 
         void NavigateTo(const std::string& virtualPath);
         void SelectAsset(const GUID& guid);
@@ -81,6 +83,12 @@ namespace Engine {
         /// Directories, blank physical paths, read-only mounts and entries
         /// without a registered callback fail closed with false.
         bool NotifyAssetDrag(const AssetBrowserEntry& entry);
+
+        /// Fires the registered AssetOpenCallback for an openable file entry.
+        /// Directories, invalid GUIDs, blank physical paths and entries without
+        /// a registered callback fail closed with false so callers can fall
+        /// back to the external handler.
+        bool NotifyAssetOpen(const AssetBrowserEntry& entry);
 
         enum class ViewMode : uint8_t { Grid, List, LargeIcon };
         ViewMode GetViewMode() const { return m_ViewMode; }
@@ -157,6 +165,7 @@ namespace Engine {
         SearchQuery ParseSearchQuery(const std::string& raw) const;
         bool MatchQuery(const AssetBrowserEntry& entry, const SearchQuery& query) const;
 
+        void OpenAssetEntry(const AssetBrowserEntry& entry);
         void OpenAssetExternally(const std::string& physicalPath);
         void RenameAsset(const AssetBrowserEntry& entry, const std::string& newName);
         void DuplicateAsset(const AssetBrowserEntry& entry);
@@ -198,6 +207,7 @@ namespace Engine {
         bool m_AssetDragNotified = false;
         AssetSelectCallback m_OnAssetSelect;
         AssetDragCallback m_OnAssetDrag;
+        AssetOpenCallback m_OnAssetOpen;
 
         // ── 资产验证 ──
         void ValidateAsset(const AssetBrowserEntry& entry);
