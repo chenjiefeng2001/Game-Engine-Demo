@@ -77,6 +77,7 @@ namespace Engine {
         float32 m_ScaleFactor = 1.1f;
         float32 m_SnapGrid = 0.0625f;
         float32 m_WeldTolerance = 0.001f;
+        float32 m_NormalizePadding = 0.0f;
         int32 m_SnapPixelsX = 1024;
         int32 m_SnapPixelsY = 1024;
 

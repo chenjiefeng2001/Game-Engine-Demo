@@ -2,6 +2,7 @@
 #include "Engine/Editor/ShaderGraph/ShaderNodes.h"
 #include "Engine/Editor/VFXGraph/VFXCompiler.h"
 #include "Engine/SceneHierarchyPanel.h"
+#include "Engine/Editor/AssetDatabase.h"
 #include "Engine/Editor/UndoSystem.h"
 #include "Engine/Core/GameObject/LightComponent.h"
 
@@ -2019,6 +2020,101 @@ TEST(EditorVFXGraph, VortexCollisionTrailAndLightBlocksRegister) {
     }
     EXPECT_TRUE(foundVortex);
     EXPECT_TRUE(foundCollision);
+}
+
+TEST(EditorAssetDatabase, DuplicatesAssetWithFreshGuidMetaAndFailClosed) {
+    using namespace Engine;
+    auto& db = EditorAssetDatabase::Get();
+    std::error_code ec;
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path(ec) /
+        ("engine_assetdb_" + GUID::Generate().ToString());
+    ASSERT_FALSE(ec);
+    const std::filesystem::path assets = root / "Assets";
+    const std::filesystem::path library = root / "Library";
+    std::filesystem::create_directories(assets, ec);
+    ASSERT_FALSE(ec);
+    const std::filesystem::path sourcePath = assets / "hero.png";
+    {
+        std::ofstream out(sourcePath, std::ios::binary);
+        out << "PNG-DATA";
+    }
+    db.Initialize(assets.string(), library.string());
+    db.ScanSync();
+    const GUID sourceGuid = db.GetGUID(sourcePath.string());
+    ASSERT_TRUE(sourceGuid.IsValid());
+    EXPECT_EQ(db.GetAssetType(sourceGuid), AssetType::Texture);
+
+    std::vector<std::pair<GUID, std::string>> imported;
+    AssetDatabaseCallbacks callbacks;
+    callbacks.onAssetImported = [&](const GUID& guid,
+                                    const std::string& path) {
+        imported.emplace_back(guid, path);
+    };
+    db.SetCallbacks(callbacks);
+    GUID duplicated;
+    ASSERT_TRUE(db.DuplicateAsset(sourceGuid, "hero_copy", duplicated));
+    EXPECT_TRUE(duplicated.IsValid());
+    EXPECT_NE(duplicated, sourceGuid);
+    const std::filesystem::path targetPath = assets / "hero_copy.png";
+    EXPECT_TRUE(std::filesystem::exists(targetPath));
+    EXPECT_TRUE(std::filesystem::exists(targetPath.string() + ".meta"));
+    auto readAll = [](const std::filesystem::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in),
+                           std::istreambuf_iterator<char>());
+    };
+    EXPECT_EQ(readAll(sourcePath), std::string("PNG-DATA"));
+    EXPECT_EQ(readAll(targetPath), std::string("PNG-DATA"));
+    const AssetMeta* meta = db.GetMeta(duplicated);
+    ASSERT_NE(meta, nullptr);
+    EXPECT_EQ(meta->guid, duplicated);
+    EXPECT_EQ(meta->type, AssetType::Texture);
+    EXPECT_EQ(meta->originalPath, targetPath.string());
+    EXPECT_EQ(meta->virtualPath, db.ToVirtualPath(targetPath.string()));
+    EXPECT_FALSE(meta->isDirectory);
+    EXPECT_EQ(meta->fileSize, 8);
+    EXPECT_EQ(db.GetGUID(targetPath.string()), duplicated);
+    EXPECT_EQ(db.GetGUIDByVirtual(meta->virtualPath), duplicated);
+    EXPECT_EQ(db.GetGUID(sourcePath.string()), sourceGuid);
+    ASSERT_EQ(imported.size(), 1u);
+    EXPECT_EQ(imported[0].first, duplicated);
+    EXPECT_EQ(imported[0].second, targetPath.string());
+
+    // A fresh scan reads the duplicated .meta and keeps its new GUID.
+    db.SetCallbacks({});
+    db.ScanSync();
+    EXPECT_EQ(db.GetGUID(targetPath.string()), duplicated);
+    EXPECT_EQ(db.GetGUID(sourcePath.string()), sourceGuid);
+    AssetMeta readBack;
+    ASSERT_TRUE(db.ReadMetaFile(targetPath.string() + ".meta", readBack));
+    EXPECT_EQ(readBack.guid, duplicated);
+
+    // Invalid inputs and collisions fail closed with out GUID untouched.
+    const GUID sentinel = GUID::Generate();
+    GUID out = sentinel;
+    EXPECT_FALSE(db.DuplicateAsset(sourceGuid, "hero_copy", out));
+    EXPECT_FALSE(db.DuplicateAsset(sourceGuid, "", out));
+    EXPECT_FALSE(db.DuplicateAsset(sourceGuid, "sub/dir", out));
+    EXPECT_FALSE(db.DuplicateAsset(sourceGuid, "..", out));
+    EXPECT_FALSE(db.DuplicateAsset(sourceGuid, "bad:name", out));
+    EXPECT_FALSE(db.DuplicateAsset(GUID{}, "other", out));
+    EXPECT_FALSE(db.DuplicateAsset(GUID::Generate(), "other", out));
+    EXPECT_EQ(out, sentinel);
+    EXPECT_FALSE(std::filesystem::exists(assets / "other.png"));
+    EXPECT_EQ(db.GetAllAssets().size(), 2u);
+
+    // Missing source file fails closed and removes nothing.
+    std::filesystem::remove(sourcePath, ec);
+    ASSERT_FALSE(ec);
+    EXPECT_FALSE(db.DuplicateAsset(sourceGuid, "hero_copy2", out));
+    EXPECT_EQ(out, sentinel);
+    EXPECT_FALSE(std::filesystem::exists(assets / "hero_copy2.png"));
+    EXPECT_EQ(db.GetAllAssets().size(), 2u);
+
+    db.SetCallbacks({});
+    std::filesystem::remove_all(root, ec);
+    EXPECT_FALSE(ec);
 }
 
 } // namespace

@@ -241,6 +241,41 @@ namespace Engine {
             [&](uint32, const Vec2&) { return center; });
     }
 
+    /// Fits unpinned affected vertices into [padding, 1-padding]^2 with a
+    /// uniform scale (aspect ratio preserved), centered on the shorter axis,
+    /// as one sparse undo step. Requires finite padding with
+    /// 2 * padding < 1, at least one non-degenerate axis and an actual change;
+    /// fail-closed otherwise (pinned vertices keep their coordinates).
+    inline bool NormalizeUvSelectionToTile(UvSelectionController& controller,
+                                           float32 padding = 0.0f) {
+        if (!std::isfinite(padding) || padding < 0.0f ||
+            2.0f * padding >= 1.0f)
+            return false;
+        std::vector<uint32> vertices;
+        if (!UvLayoutDetail::CollectUnpinned(controller, vertices))
+            return false;
+        const UvDocument& doc = controller.Document();
+        float32 minU = 0.0f, maxU = 0.0f, minV = 0.0f, maxV = 0.0f;
+        if (!UvLayoutDetail::Bounds(doc, vertices, minU, maxU, minV, maxV))
+            return false;
+        const float32 width = maxU - minU;
+        const float32 height = maxV - minV;
+        if (!std::isfinite(width) || !std::isfinite(height) ||
+            width <= 1e-8f || height <= 1e-8f)
+            return false;
+        const float32 inner = 1.0f - 2.0f * padding;
+        const float32 scale =
+            (std::min)(inner / width, inner / height);
+        if (!std::isfinite(scale) || scale <= 0.0f) return false;
+        const float32 offsetU = padding + (inner - width * scale) * 0.5f;
+        const float32 offsetV = padding + (inner - height * scale) * 0.5f;
+        return controller.ApplyTransformVertices(
+            [&](uint32, const Vec2& uv) {
+                return Vec2(offsetU + (uv.x - minU) * scale,
+                            offsetV + (uv.y - minV) * scale);
+            });
+    }
+
     /// Welds unpinned affected vertices whose UV distance is at most
     /// @p tolerance: vertices connected by pairwise distances <= tolerance
     /// form one cluster (deterministic ascending-index union) and move to the

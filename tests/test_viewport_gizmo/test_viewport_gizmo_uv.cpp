@@ -2038,4 +2038,116 @@ TEST(EditorUvDocument, ChannelCopySwapClearAndStateWrappers) {
     EXPECT_FALSE(emptyState.ClearChannel(0));
 }
 
+TEST(EditorUvLayoutTools, NormalizesSelectionToTileWithPaddingPinnedAndUndo) {
+    using namespace Engine;
+    UvDocument doc;
+    doc.channel = 0;
+    doc.uvs = {Vec2(2.0f, 4.0f),   Vec2(6.0f, 4.0f),
+               Vec2(2.0f, 6.0f),   Vec2(6.0f, 6.0f),
+               Vec2(30.0f, 30.0f), Vec2(32.0f, 30.0f)};
+    doc.triangles = {0, 1, 2, 2, 1, 3, 4, 5, 0};
+    UvSelectionController controller(doc);
+    ASSERT_TRUE(controller.SetMode(UvSelectionMode::Vertex));
+    ASSERT_TRUE(controller.SelectVertices({0, 1, 2, 3}));
+    const auto original = doc.uvs;
+    EXPECT_FALSE(NormalizeUvSelectionToTile(controller, -0.1f));
+    EXPECT_FALSE(NormalizeUvSelectionToTile(controller, 0.5f));
+    EXPECT_FALSE(NormalizeUvSelectionToTile(
+        controller, std::numeric_limits<float32>::quiet_NaN()));
+    EXPECT_FALSE(NormalizeUvSelectionToTile(
+        controller, std::numeric_limits<float32>::infinity()));
+    EXPECT_EQ(doc.uvs, original);
+    EXPECT_FALSE(controller.CanUndo());
+
+    ASSERT_TRUE(NormalizeUvSelectionToTile(controller, 0.1f));
+    // U is the longer axis: spans [0.1, 0.9]. V keeps the 2:1 aspect:
+    // height 0.4 centered in the tile -> [0.3, 0.7]. Other island untouched.
+    EXPECT_NEAR(doc.uvs[0].x, 0.1f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[0].y, 0.3f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[1].x, 0.9f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[1].y, 0.3f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[2].x, 0.1f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[2].y, 0.7f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[3].x, 0.9f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[3].y, 0.7f, 1e-5f);
+    EXPECT_EQ(doc.uvs[4], original[4]);
+    EXPECT_EQ(doc.uvs[5], original[5]);
+    ASSERT_TRUE(controller.CanUndo());
+    ASSERT_TRUE(controller.Undo());
+    EXPECT_EQ(doc.uvs, original);
+
+    // Pinned vertex is excluded from bounds and stays fixed.
+    ASSERT_TRUE(controller.SelectVertices({0}));
+    ASSERT_TRUE(controller.PinSelectedVertices());
+    ASSERT_TRUE(controller.SelectVertices({0, 1, 2, 3}));
+    ASSERT_TRUE(NormalizeUvSelectionToTile(controller, 0.0f));
+    EXPECT_EQ(doc.uvs[0], original[0]);
+    EXPECT_NEAR(doc.uvs[1].x, 1.0f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[1].y, 0.25f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[2].x, 0.0f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[2].y, 0.75f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[3].x, 1.0f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[3].y, 0.75f, 1e-5f);
+
+    // Pinned-only selection rejects without touching document/history.
+    ASSERT_TRUE(controller.SelectVertices({0}));
+    const auto pinnedDoc = doc.uvs;
+    EXPECT_FALSE(NormalizeUvSelectionToTile(controller, 0.0f));
+    EXPECT_EQ(doc.uvs, pinnedDoc);
+
+    // Degenerate selection rejects and leaves history untouched.
+    UvDocument degenerate;
+    degenerate.uvs = {Vec2(1.0f, 1.0f), Vec2(1.0f, 1.0f),
+                      Vec2(1.0f, 1.0f)};
+    degenerate.triangles = {0, 1, 2};
+    UvSelectionController degenerateController(degenerate);
+    ASSERT_TRUE(degenerateController.SetMode(UvSelectionMode::Vertex));
+    ASSERT_TRUE(degenerateController.SelectVertices({0, 1, 2}));
+    EXPECT_FALSE(NormalizeUvSelectionToTile(degenerateController, 0.0f));
+    EXPECT_FALSE(degenerateController.CanUndo());
+
+    // Already exact [0,1] bounds with no padding is a no-change rejection.
+    UvDocument clean;
+    clean.uvs = {Vec2(0.0f, 0.0f), Vec2(1.0f, 0.0f), Vec2(0.0f, 1.0f)};
+    clean.triangles = {0, 1, 2};
+    UvSelectionController cleanController(clean);
+    ASSERT_TRUE(cleanController.SetMode(UvSelectionMode::Vertex));
+    ASSERT_TRUE(cleanController.SelectVertices({0, 1, 2}));
+    EXPECT_FALSE(NormalizeUvSelectionToTile(cleanController, 0.0f));
+    EXPECT_FALSE(cleanController.CanUndo());
+
+    // State wrapper writes through to the bound mesh as one undo step.
+    std::vector<Vertex3D> vertices(4);
+    vertices[0].position = Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Vec3(0.0f, 1.0f, 0.0f);
+    vertices[3].position = Vec3(1.0f, 1.0f, 0.0f);
+    vertices[0].texCoord = Vec2(0.2f, 0.5f);
+    vertices[1].texCoord = Vec2(0.6f, 0.5f);
+    vertices[2].texCoord = Vec2(0.2f, 0.9f);
+    vertices[3].texCoord = Vec2(0.6f, 0.9f);
+    auto mesh = std::make_shared<Mesh>(
+        vertices, std::vector<uint32>{0, 1, 2, 1, 2, 3});
+    UvEditorState state;
+    ASSERT_TRUE(state.BindTarget(mesh, "NormQuad", 0));
+    ASSERT_TRUE(state.SetSelectionMode(UvSelectionMode::Vertex));
+    ASSERT_TRUE(state.SelectAll());
+    const uint64 beforeHash = mesh->GetContentHash();
+    const auto beforeUvs = state.Document().uvs;
+    EXPECT_FALSE(state.NormalizeSelectionToTile(0.5f));
+    EXPECT_EQ(state.Document().uvs, beforeUvs);
+    EXPECT_EQ(mesh->GetContentHash(), beforeHash);
+    ASSERT_TRUE(state.NormalizeSelectionToTile(0.1f));
+    EXPECT_NEAR(state.Document().uvs[0].x, 0.1f, 1e-5f);
+    EXPECT_NEAR(state.Document().uvs[0].y, 0.1f, 1e-5f);
+    EXPECT_NEAR(state.Document().uvs[3].x, 0.9f, 1e-5f);
+    EXPECT_NEAR(state.Document().uvs[3].y, 0.9f, 1e-5f);
+    EXPECT_NEAR(mesh->GetVertices()[0].texCoord.x, 0.1f, 1e-5f);
+    EXPECT_NEAR(mesh->GetVertices()[3].texCoord.y, 0.9f, 1e-5f);
+    EXPECT_NE(mesh->GetContentHash(), beforeHash);
+    ASSERT_TRUE(state.Undo());
+    EXPECT_EQ(state.Document().uvs, beforeUvs);
+    EXPECT_EQ(mesh->GetContentHash(), beforeHash);
+}
+
 } // namespace

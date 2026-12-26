@@ -693,6 +693,19 @@ cmake --build build --target AudioPhysicsSandbox
 
 - 测试：`test_viewport_gizmo` 新增 2 个测试（`SceneHierarchyPanel.DuplicatesSubtreeTransformComponentsAndUndo`、`MaterialGraphCompiler.EvaluatesMinMaxAndAppendNodes`），总数 324→326；326/326 通过。
 
+#### 新一轮审计对齐（9.566）
+
+审计发现资产浏览器右键菜单缺少资产复制能力，`AssetBrowserPanel::SelectAsset` 仅有声明未实现；UV 编辑器缺少将任意选区归一化到 0–1 平铺空间的布局工具：
+
+| 组件 | 说明 |
+|------|------|
+| `Editor/AssetDatabase.h/.cpp` · `DuplicateAsset(sourceGuid, newStem, outNewGuid)` | 在原文件同目录复制资产并生成新 GUID：复制源文件内容、沿用扩展名与导入设置写出新 `.meta`、更新 GUID/路径/虚拟路径映射后释放锁再触发 `onAssetImported`；初始化为空/非法 GUID/目录/空名或含路径分隔符与非法字符/目标已存在/源文件缺失/写入失败均 Fail-Closed 不改数据库且不修改 `outNewGuid` |
+| `Editor/AssetBrowserPanel.h/.cpp` · 复制菜单与 `SelectAsset` | 资产右键菜单新增 `Duplicate`（自动选择 `_Copy`/`_CopyN` 不冲突文件名，成功后重新扫描并选中新 GUID）；实现 `SelectAsset(guid)` 设置选中项/索引并回调 `onAssetSelect`（未在当前列表时经数据库解析路径） |
+| `EditorUvLayoutTools.h` · `NormalizeUvSelectionToTile(controller, padding)` | 未固定选中顶点按宽高比等比缩放并适配到 `[padding, 1-padding]²`，长轴贴边、短轴居中；要求有限且 `0 <= padding < 0.5`、两轴非退化且有实际变化，Fail-Closed 不改文档/撤销历史，固定顶点不参与边界且保持不动，单步稀疏撤销 |
+| `EditorUvEditorState.h` / `UvEditorPanel.h/.cpp` | `NormalizeSelectionToTile(padding)` 包装并写回绑定网格通道；面板 Layout 栏新增 `Norm Pad` 输入与 `Normalize 0-1` 按钮及状态提示 |
+
+- 测试：`test_viewport_gizmo` 新增 2 个测试（`EditorAssetDatabase.DuplicatesAssetWithFreshGuidMetaAndFailClosed`、`EditorUvLayoutTools.NormalizesSelectionToTileWithPaddingPinnedAndUndo`），总数 326→328；328/328 通过。
+
 #### 网格编辑增强（9.445–9.544 对象级延伸）
 
 | 组件 | 说明 |
@@ -767,9 +780,9 @@ cmake --build build --target AudioPhysicsSandbox
 | `EditorUvSelection.h` | UV 元素选择（顶点/边/面）、框选、`GrowSelection`/`ShrinkSelection`（顶点按边邻接、边按共享顶点、面按共享边逐级扩展/收缩；岛模式拒绝、空选择/无变化/收缩为空拒绝且保持选择）、扩展/反选与命中测试、`SelectOverlapping(additive)`/`SelectDegenerate(additive)`（UV 面两两交叠面积 > 1e-7 / UV 面积 <= 1e-10 退化面，按当前模式映射到面/顶点/边/岛；无命中或无效文档 Fail-Closed 保持选区，支持 additive 追加） |
 | `EditorUvUnwrap.h` | 平面/盒/柱投影、`ProjectSphericalUvDocument`（U=经度 atan2 归一 0..1、V=纬度 asin(轴向/全半径) 0..1， tileSize 缩放与 vOffset 偏移，原点退化安全）、展开、`AverageUvIslandScale`（按场景面积加权平均纹理密度围绕各岛 UV 包围盒中心缩放所有岛，保持岛中心位置；非法/退化面积/非有限值 Fail-Closed）、打包与岛处理（`PackUvIslands` 可选 `allowRotation` 将高于宽的岛旋转 90° 排布，密度/间距保持；非法参数 Fail-Closed） |
 | `EditorUvDiagnostics.h` | 翻转/重叠/退化等诊断指标与热力图 |
-| `EditorUvEditorState.h` | 选择/变换/固定/稀疏撤销、`GrowSelection`/`ShrinkSelection` 包装、`ProjectSpherical` 整文档应用与写回、网格选择同步与写回、`AverageIslandScale` 整文档应用、`SelectUvOverlaps`/`SelectUvDegenerate` 问题选择包装、`WeldSelectionUv(tolerance)`/`MergeSelectionUvAtCenter()` 合并并单步写回绑定通道与网格、`CopyChannelTo(target)`/`SwapChannelWith(other)`/`ClearChannel(channel)`（拷贝当前文档到目标通道、交换并重载活动通道保留模式、清通道；校验失败不改网格，成功更新同步哈希）、`Pack(padding, allowRotation)` 透传旋转选项 |
-| `EditorUvLayoutTools.h` | 布局工具：对齐、分布、拉直、翻转、90° 旋转、`WeldUvSelectionByDistance(controller, tolerance)`（未固定选中顶点按距离 <= tolerance 确定性并查集聚类至双精度簇均值，单步稀疏撤销）与 `MergeUvSelectionAtCenter`（移至未固定顶点质心）；少于 2 个未固定顶点/非法 tolerance/无变化 Fail-Closed 不改文档或历史，固定顶点保持固定 |
-| `UvEditorPanel.h/.cpp` | 可停靠 UV 面板：工具栏（含 Planar/Box/Cylindrical/Sphere 投影、Avg Scale、More/Less）、画布、框选/拖拽、棋盘格/热力叠加、属性与诊断栏、Layout 栏 `Weld Tolerance` 输入与 `Weld Selected`/`Merge at Center` 按钮、Diagnostics 栏 `Select Overlaps`/`Select Degenerate` 按钮、Target 栏 Channel Tools（目标通道下拉 + `Copy To`/`Swap With`/`Clear Channel` 按钮）、Pack 行 `Rotate Islands` 复选框 |
+| `EditorUvEditorState.h` | 选择/变换/固定/稀疏撤销、`GrowSelection`/`ShrinkSelection` 包装、`ProjectSpherical` 整文档应用与写回、网格选择同步与写回、`AverageIslandScale` 整文档应用、`SelectUvOverlaps`/`SelectUvDegenerate` 问题选择包装、`WeldSelectionUv(tolerance)`/`MergeSelectionUvAtCenter()` 合并并单步写回绑定通道与网格、`CopyChannelTo(target)`/`SwapChannelWith(other)`/`ClearChannel(channel)`（拷贝当前文档到目标通道、交换并重载活动通道保留模式、清通道；校验失败不改网格，成功更新同步哈希）、`Pack(padding, allowRotation)` 透传旋转选项、`NormalizeSelectionToTile(padding)`（归一化选区并单步写回绑定网格通道） |
+| `EditorUvLayoutTools.h` | 布局工具：对齐、分布、拉直、翻转、90° 旋转、`WeldUvSelectionByDistance(controller, tolerance)`（未固定选中顶点按距离 <= tolerance 确定性并查集聚类至双精度簇均值，单步稀疏撤销）与 `MergeUvSelectionAtCenter`（移至未固定顶点质心）；少于 2 个未固定顶点/非法 tolerance/无变化 Fail-Closed 不改文档或历史，固定顶点保持固定、`NormalizeUvSelectionToTile(controller, padding)`（未固定选中顶点保持宽高比等比适配 `[padding, 1-padding]²` 且短轴居中；非法 padding/退化/无变化 Fail-Closed 不改文档或历史，固定顶点保持固定并排除出边界，单步稀疏撤销） |
+| `UvEditorPanel.h/.cpp` | 可停靠 UV 面板：工具栏（含 Planar/Box/Cylindrical/Sphere 投影、Avg Scale、More/Less）、画布、框选/拖拽、棋盘格/热力叠加、属性与诊断栏、Layout 栏 `Weld Tolerance` 输入与 `Weld Selected`/`Merge at Center` 按钮、Diagnostics 栏 `Select Overlaps`/`Select Degenerate` 按钮、Target 栏 Channel Tools（目标通道下拉 + `Copy To`/`Swap With`/`Clear Channel` 按钮）、Pack 行 `Rotate Islands` 复选框、Layout 栏 `Norm Pad` 输入与 `Normalize 0-1` 按钮 |
 
 #### 材质节点图（M2，9.413–9.419）
 
@@ -1008,13 +1021,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.565）
+### Native / DCC 编辑器验证（本地 Debug，9.566）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **326/326** 通过（覆盖共享基础层、层级面板子树复制保留变换/组件与撤销、材质图 Min/Max/Append、时间线播放事件回调、ShaderGraph Reroute/Custom HLSL/Subgraph 与持久化、按材质选面纯函数、材质图 ComponentMask/Swizzle、标准视图清除 Roll、UV Pack 旋转岛、雕刻 Symmetrize、比例编辑 Connected Only、VFX 编译输出 Block 属性与 Spawn/Output 上下文、蒙皮全量权重归一化、网格边吸附、VFX 全类别 Block 注册与生成、网格 Recalculate Outside 与内部面清理、相机书签全状态恢复、UV 通道拷贝/交换/清空、岛平均缩放/球面投影、More/Less 与重叠/退化/合并选择、材质图含 Fresnel/Checker/Abs/Saturate/Step、雕刻遮罩 Grow/Shrink、VFX Vortex/Collision/Trail/Light 块编译与 JSON 往返、ShaderGraph Vector4/Gradient/TexelSize 与 Clone 默认值保留、时间线含关键帧/标记跳转/播放子区间/自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **328/328** 通过（覆盖共享基础层、资产数据库复制与 UV 选区归一化、层级面板子树复制保留变换/组件与撤销、材质图 Min/Max/Append、时间线播放事件回调、ShaderGraph Reroute/Custom HLSL/Subgraph 与持久化、按材质选面纯函数、材质图 ComponentMask/Swizzle、标准视图清除 Roll、UV Pack 旋转岛、雕刻 Symmetrize、比例编辑 Connected Only、VFX 编译输出 Block 属性与 Spawn/Output 上下文、蒙皮全量权重归一化、网格边吸附、VFX 全类别 Block 注册与生成、网格 Recalculate Outside 与内部面清理、相机书签全状态恢复、UV 通道拷贝/交换/清空、岛平均缩放/球面投影、More/Less 与重叠/退化/合并选择、材质图含 Fresnel/Checker/Abs/Saturate/Step、雕刻遮罩 Grow/Shrink、VFX Vortex/Collision/Trail/Light 块编译与 JSON 往返、ShaderGraph Vector4/Gradient/TexelSize 与 Clone 默认值保留、时间线含关键帧/标记跳转/播放子区间/自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过（9.545 编译优化 + 9.546 头文件依赖收敛：全部 32 测试目标 / 36 sandbox 目标构建通过；`Scene.h`/`Config.h`/`UndoSystem.h`/`Prefab*`/`SceneSerializerV1.h`/`EngineEditor.h` 等公共头不再包含 `nlohmann/json.hpp`，`ViewportPanel.h` 已前置声明并移出网格辅助头） |

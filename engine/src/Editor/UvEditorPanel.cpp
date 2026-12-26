@@ -1020,6 +1020,12 @@ void UvEditorPanel::DrawSidePanel() {
             layoutButton("", m_State.MergeSelectionUvAtCenter(),
                          "Merged selection at center.",
                          "Merge requires 2+ unpinned vertices.");
+        ImGui::InputFloat("Norm Pad", &m_NormalizePadding, 0.01f, 0.05f,
+                          "%.3f");
+        if (ImGui::Button("Normalize 0-1"))
+            layoutButton("", m_State.NormalizeSelectionToTile(m_NormalizePadding),
+                         "Selection normalized to tile.",
+                         "Normalize requires non-degenerate unpinned selection.");
     }
 
     if (ImGui::CollapsingHeader("Metrics",

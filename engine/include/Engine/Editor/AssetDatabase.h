@@ -89,6 +89,15 @@ namespace Engine {
 
         // ── 导入管理 ──
         bool Reimport(const GUID& guid);
+        /// Duplicates the source file asset next to the original using
+        /// @p newStem (without extension) and a fresh GUID/meta file carrying
+        /// over import settings; updates GUID/path/virtual-path maps and
+        /// invokes onAssetImported after releasing the database lock.
+        /// Rejects invalid sources, directories, empty/unsafe names, existing
+        /// targets or IO failures without modifying the database and leaves
+        /// @p outNewGuid untouched on failure.
+        bool DuplicateAsset(const GUID& sourceGuid, const std::string& newStem,
+                            GUID& outNewGuid);
 
         // ── 虚拟路径管理 ──
         bool SetVirtualPath(const GUID& guid, const std::string& newVirtualPath);

@@ -460,6 +460,12 @@ namespace Engine {
                 RotateUvSelection90(m_Controller, quarterTurns));
         }
 
+        bool NormalizeSelectionToTile(float32 padding = 0.0f) {
+            if (!HasDocument()) return false;
+            return CommitSelectionEdit(
+                NormalizeUvSelectionToTile(m_Controller, padding));
+        }
+
         bool PinSelection() {
             if (!HasDocument()) return false;
             return m_Controller.PinSelectedVertices();
