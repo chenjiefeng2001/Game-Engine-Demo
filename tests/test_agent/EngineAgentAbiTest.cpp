@@ -7,6 +7,7 @@
 #include "engine_agent/AgentBranchSandbox.h"
 #include "engine_agent/AgentDiffSummary.h"
 #include "engine_agent/AgentTrace.h"
+#include "engine_agent/AgentSpatialOracle.h"
 #include "engine_agent/capi.h"
 #include "Engine/Editor/UndoSystem.h"
 
@@ -1696,6 +1697,206 @@ TEST(EngineAgentCapi, TraceExportAndOfflineStepperReplay) {
               ENGINE_AGENT_ERR_INVALID_HANDLE);
     EXPECT_EQ(EngineAgent_ExportTraceJsonl(session, jsonl, sizeof(jsonl)),
               ENGINE_AGENT_ERR_INVALID_HANDLE);
+}
+
+TEST(EngineAgentSpatialOracle, QueriesAreDeterministicAndFailClosed) {
+    using Engine::Vec3;
+
+    AgentAabb a;
+    a.min = Vec3(0.0f, 0.0f, 0.0f);
+    a.max = Vec3(2.0f, 2.0f, 2.0f);
+    AgentAabb b;
+    b.min = Vec3(1.0f, 1.0f, 1.0f);
+    b.max = Vec3(3.0f, 3.0f, 3.0f);
+    EXPECT_TRUE(IsValidAgentAabb(a));
+    AgentAabb inverted = a;
+    inverted.min.x = 3.0f;
+    EXPECT_FALSE(IsValidAgentAabb(inverted));
+
+    Vec3 normal;
+    float depth = 0.0f;
+    EXPECT_TRUE(ComputeAgentAabbPenetration(a, b, normal, depth));
+    EXPECT_FLOAT_EQ(depth, 1.0f);
+    EXPECT_FLOAT_EQ(normal.x, 1.0f);
+    EXPECT_FLOAT_EQ(normal.y, 0.0f);
+    AgentAabb touching;
+    touching.min = Vec3(2.0f, 0.0f, 0.0f);
+    touching.max = Vec3(3.0f, 2.0f, 2.0f);
+    EXPECT_FALSE(ComputeAgentAabbPenetration(a, touching, normal, depth));
+    EXPECT_FALSE(ComputeAgentAabbPenetration(a, inverted, normal, depth));
+    EXPECT_FALSE(ComputeAgentAabbPenetration(
+        a, AgentAabb{Vec3(0, 0, 0), Vec3(std::numeric_limits<float>::quiet_NaN(), 1, 1)},
+        normal, depth));
+
+    // Ray/AABB slab: entering face normal, inside origin, miss, invalid inputs.
+    const Vec3 origin(-5.0f, 0.0f, 0.0f);
+    float t = 0.0f;
+    Vec3 hitNormal;
+    ASSERT_TRUE(IntersectAgentRayAabb(
+        origin, Vec3(1.0f, 0.0f, 0.0f),
+        AgentAabb{Vec3(-1, -1, -1), Vec3(1, 1, 1)}, 100.0f, t, hitNormal));
+    EXPECT_FLOAT_EQ(t, 4.0f);
+    EXPECT_FLOAT_EQ(hitNormal.x, -1.0f);
+    EXPECT_FLOAT_EQ(hitNormal.y, 0.0f);
+    ASSERT_TRUE(IntersectAgentRayAabb(
+        Vec3(0.0f, 0.0f, 0.0f), Vec3(0.0f, 1.0f, 0.0f),
+        AgentAabb{Vec3(-1, -1, -1), Vec3(1, 1, 1)}, 10.0f, t, hitNormal));
+    EXPECT_FLOAT_EQ(t, 0.0f);
+    EXPECT_FALSE(IntersectAgentRayAabb(
+        origin, Vec3(1.0f, 0.0f, 0.0f),
+        AgentAabb{Vec3(-1, -1, -1), Vec3(1, 1, 1)}, 3.0f, t, hitNormal));
+    EXPECT_FALSE(IntersectAgentRayAabb(
+        origin, Vec3(0.0f, 0.0f, 0.0f),
+        AgentAabb{Vec3(-1, -1, -1), Vec3(1, 1, 1)}, 10.0f, t, hitNormal));
+    EXPECT_FALSE(IntersectAgentRayAabb(
+        origin, Vec3(1.0f, 0.0f, 0.0f),
+        AgentAabb{Vec3(-1, -1, -1), Vec3(1, 1, 1)}, -1.0f, t, hitNormal));
+
+    std::vector<AgentSpatialEntity> rayEntities = {
+        {10u, AgentAabb{Vec3(-0.5f, -1.0f, -1.0f), Vec3(0.5f, 1.0f, 1.0f)}},
+        {5u, AgentAabb{Vec3(-2.0f, -1.0f, -1.0f), Vec3(-1.5f, 1.0f, 1.0f)}},
+        {7u, AgentAabb{Vec3(-2.0f, 5.0f, -1.0f), Vec3(2.0f, 6.0f, 1.0f)}},
+    };
+    std::vector<AgentRaycastHit> hits;
+    ASSERT_TRUE(BatchRaycastAgentAabbs(origin, Vec3(1.0f, 0.0f, 0.0f),
+                                       rayEntities, 100.0f, hits));
+    ASSERT_EQ(hits.size(), 2u);
+    EXPECT_EQ(hits[0].id, 5u);
+    EXPECT_FLOAT_EQ(hits[0].distance, 3.0f);
+    EXPECT_EQ(hits[1].id, 10u);
+    EXPECT_FLOAT_EQ(hits[1].distance, 4.5f);
+    EXPECT_FLOAT_EQ(hits[1].point.x, -0.5f);
+    std::vector<AgentRaycastHit> sentinelHits = hits;
+    std::vector<AgentSpatialEntity> duplicateIds = rayEntities;
+    duplicateIds.push_back(rayEntities[0]);
+    EXPECT_FALSE(BatchRaycastAgentAabbs(origin, Vec3(1.0f, 0.0f, 0.0f),
+                                        duplicateIds, 100.0f, sentinelHits));
+    EXPECT_EQ(sentinelHits.size(), 2u);
+
+    std::vector<AgentSpatialEntity> overlapEntities = {
+        {1u, a},
+        {2u, b},
+        {3u, AgentAabb{Vec3(5.0f, 5.0f, 5.0f), Vec3(6.0f, 6.0f, 6.0f)}},
+    };
+    std::vector<AgentAabbPair> pairs;
+    ASSERT_TRUE(FindAgentAabbOverlaps(overlapEntities, pairs));
+    ASSERT_EQ(pairs.size(), 1u);
+    EXPECT_EQ(pairs[0].a, 1u);
+    EXPECT_EQ(pairs[0].b, 2u);
+    std::vector<AgentAabbPenetration> penetrations;
+    ASSERT_TRUE(FindAgentAabbPenetrations(overlapEntities, penetrations));
+    ASSERT_EQ(penetrations.size(), 1u);
+    EXPECT_EQ(penetrations[0].a, 1u);
+    EXPECT_EQ(penetrations[0].b, 2u);
+    EXPECT_FLOAT_EQ(penetrations[0].depth, 1.0f);
+    EXPECT_FLOAT_EQ(penetrations[0].normal.x, 1.0f);
+
+    // Floating/support query.
+    std::vector<AgentSpatialEntity> supportEntities = {
+        {1u, AgentAabb{Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 1.0f, 1.0f)}},
+        {2u, AgentAabb{Vec3(3.0f, 2.0f, 0.0f), Vec3(4.0f, 3.0f, 1.0f)}},
+        {3u, AgentAabb{Vec3(0.5f, 1.0f, 0.0f), Vec3(1.5f, 2.0f, 1.0f)}},
+        {4u, AgentAabb{Vec3(2.0f, 2.0f, 0.0f), Vec3(3.0f, 3.0f, 1.0f)}},
+    };
+    std::vector<uint64_t> floating;
+    ASSERT_TRUE(FindFloatingAgentAabbs(supportEntities, 0.0f, 0.01f, floating));
+    ASSERT_EQ(floating.size(), 2u);
+    EXPECT_EQ(floating[0], 2u);
+    EXPECT_EQ(floating[1], 4u);
+    EXPECT_TRUE(IsAgentAabbSupported(supportEntities[1].bounds, 2u,
+                                     supportEntities, 0.0f, 0.01f) == false);
+    EXPECT_TRUE(IsAgentAabbSupported(supportEntities[2].bounds, 3u,
+                                     supportEntities, 0.0f, 0.01f));
+    EXPECT_FALSE(IsAgentAabbSupported(supportEntities[0].bounds, 0u,
+                                      supportEntities, 0.0f, -1.0f));
+
+    // Relative classification.
+    AgentRelativeRelation relation = AgentRelativeRelation::Disjoint;
+    AgentAabb insideRef{Vec3(0, 0, 0), Vec3(10, 10, 10)};
+    AgentAabb insideSub{Vec3(2, 2, 2), Vec3(4, 4, 4)};
+    ASSERT_TRUE(ClassifyAgentRelativeRelation(
+        insideSub, insideRef, Vec3(0, 0, 1), relation));
+    EXPECT_EQ(relation, AgentRelativeRelation::Inside);
+    ASSERT_TRUE(ClassifyAgentRelativeRelation(
+        a, b, Vec3(0, 0, 1), relation));
+    EXPECT_EQ(relation, AgentRelativeRelation::Overlapping);
+    ASSERT_TRUE(ClassifyAgentRelativeRelation(
+        AgentAabb{Vec3(0, 5, 0), Vec3(1, 6, 1)},
+        AgentAabb{Vec3(0, 0, 0), Vec3(1, 1, 1)}, Vec3(0, 0, 1), relation));
+    EXPECT_EQ(relation, AgentRelativeRelation::Above);
+    ASSERT_TRUE(ClassifyAgentRelativeRelation(
+        AgentAabb{Vec3(0, -6, 0), Vec3(1, -5, 1)},
+        AgentAabb{Vec3(0, 0, 0), Vec3(1, 1, 1)}, Vec3(0, 0, 1), relation));
+    EXPECT_EQ(relation, AgentRelativeRelation::Below);
+    ASSERT_TRUE(ClassifyAgentRelativeRelation(
+        AgentAabb{Vec3(5, 0, 0), Vec3(6, 1, 1)},
+        AgentAabb{Vec3(0, 0, 0), Vec3(1, 1, 1)}, Vec3(0, 0, 1), relation));
+    EXPECT_EQ(relation, AgentRelativeRelation::Right);
+    ASSERT_TRUE(ClassifyAgentRelativeRelation(
+        AgentAabb{Vec3(5, 0, 0), Vec3(6, 1, 1)},
+        AgentAabb{Vec3(0, 0, 0), Vec3(1, 1, 1)}, Vec3(1, 0, 0), relation));
+    EXPECT_EQ(relation, AgentRelativeRelation::InFront);
+    ASSERT_TRUE(ClassifyAgentRelativeRelation(
+        AgentAabb{Vec3(-6, 0, 0), Vec3(-5, 1, 1)},
+        AgentAabb{Vec3(0, 0, 0), Vec3(1, 1, 1)}, Vec3(1, 0, 0), relation));
+    EXPECT_EQ(relation, AgentRelativeRelation::Behind);
+    EXPECT_FALSE(ClassifyAgentRelativeRelation(
+        inverted, a, Vec3(0, 0, 1), relation));
+
+    // Frustum visibility from column-major OpenGL view-projection matrix.
+    const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0,
+                                0, 0, 1, 0, 0, 0, 0, 1};
+    AgentFrustum frustum;
+    ASSERT_TRUE(BuildAgentFrustumFromViewProjection(identity, frustum));
+    EXPECT_TRUE(IsAgentAabbInFrustum(
+        AgentAabb{Vec3(-0.5f, -0.5f, -0.5f), Vec3(0.5f, 0.5f, 0.5f)},
+        frustum));
+    EXPECT_FALSE(IsAgentAabbInFrustum(
+        AgentAabb{Vec3(2, 2, 2), Vec3(3, 3, 3)}, frustum));
+    std::vector<AgentSpatialEntity> frustumEntities = {
+        {7u, AgentAabb{Vec3(-0.2f, -0.2f, -0.2f), Vec3(0.2f, 0.2f, 0.2f)}},
+        {3u, AgentAabb{Vec3(-0.8f, -0.8f, -0.8f), Vec3(-0.4f, -0.4f, -0.4f)}},
+        {9u, AgentAabb{Vec3(4, 4, 4), Vec3(5, 5, 5)}},
+    };
+    std::vector<uint64_t> visibleIds;
+    ASSERT_TRUE(FindAgentAabbsInFrustum(frustumEntities, frustum, visibleIds));
+    ASSERT_EQ(visibleIds.size(), 2u);
+    EXPECT_EQ(visibleIds[0], 3u);
+    EXPECT_EQ(visibleIds[1], 7u);
+    EXPECT_FALSE(BuildAgentFrustumFromViewProjection(nullptr, frustum));
+    const float nanMatrix[16] = {std::numeric_limits<float>::quiet_NaN()};
+    EXPECT_FALSE(BuildAgentFrustumFromViewProjection(nanMatrix, frustum));
+
+    // Occlusion query: nearest occluder wins; beyond target ignored.
+    const Vec3 observer(-10.0f, 0.0f, 0.0f);
+    const AgentAabb target{Vec3(4, -1, -1), Vec3(6, 1, 1)};
+    std::vector<AgentSpatialEntity> occluders = {
+        {4u, AgentAabb{Vec3(0, -1, -1), Vec3(1, 1, 1)}},
+        {2u, AgentAabb{Vec3(-9, -0.5f, -0.5f), Vec3(-8.5f, 0.5f, 0.5f)}},
+    };
+    bool occluded = false;
+    uint64_t occluderId = 0;
+    float occluderDistance = 0.0f;
+    ASSERT_TRUE(QueryAgentAabbOcclusion(observer, target, occluders, occluded,
+                                        &occluderId, &occluderDistance));
+    EXPECT_TRUE(occluded);
+    EXPECT_EQ(occluderId, 2u);
+    EXPECT_GT(occluderDistance, 0.0f);
+    std::vector<AgentSpatialEntity> behindTarget = {
+        {6u, AgentAabb{Vec3(8, -1, -1), Vec3(9, 1, 1)}},
+    };
+    ASSERT_TRUE(QueryAgentAabbOcclusion(observer, target, behindTarget,
+                                        occluded, &occluderId));
+    EXPECT_FALSE(occluded);
+    EXPECT_EQ(occluderId, 0u);
+    ASSERT_TRUE(QueryAgentAabbOcclusion(target.Center(), target, occluders,
+                                        occluded, &occluderId));
+    EXPECT_FALSE(occluded);
+    EXPECT_FALSE(QueryAgentAabbOcclusion(
+        Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0), target,
+        occluders, occluded));
+    EXPECT_FALSE(QueryAgentAabbOcclusion(observer, inverted, occluders,
+                                        occluded));
 }
 
 }  // namespace
