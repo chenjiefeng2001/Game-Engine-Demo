@@ -250,14 +250,56 @@ static_assert(offsetof(EngineAgentHealthIssueDesc, subject) == 12);
 static_assert(offsetof(EngineAgentHealthIssueDesc, detail) == 76);
 static_assert(offsetof(EngineAgentHealthIssueDesc, suggested_action_id) == 332);
 static_assert(offsetof(EngineAgentHealthIssueDesc, reserved2) == 396);
+static_assert(sizeof(EngineAgentFrameSurface) == 24, "frozen ABI layout");
+static_assert(offsetof(EngineAgentFrameSurface, data) == 0);
+static_assert(offsetof(EngineAgentFrameSurface, width) == 8);
+static_assert(offsetof(EngineAgentFrameSurface, height) == 12);
+static_assert(offsetof(EngineAgentFrameSurface, row_pitch_bytes) == 16);
+static_assert(sizeof(EngineAgentFrameSource) == 136, "frozen ABI layout");
+static_assert(offsetof(EngineAgentFrameSource, frame_id) == 0);
+static_assert(offsetof(EngineAgentFrameSource, width) == 8);
+static_assert(offsetof(EngineAgentFrameSource, height) == 12);
+static_assert(offsetof(EngineAgentFrameSource, color) == 16);
+static_assert(offsetof(EngineAgentFrameSource, depth) == 40);
+static_assert(offsetof(EngineAgentFrameSource, object_id) == 64);
+static_assert(offsetof(EngineAgentFrameSource, normal) == 88);
+static_assert(offsetof(EngineAgentFrameSource, velocity) == 112);
+static_assert(sizeof(EngineAgentFrameChannelView) == 48,
+              "frozen ABI layout");
+static_assert(offsetof(EngineAgentFrameChannelView, channel) == 0);
+static_assert(offsetof(EngineAgentFrameChannelView, element_bytes) == 4);
+static_assert(offsetof(EngineAgentFrameChannelView, data) == 8);
+static_assert(offsetof(EngineAgentFrameChannelView, width) == 16);
+static_assert(offsetof(EngineAgentFrameChannelView, height) == 20);
+static_assert(offsetof(EngineAgentFrameChannelView, row_stride_bytes) == 24);
+static_assert(offsetof(EngineAgentFrameChannelView, pixel_stride_bytes) ==
+              32);
+static_assert(offsetof(EngineAgentFrameChannelView, valid) == 40);
+static_assert(offsetof(EngineAgentFrameChannelView, reserved) == 44);
+static_assert(sizeof(EngineAgentFrameObservation) == 288,
+              "frozen ABI layout");
+static_assert(offsetof(EngineAgentFrameObservation, struct_size) == 0);
+static_assert(offsetof(EngineAgentFrameObservation, requested_mask) == 4);
+static_assert(offsetof(EngineAgentFrameObservation, full_width) == 8);
+static_assert(offsetof(EngineAgentFrameObservation, full_height) == 12);
+static_assert(offsetof(EngineAgentFrameObservation, roi_x) == 16);
+static_assert(offsetof(EngineAgentFrameObservation, roi_y) == 20);
+static_assert(offsetof(EngineAgentFrameObservation, roi_width) == 24);
+static_assert(offsetof(EngineAgentFrameObservation, roi_height) == 28);
+static_assert(offsetof(EngineAgentFrameObservation, downsample) == 32);
+static_assert(offsetof(EngineAgentFrameObservation, complete) == 36);
+static_assert(offsetof(EngineAgentFrameObservation, frame_id) == 40);
+static_assert(offsetof(EngineAgentFrameObservation, channels) == 48);
 static_assert(std::is_standard_layout_v<EngineAgentVec3>);
 static_assert(std::is_trivially_copyable_v<EngineAgentRaycastHit>);
 static_assert(std::is_trivially_copyable_v<EngineAgentHealthEntity>);
 static_assert(std::is_trivially_copyable_v<EngineAgentHealthIssueDesc>);
+static_assert(std::is_trivially_copyable_v<EngineAgentFrameSource>);
+static_assert(std::is_trivially_copyable_v<EngineAgentFrameObservation>);
 
 TEST(EngineAgentAbi, VersionLayoutAndCreateDescFailClosed) {
     EXPECT_EQ(EngineAgent_GetAbiVersion(), ENGINE_AGENT_ABI_VERSION);
-    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 9);
+    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 10);
     EXPECT_EQ(engine_agent_c_abi_error_info_size(), 336);
     EXPECT_EQ(engine_agent_c_abi_create_desc_size(), 80);
     EXPECT_EQ(engine_agent_c_abi_entity_handle_size(), 8);
@@ -5271,6 +5313,220 @@ TEST(EngineAgentCpp20SdkOracles, SpatialAndHealthWrappersRoundTrip) {
                                              &emptyMessage, 1));
     EXPECT_FALSE(invalidHealth.ok());
     EXPECT_EQ(invalidHealth.code(), ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+}
+
+TEST(EngineAgentFrameObserverCAbi, ZeroCopyObservationAndFailClosed) {
+    constexpr uint32_t W = 8;
+    constexpr uint32_t H = 6;
+    std::vector<uint8_t> color(W * H * 4);
+    for (size_t i = 0; i < color.size(); ++i)
+        color[i] = static_cast<uint8_t>((i * 7u + 3u) % 251u);
+    std::vector<float> depth(W * H);
+    for (size_t i = 0; i < depth.size(); ++i)
+        depth[i] = static_cast<float>(i) * 0.5f;
+    std::vector<uint32_t> objectId(W * H);
+    for (size_t i = 0; i < objectId.size(); ++i)
+        objectId[i] = static_cast<uint32_t>(i + 100);
+    std::vector<float> normal(W * H * 3);
+    for (size_t i = 0; i < normal.size(); ++i)
+        normal[i] = static_cast<float>(i) * 0.25f;
+    std::vector<float> velocity(W * H * 2);
+    for (size_t i = 0; i < velocity.size(); ++i)
+        velocity[i] = static_cast<float>(i) * 0.125f;
+
+    auto address = [](const void* pointer) {
+        return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(pointer));
+    };
+    EngineAgentFrameSource source{};
+    source.frame_id = 5;
+    source.width = W;
+    source.height = H;
+    source.color = {address(color.data()), W, H, 0};
+    source.depth = {address(depth.data()), W, H, 0};
+    source.object_id = {address(objectId.data()), W, H, 0};
+    source.normal = {address(normal.data()), W, H, 0};
+    source.velocity = {address(velocity.data()), W, H, 0};
+
+    EngineAgentFrameObserverHandle observer =
+        EngineAgent_CreateFrameObserver();
+    ASSERT_NE(observer, nullptr);
+    uint64_t observed = 0;
+    ASSERT_EQ(EngineAgent_GetFrameObserverCount(observer, &observed),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(observed, 0u);
+    EXPECT_EQ(EngineAgent_GetFrameObserverCount(observer, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    EngineAgentFrameObservation observation{};
+    observation.frame_id = 777;
+    ASSERT_EQ(EngineAgent_FrameObserverObserve(
+                  observer, &source, ENGINE_AGENT_FRAME_CHANNEL_ALL, 1, 1, 4,
+                  4, 2, &observation),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(observation.struct_size,
+              sizeof(EngineAgentFrameObservation));
+    EXPECT_EQ(observation.requested_mask, ENGINE_AGENT_FRAME_CHANNEL_ALL);
+    EXPECT_EQ(observation.full_width, W);
+    EXPECT_EQ(observation.full_height, H);
+    EXPECT_EQ(observation.roi_x, 1u);
+    EXPECT_EQ(observation.roi_y, 1u);
+    EXPECT_EQ(observation.roi_width, 4u);
+    EXPECT_EQ(observation.roi_height, 4u);
+    EXPECT_EQ(observation.downsample, 2u);
+    EXPECT_EQ(observation.complete, 1u);
+    EXPECT_EQ(observation.frame_id, 5u);
+
+    const EngineAgentFrameChannelView& colorView = observation.channels[0];
+    EXPECT_EQ(colorView.channel, ENGINE_AGENT_FRAME_CHANNEL_COLOR);
+    EXPECT_EQ(colorView.element_bytes, 4u);
+    EXPECT_EQ(colorView.width, 2u);
+    EXPECT_EQ(colorView.height, 2u);
+    EXPECT_EQ(colorView.row_stride_bytes, 64u);
+    EXPECT_EQ(colorView.pixel_stride_bytes, 8u);
+    EXPECT_EQ(colorView.valid, 1u);
+    EXPECT_EQ(colorView.data, address(color.data()) + 1u * (W * 4u) + 1u * 4u);
+    const uint8_t* colorPtr =
+        reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(
+            colorView.data));
+    EXPECT_EQ(colorPtr[0], color[(1u * W + 1u) * 4u]);
+    EXPECT_EQ(colorPtr[colorView.pixel_stride_bytes],
+              color[(1u * W + 3u) * 4u]);
+    EXPECT_EQ(colorPtr[colorView.row_stride_bytes],
+              color[(3u * W + 1u) * 4u]);
+    // Mutating caller memory is visible immediately through the view.
+    color[(1u * W + 1u) * 4u] = 200;
+    EXPECT_EQ(colorPtr[0], 200);
+
+    const EngineAgentFrameChannelView& depthView = observation.channels[1];
+    EXPECT_EQ(depthView.element_bytes, 4u);
+    EXPECT_EQ(depthView.data, address(depth.data()) + (1u * W + 1u) * 4u);
+    EXPECT_EQ(depthView.width, 2u);
+    EXPECT_EQ(depthView.height, 2u);
+    EXPECT_EQ(depthView.row_stride_bytes, 64u);
+    EXPECT_EQ(depthView.pixel_stride_bytes, 8u);
+    const float* depthPtr =
+        reinterpret_cast<const float*>(static_cast<uintptr_t>(
+            depthView.data));
+    EXPECT_FLOAT_EQ(depthPtr[0], depth[1u * W + 1u]);
+    EXPECT_FLOAT_EQ(depthPtr[2], depth[1u * W + 3u]);
+    EXPECT_FLOAT_EQ(depthPtr[16], depth[3u * W + 1u]);
+    EXPECT_EQ(observation.channels[2].channel,
+              ENGINE_AGENT_FRAME_CHANNEL_OBJECT_ID);
+    EXPECT_EQ(observation.channels[2].element_bytes, 4u);
+    EXPECT_EQ(observation.channels[2].pixel_stride_bytes, 8u);
+    EXPECT_EQ(observation.channels[3].element_bytes, 12u);
+    EXPECT_EQ(observation.channels[3].pixel_stride_bytes, 24u);
+    EXPECT_EQ(observation.channels[3].row_stride_bytes, 192u);
+    EXPECT_EQ(observation.channels[4].element_bytes, 8u);
+    EXPECT_EQ(observation.channels[4].pixel_stride_bytes, 16u);
+    EXPECT_EQ(observation.channels[4].row_stride_bytes, 128u);
+    ASSERT_EQ(EngineAgent_GetFrameObserverCount(observer, &observed),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(observed, 1u);
+
+    // Reset permits lower frame ids; stale ids fail closed and preserve out.
+    ASSERT_EQ(EngineAgent_ResetFrameObserver(observer), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetFrameObserverCount(observer, &observed),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(observed, 0u);
+    EngineAgentFrameSource oldSource = source;
+    oldSource.frame_id = 4;
+    ASSERT_EQ(EngineAgent_FrameObserverObserve(
+                  observer, &oldSource, ENGINE_AGENT_FRAME_CHANNEL_COLOR, 0,
+                  0, 0, 0, 1, &observation),
+              ENGINE_AGENT_OK);
+    EngineAgentFrameSource staleSource = source;
+    staleSource.frame_id = 3;
+    EngineAgentFrameObservation failed{};
+    failed.struct_size = 123;
+    failed.frame_id = 777;
+    EXPECT_EQ(EngineAgent_FrameObserverObserve(
+                  observer, &staleSource, ENGINE_AGENT_FRAME_CHANNEL_ALL, 0,
+                  0, 0, 0, 1, &failed),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(failed.struct_size, 123u);
+    EXPECT_EQ(failed.frame_id, 777u);
+
+    // Missing requested channels reject; subset succeeds with absent views.
+    EngineAgentFrameSource colorOnly = source;
+    colorOnly.frame_id = 6;
+    colorOnly.depth = EngineAgentFrameSurface{};
+    colorOnly.object_id = EngineAgentFrameSurface{};
+    colorOnly.normal = EngineAgentFrameSurface{};
+    colorOnly.velocity = EngineAgentFrameSurface{};
+    failed.struct_size = 123;
+    EXPECT_EQ(EngineAgent_FrameObserverObserve(
+                  observer, &colorOnly, ENGINE_AGENT_FRAME_CHANNEL_ALL, 0, 0,
+                  0, 0, 1, &failed),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(failed.struct_size, 123u);
+    ASSERT_EQ(EngineAgent_FrameObserverObserve(
+                  observer, &colorOnly, ENGINE_AGENT_FRAME_CHANNEL_COLOR, 0,
+                  0, 0, 0, 1, &observation),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(observation.channels[0].valid, 1u);
+    EXPECT_EQ(observation.channels[0].width, W);
+    EXPECT_EQ(observation.channels[0].height, H);
+    for (int i = 1; i < 5; ++i) {
+        EXPECT_EQ(observation.channels[i].valid, 0u);
+        EXPECT_EQ(observation.channels[i].data, 0u);
+    }
+
+    // Invalid inputs and malformed surfaces fail closed.
+    EXPECT_EQ(EngineAgent_FrameObserverObserve(
+                  observer, nullptr, ENGINE_AGENT_FRAME_CHANNEL_COLOR, 0, 0,
+                  0, 0, 1, &observation),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_FrameObserverObserve(
+                  observer, &colorOnly, ENGINE_AGENT_FRAME_CHANNEL_COLOR, 0,
+                  0, 0, 0, 1, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EngineAgentFrameSource badSource = colorOnly;
+    badSource.frame_id = 7;
+    badSource.color.row_pitch_bytes = W * 4u - 1u;
+    EXPECT_EQ(EngineAgent_FrameObserverObserve(
+                  observer, &badSource, ENGINE_AGENT_FRAME_CHANNEL_COLOR, 0,
+                  0, 0, 0, 1, &observation),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    badSource = colorOnly;
+    badSource.frame_id = 7;
+    badSource.color.row_pitch_bytes = UINT64_MAX;
+    EXPECT_EQ(EngineAgent_FrameObserverObserve(
+                  observer, &badSource, ENGINE_AGENT_FRAME_CHANNEL_COLOR, 0,
+                  0, 0, 0, 1, &observation),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    badSource = colorOnly;
+    badSource.frame_id = 7;
+    EXPECT_EQ(EngineAgent_FrameObserverObserve(
+                  observer, &badSource, ENGINE_AGENT_FRAME_CHANNEL_COLOR, 0,
+                  0, 0, 0, 0, &observation),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_FrameObserverObserve(
+                  observer, &badSource, ENGINE_AGENT_FRAME_CHANNEL_COLOR, 0,
+                  0, 0, 0, 65, &observation),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_FrameObserverObserve(
+                  observer, &badSource, ENGINE_AGENT_FRAME_CHANNEL_COLOR, 7,
+                  0, 2, 1, 1, &observation),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_FrameObserverObserve(
+                  observer, &badSource, 0, 0, 0, 0, 0, 1, &observation),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    EngineAgent_DestroyFrameObserver(observer);
+    EngineAgent_DestroyFrameObserver(observer);
+    EngineAgent_DestroyFrameObserver(nullptr);
+    EXPECT_EQ(EngineAgent_FrameObserverObserve(
+                  observer, &source, ENGINE_AGENT_FRAME_CHANNEL_COLOR, 0, 0,
+                  0, 0, 1, &observation),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_GetFrameObserverCount(observer, &observed),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_ResetFrameObserver(observer),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_ResetFrameObserver(
+                  reinterpret_cast<EngineAgentFrameObserverHandle>(1)),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
 }
 
 }  // namespace

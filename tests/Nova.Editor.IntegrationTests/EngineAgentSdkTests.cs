@@ -45,7 +45,7 @@ public sealed class EngineAgentSdkTests
             EngineAgentNativeLocator.LastError);
         Assert.IsNotNull(path);
         Assert.IsTrue(File.Exists(path), path);
-        Assert.AreEqual((1 << 16) | 9, EngineAgentClient.AbiVersion);
+        Assert.AreEqual((1 << 16) | 10, EngineAgentClient.AbiVersion);
 
         Assert.AreEqual(80, Marshal.SizeOf<EngineAgentNative.CreateDesc>());
         Assert.AreEqual(336, Marshal.SizeOf<EngineAgentNative.ErrorInfo>());
@@ -83,6 +83,159 @@ public sealed class EngineAgentSdkTests
             Marshal.SizeOf<EngineAgentNative.HealthShaderErrorRaw>());
         Assert.AreEqual(400,
             Marshal.SizeOf<EngineAgentNative.HealthIssueDescRaw>());
+        Assert.AreEqual(24,
+            Marshal.SizeOf<EngineAgentNative.FrameSurfaceRaw>());
+        Assert.AreEqual(136,
+            Marshal.SizeOf<EngineAgentNative.FrameSourceRaw>());
+        Assert.AreEqual(48,
+            Marshal.SizeOf<EngineAgentNative.FrameChannelViewRaw>());
+        Assert.AreEqual(288,
+            Marshal.SizeOf<EngineAgentNative.FrameObservationRaw>());
+    }
+
+    [TestMethod]
+    public void Frame_observer_provides_zero_copy_strided_views()
+    {
+        const int width = 8;
+        const int height = 6;
+        var color = new byte[width * height * 4];
+        for (var i = 0; i < color.Length; ++i)
+            color[i] = (byte)((i * 7 + 3) % 251);
+        var depth = new float[width * height];
+        for (var i = 0; i < depth.Length; ++i)
+            depth[i] = i * 0.5f;
+        var objectId = new uint[width * height];
+        for (var i = 0; i < objectId.Length; ++i)
+            objectId[i] = (uint)(i + 100);
+        var normal = new float[width * height * 3];
+        for (var i = 0; i < normal.Length; ++i)
+            normal[i] = i * 0.25f;
+        var velocity = new float[width * height * 2];
+        for (var i = 0; i < velocity.Length; ++i)
+            velocity[i] = i * 0.125f;
+
+        using var source = new EngineAgentFrameSource(5, width, height,
+            color: color, depth: depth, objectId: objectId, normal: normal,
+            velocity: velocity);
+        using var observer = new EngineAgentFrameObserver();
+        Assert.AreEqual(0UL, observer.ObservedCount);
+
+        using var full = observer.Observe(source);
+        Assert.IsTrue(full.Complete);
+        Assert.AreEqual(5UL, full.FrameId);
+        Assert.AreEqual(width, full.FullWidth);
+        Assert.AreEqual(height, full.FullHeight);
+        Assert.AreEqual(EngineAgentFrameChannels.All,
+            full.RequestedChannels);
+        var fullColor = full.Color!;
+        Assert.AreEqual(EngineAgentFrameChannels.Color, fullColor.Channel);
+        Assert.AreEqual("color", fullColor.Name);
+        Assert.AreEqual("uint8", fullColor.Dtype);
+        Assert.AreEqual(4, fullColor.Components);
+        Assert.AreEqual(4, fullColor.ElementBytes);
+        Assert.AreEqual(width, fullColor.Width);
+        Assert.AreEqual(height, fullColor.Height);
+        Assert.AreEqual((ulong)(width * 4), fullColor.RowStrideBytes);
+        Assert.AreEqual(4UL, fullColor.PixelStrideBytes);
+        Assert.AreEqual((ulong)(width * height * 4), fullColor.ByteLength);
+
+        using var observation = observer.Observe(source,
+            EngineAgentFrameChannels.All, roiX: 1, roiY: 1, roiWidth: 4,
+            roiHeight: 4, downsample: 2);
+        Assert.IsTrue(observation.Complete);
+        Assert.AreEqual(1, observation.RoiX);
+        Assert.AreEqual(1, observation.RoiY);
+        Assert.AreEqual(4, observation.RoiWidth);
+        Assert.AreEqual(4, observation.RoiHeight);
+        Assert.AreEqual(2u, observation.Downsample);
+
+        var colorView = observation.Color!;
+        Assert.AreEqual(2, colorView.Width);
+        Assert.AreEqual(2, colorView.Height);
+        Assert.AreEqual(64UL, colorView.RowStrideBytes);
+        Assert.AreEqual(8UL, colorView.PixelStrideBytes);
+        Assert.AreEqual(
+            IntPtr.Add(fullColor.DataPointer, 1 * (width * 4) + 1 * 4),
+            colorView.DataPointer);
+        Assert.AreEqual(76UL, colorView.ByteLength);
+        Assert.AreEqual(color[(1 * width + 1) * 4],
+            colorView.ReadUInt8(0, 0, 0));
+        Assert.AreEqual(color[(1 * width + 3) * 4],
+            colorView.ReadUInt8(1, 0, 0));
+        Assert.AreEqual(color[(3 * width + 1) * 4],
+            colorView.ReadUInt8(0, 1, 0));
+        var colorBytes = colorView.AsBytes();
+        Assert.AreEqual(76, colorBytes.Length);
+        color[(1 * width + 1) * 4] = 222;
+        Assert.AreEqual((byte)222, colorView.ReadUInt8(0, 0, 0));
+        Assert.AreEqual((byte)222, colorView.AsBytes()[0]);
+
+        var depthView = observation.Depth!;
+        Assert.AreEqual("float32", depthView.Dtype);
+        Assert.AreEqual(
+            IntPtr.Add(full.Depth!.DataPointer, (1 * width + 1) * 4),
+            depthView.DataPointer);
+        Assert.AreEqual(depth[1 * width + 1], depthView.ReadFloat32(0, 0));
+        Assert.AreEqual(depth[1 * width + 3], depthView.ReadFloat32(1, 0));
+        Assert.AreEqual(depth[3 * width + 1], depthView.ReadFloat32(0, 1));
+        depth[1 * width + 1] = -12.5f;
+        Assert.AreEqual(-12.5f, depthView.ReadFloat32(0, 0));
+        Assert.AreEqual(normal[(1 * width + 1) * 3 + 1],
+            observation.Normal!.ReadFloat32(0, 0, 1));
+        Assert.AreEqual(objectId[1 * width + 1],
+            observation.ObjectId!.ReadUInt32(0, 0));
+        Assert.AreEqual("uint32", observation.ObjectId!.Dtype);
+        Assert.AreEqual(velocity[(1 * width + 1) * 2],
+            observation.Velocity!.ReadFloat32(0, 0, 0));
+        Assert.AreEqual(2, observation.Velocity!.Components);
+        Assert.AreEqual(2UL, observer.ObservedCount);
+
+        observer.Reset();
+        Assert.AreEqual(0UL, observer.ObservedCount);
+        using var colorOnly = new EngineAgentFrameSource(2, width, height,
+            color: color);
+        using var lower = observer.Observe(colorOnly,
+            EngineAgentFrameChannels.Color);
+        Assert.AreEqual(EngineAgentFrameChannels.Color,
+            lower.RequestedChannels);
+        Assert.IsNotNull(lower.Color);
+        Assert.IsNull(lower.Depth);
+        using var stale = new EngineAgentFrameSource(1, width, height,
+            color: color);
+        var staleError = Assert.ThrowsException<EngineAgentException>(
+            () => observer.Observe(stale, EngineAgentFrameChannels.Color));
+        Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+            staleError.Code);
+
+        using var frame3 = new EngineAgentFrameSource(3, width, height,
+            color: color);
+        var missingError = Assert.ThrowsException<EngineAgentException>(
+            () => observer.Observe(frame3, EngineAgentFrameChannels.All));
+        Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+            missingError.Code);
+        var downsampleError = Assert.ThrowsException<EngineAgentException>(
+            () => observer.Observe(frame3, EngineAgentFrameChannels.Color,
+                downsample: 0));
+        Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+            downsampleError.Code);
+        var roiError = Assert.ThrowsException<EngineAgentException>(
+            () => observer.Observe(frame3, EngineAgentFrameChannels.Color,
+                roiX: width - 1, roiWidth: 4, roiHeight: 2));
+        Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument, roiError.Code);
+        var invalidSource = Assert.ThrowsException<EngineAgentException>(() =>
+            new EngineAgentFrameSource(1, width, height,
+                color: new byte[width * height * 4 - 1]));
+        Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+            invalidSource.Code);
+
+        source.Dispose();
+        Assert.ThrowsException<ObjectDisposedException>(
+            () => colorView.ReadUInt8(0, 0));
+        Assert.ThrowsException<ObjectDisposedException>(
+            () => observer.Observe(source));
+        observer.Dispose();
+        Assert.ThrowsException<ObjectDisposedException>(
+            () => observer.Observe(frame3, EngineAgentFrameChannels.Color));
     }
 
     [TestMethod]

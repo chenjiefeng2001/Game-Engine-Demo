@@ -1604,3 +1604,173 @@ ENGINE_AGENT_API int32_t EngineAgent_HealthCollectIssues(
         return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
     }
 }
+
+/* ── Zero-copy frame observation C ABI (AI-6.2 / ABI v1.10) ──────────── */
+
+#include "engine_agent/AgentFrameObservation.h"
+#include <limits>
+
+namespace {
+
+std::mutex g_FrameObserverMutex;
+std::unordered_set<engine_agent::AgentFrameObserver*> g_LiveFrameObservers;
+
+bool FrameSurfacePitchFits(const EngineAgentFrameSurface& surface) {
+    return surface.row_pitch_bytes <=
+           static_cast<uint64_t>((std::numeric_limits<size_t>::max)());
+}
+
+engine_agent::AgentFrameSurface ToAgentFrameSurface(
+    const EngineAgentFrameSurface& source) {
+    engine_agent::AgentFrameSurface surface;
+    surface.data = source.data == 0
+                       ? nullptr
+                       : reinterpret_cast<const uint8_t*>(
+                             static_cast<uintptr_t>(source.data));
+    surface.width = source.width;
+    surface.height = source.height;
+    surface.rowPitchBytes = static_cast<size_t>(source.row_pitch_bytes);
+    return surface;
+}
+
+}  // namespace
+
+ENGINE_AGENT_API EngineAgentFrameObserverHandle
+EngineAgent_CreateFrameObserver(void) {
+    auto* observer =
+        new (std::nothrow) engine_agent::AgentFrameObserver();
+    if (!observer) return nullptr;
+    try {
+        std::lock_guard<std::mutex> lock(g_FrameObserverMutex);
+        g_LiveFrameObservers.insert(observer);
+    } catch (...) {
+        delete observer;
+        return nullptr;
+    }
+    return static_cast<EngineAgentFrameObserverHandle>(observer);
+}
+
+ENGINE_AGENT_API void EngineAgent_DestroyFrameObserver(
+    EngineAgentFrameObserverHandle handle) {
+    if (!handle) return;
+    auto* observer = static_cast<engine_agent::AgentFrameObserver*>(handle);
+    bool owned = false;
+    try {
+        std::lock_guard<std::mutex> lock(g_FrameObserverMutex);
+        auto it = g_LiveFrameObservers.find(observer);
+        if (it != g_LiveFrameObservers.end()) {
+            g_LiveFrameObservers.erase(it);
+            owned = true;
+        }
+    } catch (...) {
+        return;
+    }
+    if (owned) delete observer;
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_FrameObserverObserve(
+    EngineAgentFrameObserverHandle handle, const EngineAgentFrameSource* source,
+    uint32_t requested_mask, uint32_t roi_x, uint32_t roi_y,
+    uint32_t roi_width, uint32_t roi_height, uint32_t downsample,
+    EngineAgentFrameObservation* out_observation) {
+    if (!source || !out_observation) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    try {
+        std::lock_guard<std::mutex> lock(g_FrameObserverMutex);
+        auto* observer =
+            static_cast<engine_agent::AgentFrameObserver*>(handle);
+        if (!handle || g_LiveFrameObservers.find(observer) ==
+                           g_LiveFrameObservers.end()) {
+            return ENGINE_AGENT_ERR_INVALID_HANDLE;
+        }
+        if (!FrameSurfacePitchFits(source->color) ||
+            !FrameSurfacePitchFits(source->depth) ||
+            !FrameSurfacePitchFits(source->object_id) ||
+            !FrameSurfacePitchFits(source->normal) ||
+            !FrameSurfacePitchFits(source->velocity)) {
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        }
+        engine_agent::AgentFrameSource nativeSource;
+        nativeSource.frameId = source->frame_id;
+        nativeSource.width = source->width;
+        nativeSource.height = source->height;
+        nativeSource.color = ToAgentFrameSurface(source->color);
+        nativeSource.depth = ToAgentFrameSurface(source->depth);
+        nativeSource.objectId = ToAgentFrameSurface(source->object_id);
+        nativeSource.normal = ToAgentFrameSurface(source->normal);
+        nativeSource.velocity = ToAgentFrameSurface(source->velocity);
+        engine_agent::AgentFrameObservation observation{};
+        if (!observer->Observe(nativeSource, requested_mask, roi_x, roi_y,
+                               roi_width, roi_height, downsample,
+                               observation)) {
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        }
+        EngineAgentFrameObservation output{};
+        output.struct_size = static_cast<uint32_t>(sizeof(output));
+        output.requested_mask = observation.requestedMask;
+        output.full_width = observation.fullWidth;
+        output.full_height = observation.fullHeight;
+        output.roi_x = observation.roiX;
+        output.roi_y = observation.roiY;
+        output.roi_width = observation.roiWidth;
+        output.roi_height = observation.roiHeight;
+        output.downsample = observation.downsample;
+        output.complete = observation.complete ? 1u : 0u;
+        output.frame_id = observation.frameId;
+        for (uint32_t i = 0; i < engine_agent::kAgentFrameChannelCount; ++i) {
+            const engine_agent::AgentFrameChannelView& view =
+                observation.channels[i];
+            EngineAgentFrameChannelView& target = output.channels[i];
+            target.channel = static_cast<uint32_t>(view.channel);
+            target.element_bytes = view.elementBytes;
+            target.data = static_cast<uint64_t>(
+                reinterpret_cast<uintptr_t>(view.data));
+            target.width = view.width;
+            target.height = view.height;
+            target.row_stride_bytes =
+                static_cast<uint64_t>(view.rowStrideBytes);
+            target.pixel_stride_bytes =
+                static_cast<uint64_t>(view.pixelStrideBytes);
+            target.valid = view.valid ? 1u : 0u;
+            target.reserved = 0u;
+        }
+        *out_observation = output;
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_GetFrameObserverCount(
+    EngineAgentFrameObserverHandle handle, uint64_t* out_count) {
+    if (!out_count) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    try {
+        std::lock_guard<std::mutex> lock(g_FrameObserverMutex);
+        auto* observer =
+            static_cast<engine_agent::AgentFrameObserver*>(handle);
+        if (!handle || g_LiveFrameObservers.find(observer) ==
+                           g_LiveFrameObservers.end()) {
+            return ENGINE_AGENT_ERR_INVALID_HANDLE;
+        }
+        *out_count = observer->ObservedCount();
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_ResetFrameObserver(
+    EngineAgentFrameObserverHandle handle) {
+    try {
+        std::lock_guard<std::mutex> lock(g_FrameObserverMutex);
+        auto* observer =
+            static_cast<engine_agent::AgentFrameObserver*>(handle);
+        if (!handle || g_LiveFrameObservers.find(observer) ==
+                           g_LiveFrameObservers.end()) {
+            return ENGINE_AGENT_ERR_INVALID_HANDLE;
+        }
+        observer->Reset();
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
