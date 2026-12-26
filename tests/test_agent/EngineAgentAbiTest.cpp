@@ -8,6 +8,7 @@
 #include "engine_agent/AgentDiffSummary.h"
 #include "engine_agent/AgentTrace.h"
 #include "engine_agent/AgentSpatialOracle.h"
+#include "engine_agent/AgentHealthOracle.h"
 #include "engine_agent/capi.h"
 #include "Engine/Editor/UndoSystem.h"
 
@@ -1897,6 +1898,172 @@ TEST(EngineAgentSpatialOracle, QueriesAreDeterministicAndFailClosed) {
         occluders, occluded));
     EXPECT_FALSE(QueryAgentAabbOcclusion(observer, inverted, occluders,
                                         occluded));
+}
+
+TEST(EngineAgentHealthOracle, CollectsSortedIssuesAndFailsClosed) {
+    AgentHealthQuery query;
+    AgentHealthEntity clean;
+    clean.entityId = 5;
+    clean.name = "Clean";
+    query.entities.push_back(clean);
+    std::vector<AgentHealthIssue> issues;
+    ASSERT_TRUE(CollectAgentHealthIssues(query, issues));
+    EXPECT_TRUE(issues.empty());
+
+    AgentHealthEntity broken;
+    broken.entityId = 2;
+    broken.name = "Broken";
+    broken.scale = Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 1.0f,
+                                1.0f);
+    broken.missingAssetRefs = 2;
+    broken.brokenAssetRefs = 1;
+    broken.zeroWeightVertices = 3;
+    broken.nonNormalizedWeightVertices = 4;
+    broken.uvOverlapCount = 5;
+    broken.uvMaxStretch = 6.0f;
+    broken.flippedNormals = 7;
+    broken.nonManifoldEdges = 8;
+    AgentHealthEntity huge = clean;
+    huge.entityId = 9;
+    huge.name = "Huge";
+    huge.scale = Engine::Vec3(1000.0f, 1.0f, 1.0f);
+    AgentHealthEntity tiny = clean;
+    tiny.entityId = 10;
+    tiny.name = "Tiny";
+    tiny.scale = Engine::Vec3(0.0001f, 1.0f, 1.0f);
+    query.entities = {clean, broken, huge, tiny};
+    query.shaderErrors.push_back({7, "undeclared identifier"});
+    query.shaderErrors.push_back({3, "type mismatch"});
+
+    ASSERT_TRUE(CollectAgentHealthIssues(query, issues));
+    EXPECT_EQ(issues.size(), 13u);
+    auto findIssue = [&issues](uint64_t entityId, AgentHealthIssueCode code)
+        -> const AgentHealthIssue* {
+        for (const AgentHealthIssue& issue : issues) {
+            if (issue.entityId == entityId && issue.code == code)
+                return &issue;
+        }
+        return nullptr;
+    };
+    const AgentHealthIssue* invalid =
+        findIssue(2, AgentHealthIssueCode::InvalidScale);
+    ASSERT_NE(invalid, nullptr);
+    EXPECT_EQ(invalid->severity, AgentHealthSeverity::Error);
+    EXPECT_EQ(invalid->subject, "scale");
+    EXPECT_EQ(invalid->suggestedActionId, "reset_entity_scale");
+    const AgentHealthIssue* missing =
+        findIssue(2, AgentHealthIssueCode::MissingAssetGuid);
+    ASSERT_NE(missing, nullptr);
+    EXPECT_EQ(missing->severity, AgentHealthSeverity::Warning);
+    EXPECT_EQ(missing->suggestedActionId, "relink_missing_assets");
+    EXPECT_NE(missing->detail.find("2"), std::string::npos);
+    const AgentHealthIssue* brokenRef =
+        findIssue(2, AgentHealthIssueCode::BrokenAssetReference);
+    ASSERT_NE(brokenRef, nullptr);
+    EXPECT_EQ(brokenRef->severity, AgentHealthSeverity::Error);
+    EXPECT_EQ(brokenRef->suggestedActionId,
+              "repair_broken_asset_references");
+    const AgentHealthIssue* zeroWeight =
+        findIssue(2, AgentHealthIssueCode::ZeroWeightVertex);
+    ASSERT_NE(zeroWeight, nullptr);
+    EXPECT_EQ(zeroWeight->suggestedActionId, "fix_zero_weight_vertices");
+    const AgentHealthIssue* nonNormalized =
+        findIssue(2, AgentHealthIssueCode::NonNormalizedWeight);
+    ASSERT_NE(nonNormalized, nullptr);
+    EXPECT_EQ(nonNormalized->severity, AgentHealthSeverity::Warning);
+    EXPECT_EQ(nonNormalized->suggestedActionId, "normalize_skin_weights");
+    const AgentHealthIssue* uvOverlap =
+        findIssue(2, AgentHealthIssueCode::UvOverlap);
+    ASSERT_NE(uvOverlap, nullptr);
+    EXPECT_EQ(uvOverlap->suggestedActionId, "repack_uv_islands");
+    const AgentHealthIssue* uvStretch =
+        findIssue(2, AgentHealthIssueCode::UvStretch);
+    ASSERT_NE(uvStretch, nullptr);
+    EXPECT_EQ(uvStretch->suggestedActionId, "unwrap_uv_selected");
+    const AgentHealthIssue* flipped =
+        findIssue(2, AgentHealthIssueCode::FlippedNormal);
+    ASSERT_NE(flipped, nullptr);
+    EXPECT_EQ(flipped->severity, AgentHealthSeverity::Error);
+    EXPECT_EQ(flipped->suggestedActionId, "recalculate_normals_outside");
+    const AgentHealthIssue* nonManifold =
+        findIssue(2, AgentHealthIssueCode::NonManifoldEdge);
+    ASSERT_NE(nonManifold, nullptr);
+    EXPECT_EQ(nonManifold->suggestedActionId,
+              "repair_non_manifold_edges");
+    const AgentHealthIssue* large =
+        findIssue(9, AgentHealthIssueCode::LargeScale);
+    ASSERT_NE(large, nullptr);
+    EXPECT_EQ(large->severity, AgentHealthSeverity::Warning);
+    EXPECT_EQ(large->suggestedActionId, "normalize_entity_scale");
+    const AgentHealthIssue* tinyIssue =
+        findIssue(10, AgentHealthIssueCode::InvalidScale);
+    ASSERT_NE(tinyIssue, nullptr);
+    EXPECT_EQ(tinyIssue->severity, AgentHealthSeverity::Error);
+    EXPECT_EQ(tinyIssue->suggestedActionId, "reset_entity_scale");
+
+    int shaderIssues = 0;
+    std::string firstShaderSubject;
+    std::string secondShaderSubject;
+    for (const AgentHealthIssue& issue : issues) {
+        if (issue.code == AgentHealthIssueCode::ShaderCompileError) {
+            EXPECT_EQ(issue.entityId, 0u);
+            EXPECT_EQ(issue.severity, AgentHealthSeverity::Error);
+            EXPECT_EQ(issue.suggestedActionId, "fix_shader_compile_error");
+            if (shaderIssues == 0) firstShaderSubject = issue.subject;
+            if (shaderIssues == 1) secondShaderSubject = issue.subject;
+            ++shaderIssues;
+        }
+    }
+    EXPECT_EQ(shaderIssues, 2);
+    EXPECT_EQ(firstShaderSubject, "node:3");
+    EXPECT_EQ(secondShaderSubject, "node:7");
+
+    // Deterministic ordering: (entityId, code, subject, detail) non-decreasing.
+    for (size_t i = 1; i < issues.size(); ++i) {
+        const auto& a = issues[i - 1];
+        const auto& b = issues[i];
+        bool ordered = false;
+        if (a.entityId != b.entityId) ordered = a.entityId < b.entityId;
+        else if (a.code != b.code)
+            ordered = static_cast<uint8_t>(a.code) <
+                      static_cast<uint8_t>(b.code);
+        else if (a.subject != b.subject) ordered = a.subject < b.subject;
+        else ordered = a.detail <= b.detail;
+        EXPECT_TRUE(ordered);
+    }
+
+    // Fail-closed query validation: sentinel output untouched.
+    std::vector<AgentHealthIssue> sentinel = issues;
+    AgentHealthQuery bad = query;
+    bad.scaleMin = 0.0f;
+    EXPECT_FALSE(CollectAgentHealthIssues(bad, sentinel));
+    bad = query;
+    bad.scaleMin = 10.0f;
+    bad.scaleMax = 1.0f;
+    EXPECT_FALSE(CollectAgentHealthIssues(bad, sentinel));
+    bad = query;
+    bad.maxUvStretch = -1.0f;
+    EXPECT_FALSE(CollectAgentHealthIssues(bad, sentinel));
+    bad = query;
+    bad.entities.push_back(broken);
+    EXPECT_FALSE(CollectAgentHealthIssues(bad, sentinel));
+    bad = query;
+    bad.entities[0].entityId = 0;
+    EXPECT_FALSE(CollectAgentHealthIssues(bad, sentinel));
+    bad = query;
+    bad.entities[0].name.assign(128, 'n');
+    EXPECT_FALSE(CollectAgentHealthIssues(bad, sentinel));
+    bad = query;
+    bad.entities[0].uvMaxStretch =
+        std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(CollectAgentHealthIssues(bad, sentinel));
+    bad = query;
+    bad.shaderErrors.push_back({-1, "negative node"});
+    EXPECT_FALSE(CollectAgentHealthIssues(bad, sentinel));
+    bad = query;
+    bad.shaderErrors.push_back({2, ""});
+    EXPECT_FALSE(CollectAgentHealthIssues(bad, sentinel));
+    EXPECT_EQ(sentinel.size(), issues.size());
 }
 
 }  // namespace
