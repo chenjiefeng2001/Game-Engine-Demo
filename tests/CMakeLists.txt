@@ -628,6 +628,16 @@ if(TARGET engine_agent_py)
 endif()
 add_test(NAME test_engine_agent COMMAND test_engine_agent)
 set_tests_properties(test_engine_agent PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# GPU multi-target FBO -> AgentFrameSource readback adapter proof (AI-6.4).
+# Separate executable: needs a real hidden OpenGL context and stays outside the
+# multi-source test PCH loop (which only applies to >=3-source targets).
+add_executable(test_engine_agent_gpu
+    test_agent/EngineAgentGpuFrameSourceTest.cpp
+)
+target_link_libraries(test_engine_agent_gpu PRIVATE EngineAgent EngineCore GTest::gtest_main)
+add_test(NAME test_engine_agent_gpu COMMAND test_engine_agent_gpu)
+set_tests_properties(test_engine_agent_gpu PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 if(TARGET engine_agent_py)
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
