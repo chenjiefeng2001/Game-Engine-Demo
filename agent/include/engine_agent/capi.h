@@ -31,7 +31,7 @@
 #endif
 
 #define ENGINE_AGENT_ABI_VERSION_MAJOR 1
-#define ENGINE_AGENT_ABI_VERSION_MINOR 0
+#define ENGINE_AGENT_ABI_VERSION_MINOR 1
 #define ENGINE_AGENT_ABI_VERSION \
     ((ENGINE_AGENT_ABI_VERSION_MAJOR << 16) | ENGINE_AGENT_ABI_VERSION_MINOR)
 
@@ -127,6 +127,16 @@ typedef struct EngineAgentAuditEntry {
     char action[ENGINE_AGENT_ACTION_NAME_CAP];
 } EngineAgentAuditEntry;
 
+typedef struct EngineAgentBudgetInfo {
+    uint32_t struct_size;
+    int32_t transaction_active;
+    uint32_t modified_entities;
+    uint32_t max_entities_per_transaction;
+    uint32_t last_step_milliseconds;
+    uint32_t max_step_milliseconds;
+    uint32_t step_violations;
+} EngineAgentBudgetInfo;
+
 /* ── 生命周期与自省 ────────────────────────────────────────────── */
 
 ENGINE_AGENT_API int32_t EngineAgent_GetAbiVersion(void);
@@ -175,3 +185,44 @@ ENGINE_AGENT_API int32_t EngineAgent_GetAuditCount(
 ENGINE_AGENT_API int32_t EngineAgent_GetAuditEntry(
     EngineAgentSessionHandle session, int32_t index,
     EngineAgentAuditEntry* out);
+
+/* ── 权限域 / 预算 / 路径沙箱 / 人类抢占（9.441） ─────────────── */
+
+/** 检查会话是否具备 required_mask 的全部权限位（返回 OK/DENIED）。 */
+ENGINE_AGENT_API int32_t EngineAgent_CheckPermission(
+    EngineAgentSessionHandle session, uint32_t required_mask);
+
+ENGINE_AGENT_API int32_t EngineAgent_GetPermissionMask(
+    EngineAgentSessionHandle session, uint32_t* out_mask);
+
+/** 配置会话的显式项目根（绝对、已存在目录）；无效根失败关闭。 */
+ENGINE_AGENT_API int32_t EngineAgent_SetProjectRoot(
+    EngineAgentSessionHandle session, const char* absolute_root);
+
+/** 校验路径是否位于项目根沙箱内；需要 FILE_IO 权限；输出根内绝对路径。 */
+ENGINE_AGENT_API int32_t EngineAgent_ValidatePath(
+    EngineAgentSessionHandle session, const char* path, char* out,
+    int32_t cap);
+
+/** 事务预算：开始/提交/取消 + 记录实体修改数 + 记录步进耗时(ms)。 */
+ENGINE_AGENT_API int32_t EngineAgent_BeginTransaction(
+    EngineAgentSessionHandle session);
+ENGINE_AGENT_API int32_t EngineAgent_CommitTransaction(
+    EngineAgentSessionHandle session);
+ENGINE_AGENT_API int32_t EngineAgent_CancelTransaction(
+    EngineAgentSessionHandle session);
+ENGINE_AGENT_API int32_t EngineAgent_RecordEntityModifications(
+    EngineAgentSessionHandle session, uint32_t count);
+ENGINE_AGENT_API int32_t EngineAgent_RecordStepTime(
+    EngineAgentSessionHandle session, uint32_t milliseconds);
+ENGINE_AGENT_API int32_t EngineAgent_GetBudgetInfo(
+    EngineAgentSessionHandle session, EngineAgentBudgetInfo* out);
+
+/** 人类抢占：Notify 置位后 Agent 变更入口返回 PREEMPTED，直到 Clear。 */
+ENGINE_AGENT_API int32_t EngineAgent_NotifyHumanInput(
+    EngineAgentSessionHandle session);
+ENGINE_AGENT_API int32_t EngineAgent_ClearPreemption(
+    EngineAgentSessionHandle session);
+/** 返回 1=已被人类抢占，0=未抢占，负值=会话句柄非法。 */
+ENGINE_AGENT_API int32_t EngineAgent_IsPreempted(
+    EngineAgentSessionHandle session);

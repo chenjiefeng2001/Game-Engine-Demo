@@ -6,9 +6,12 @@
  */
 
 #include "engine_agent/AgentHandles.h"
+#include "engine_agent/AgentPolicy.h"
+#include "Engine/Core/Content/ProjectPaths.h"
 
 #include <cstdint>
 #include <deque>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -52,6 +55,21 @@ public:
     const AgentErrorRecord& LastError() const { return m_LastError; }
     const std::deque<AgentAuditRecord>& Audits() const { return m_Audit; }
 
+    int32_t CheckPermission(uint32_t requiredMask) const;
+    int32_t SetProjectRoot(const char* absoluteRoot);
+    int32_t ValidatePath(const char* path, std::string& outResolved) const;
+
+    bool IsPreempted() const { return m_Preemption.IsPreempted(); }
+    void NoteHumanInput() { (void)m_Preemption.RequestPreempt(); }
+    void ClearPreemption() { (void)m_Preemption.Clear(); }
+
+    int32_t BeginTransaction();
+    int32_t CommitTransaction();
+    int32_t CancelTransaction();
+    int32_t RecordEntityModifications(uint32_t count);
+    int32_t RecordStepMilliseconds(uint32_t milliseconds);
+    const AgentActionBudget& Budget() const { return m_Budget; }
+
     int32_t CreateEntity(const char* name, uint64_t& outRaw);
     int32_t DestroyEntity(uint64_t raw);
     bool IsEntityValid(uint64_t raw) const {
@@ -66,6 +84,9 @@ private:
     uint32_t m_MaxEntitiesPerTransaction = 0;
     uint32_t m_MaxStepMilliseconds = 0;
     std::string m_ActorTag;
+    AgentActionBudget m_Budget;
+    AgentPreemptionGate m_Preemption;
+    std::optional<Engine::Content::ProjectRoot> m_ProjectRoot;
 
     AgentHandleRegistry m_EntityHandles{ENGINE_AGENT_HANDLE_KIND_ENTITY,
                                          1048576};
