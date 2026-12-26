@@ -1,5 +1,6 @@
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/EditorCamera.h"
+#include "Engine/Editor/EditorViewportDropTools.h"
 #include "Engine/Editor/SelectionAlignment.h"
 #include "Engine/Editor/EditorMeshCleanup.h"
 #include "Engine/Editor/EditorMeshComponents.h"
@@ -287,6 +288,38 @@ bool ViewportPanel::ApplyConfig(const ViewportConfig& config) {
   m_Config.MeasureEnabled = m_Measurement.IsEnabled();
   m_Config.MeasureMode = static_cast<int>(m_Measurement.GetMode());
   m_Config.Measurements = m_Measurement.GetCompleted();
+  return true;
+}
+
+bool ViewportPanel::DropAssetAtScreenPosition(const std::string& physicalPath,
+                                              float localX, float localY,
+                                              float viewportWidth,
+                                              float viewportHeight) {
+  if (!m_DropAssetCallback || !m_Camera) return false;
+  const std::string path = ExtractViewportDropAssetPath(
+      physicalPath.c_str(), static_cast<int>(physicalPath.size() + 1));
+  if (path.empty()) return false;
+  if (!std::isfinite(localX) || !std::isfinite(localY) ||
+      !std::isfinite(viewportWidth) || !std::isfinite(viewportHeight) ||
+      viewportWidth <= 0.0f || viewportHeight <= 0.0f)
+    return false;
+  if (localX < 0.0f || localY < 0.0f ||
+      localX > viewportWidth || localY > viewportHeight)
+    return false;
+
+  const float ndcX = localX / viewportWidth * 2.0f - 1.0f;
+  const float ndcY = 1.0f - localY / viewportHeight * 2.0f;
+  Vec3 rayOrigin, rayDirection;
+  m_Camera->ScreenToRay(ndcX, ndcY, rayOrigin, rayDirection);
+  const float fallbackDistance =
+      (std::max)(1.0f, m_Camera->GetDistance());
+  const EditorViewportDropResult drop = ComputeEditorViewportDropPosition(
+      rayOrigin, rayDirection, 0.0f, fallbackDistance);
+  if (!drop.valid) return false;
+
+  const float position[3] = { drop.position.x, drop.position.y,
+                              drop.position.z };
+  m_DropAssetCallback(path, position);
   return true;
 }
 
@@ -651,6 +684,9 @@ void ViewportPanel::OnImGui() {
     m_NeedsFBOUpdate = true;
     if (m_Camera)
       m_Camera->SetViewportSize((float)m_RenderWidth, (float)m_RenderHeight);
+    if (m_ResizeCallback)
+      m_ResizeCallback(static_cast<int32>(m_RenderWidth),
+                       static_cast<int32>(m_RenderHeight));
   }
 
   // 3. 先绘制 3D 纹理底图
@@ -659,6 +695,14 @@ void ViewportPanel::OnImGui() {
     ImGui::Image((ImTextureID)(uint64)m_ColorTexture,
                  ImVec2((float)m_DisplayWidth, (float)m_DisplayHeight),
                  ImVec2(0, 1), ImVec2(1, 0));
+  }
+
+  // 3b. 可选图层叠加（如 SceneViewerPanel 的包围盒/标签），绘制在场景图之上。
+  if (m_LayerDrawCallback && m_Camera) {
+    const ImVec2 savedCursor = ImGui::GetCursorScreenPos();
+    ImGui::SetCursorScreenPos(m_ViewportBounds[0]);
+    m_LayerDrawCallback(m_Camera.get(), ImGui::GetIO().DeltaTime);
+    ImGui::SetCursorScreenPos(savedCursor);
   }
 
   // 4. 【交互层】：InvisibleButton 覆盖渲染区
@@ -672,6 +716,24 @@ void ViewportPanel::OnImGui() {
   // 5. 【状态捕获】：立即读取按钮状态
   m_Hovered = ImGui::IsItemHovered();
   m_Focused = ImGui::IsWindowFocused();
+
+  // ── 资源拖放目标：从资产浏览器拖入视口 ──
+  if (ImGui::BeginDragDropTarget()) {
+    if (const ImGuiPayload* payload =
+            ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
+      const std::string assetPath = ExtractViewportDropAssetPath(
+          static_cast<const char*>(payload->Data), payload->DataSize);
+      if (!assetPath.empty() && m_DisplayWidth > 0 && m_DisplayHeight > 0) {
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        DropAssetAtScreenPosition(
+            assetPath, mouse.x - m_ViewportBounds[0].x,
+            mouse.y - m_ViewportBounds[0].y,
+            static_cast<float>(m_DisplayWidth),
+            static_cast<float>(m_DisplayHeight));
+      }
+    }
+    ImGui::EndDragDropTarget();
+  }
   if (m_DisplayWidth > 0 && m_DisplayHeight > 0) {
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const float localX = mouse.x - m_ViewportBounds[0].x;
