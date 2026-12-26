@@ -497,6 +497,34 @@ namespace Engine {
             m_OnAssetSelect(guid, physicalPath);
     }
 
+    bool AssetBrowserPanel::NotifyAssetDrag(const AssetBrowserEntry& entry) {
+        if (!CanDragAssetBrowserEntry(entry,
+                                      IsReadOnlyPath(entry.virtualPath)))
+            return false;
+        if (!m_OnAssetDrag) return false;
+        m_OnAssetDrag(entry.guid, entry.physicalPath);
+        return true;
+    }
+
+    void AssetBrowserPanel::DrawAssetDragSource(const AssetBrowserEntry& entry,
+                                                const char* icon) {
+        if (m_IsRenaming ||
+            !CanDragAssetBrowserEntry(entry,
+                                      IsReadOnlyPath(entry.virtualPath)))
+            return;
+        if (!ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID))
+            return;
+        if (!m_AssetDragNotified) {
+            m_AssetDragNotified = true;
+            NotifyAssetDrag(entry);
+        }
+        ImGui::SetDragDropPayload("CONTENT_BROWSER_ITEM",
+                                  entry.physicalPath.c_str(),
+                                  entry.physicalPath.size() + 1);
+        ImGui::Text("%s %s", icon, entry.displayName.c_str());
+        ImGui::EndDragDropSource();
+    }
+
     AssetBrowserEntry AssetBrowserPanel::MakeEntry(const GUID& guid) {
         AssetBrowserEntry e; e.guid = guid;
         if (auto* meta = m_Database ? m_Database->GetMeta(guid) : nullptr) {
@@ -563,6 +591,8 @@ namespace Engine {
 
     void AssetBrowserPanel::OnImGui() {
         if (!m_Visible) return;
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+            m_AssetDragNotified = false;
         ImGui::SetNextWindowSize(ImVec2(1000, 650), ImGuiCond_FirstUseEver);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
         ImGui::Begin("Content Browser", &m_Visible);
@@ -719,7 +749,7 @@ namespace Engine {
             if (sel && ImGui::IsKeyPressed(ImGuiKey_F2)) { m_IsRenaming = true; m_RenamingGUID = entry.guid; std::string_view nwe = entry.isDirectory ? std::string_view(entry.displayName) : ExtractStem(entry.displayName); std::strncpy(m_RenameBuffer, nwe.data(), sizeof(m_RenameBuffer)-1); }
             dl->AddText(ImVec2(tx, p1.y - 25.0f), IM_COL32_WHITE, entry.displayName.c_str());
         }
-        if (!entry.isDirectory && !IsReadOnlyPath(entry.virtualPath)) { if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) { ImGui::SetDragDropPayload("CONTENT_BROWSER_ITEM", entry.physicalPath.c_str(), entry.physicalPath.size() + 1); ImGui::Text("%s %s", icon, entry.displayName.c_str()); ImGui::EndDragDropSource(); } }
+        DrawAssetDragSource(entry, icon);
         if (ImGui::BeginPopupContextItem("AssetContextMenu")) { m_SelectedEntryIndex = index; m_SelectedGUID = entry.guid; DrawContextMenuAsset(entry); ImGui::EndPopup(); }
         ImGui::PopID();
     }
@@ -1013,6 +1043,8 @@ namespace Engine {
                         m_OnAssetSelect(entry.guid, entry.physicalPath);
                     }
                 }
+                DrawAssetDragSource(
+                    entry, GetFileTypeIcon(entry.type, entry.isDirectory));
                 if (ImGui::BeginPopupContextItem("AssetListContext")) {
                     m_SelectedEntryIndex = i;
                     m_SelectedGUID = entry.guid;

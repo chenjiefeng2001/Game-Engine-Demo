@@ -77,6 +77,11 @@ namespace Engine {
         void SelectAsset(const GUID& guid);
         void Refresh();
 
+        /// Fires the registered AssetDragCallback for a draggable entry.
+        /// Directories, blank physical paths, read-only mounts and entries
+        /// without a registered callback fail closed with false.
+        bool NotifyAssetDrag(const AssetBrowserEntry& entry);
+
         enum class ViewMode : uint8_t { Grid, List, LargeIcon };
         ViewMode GetViewMode() const { return m_ViewMode; }
         void SetViewMode(ViewMode mode);
@@ -128,6 +133,7 @@ namespace Engine {
         void DrawDirectoryTree();
         void DrawAssetGrid();
         void DrawAssetTile(const AssetBrowserEntry& entry, int index);
+        void DrawAssetDragSource(const AssetBrowserEntry& entry, const char* icon);
         void DrawListView();
         void DrawContextMenuEmptySpace();
         void DrawContextMenuAsset(const AssetBrowserEntry& entry);
@@ -189,6 +195,7 @@ namespace Engine {
         bool m_ShowTagEditor = false;
 
         std::atomic<bool> m_NeedRefresh{false};
+        bool m_AssetDragNotified = false;
         AssetSelectCallback m_OnAssetSelect;
         AssetDragCallback m_OnAssetDrag;
 
