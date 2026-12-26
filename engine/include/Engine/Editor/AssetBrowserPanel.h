@@ -77,12 +77,34 @@ namespace Engine {
         void SelectAsset(const GUID& guid);
         void Refresh();
 
+        enum class ViewMode : uint8_t { Grid, List, LargeIcon };
+        ViewMode GetViewMode() const { return m_ViewMode; }
+        void SetViewMode(ViewMode mode);
+        bool IsFilterBarVisible() const { return m_ShowFilterBar; }
+        void SetShowFilterBar(bool show) { m_ShowFilterBar = show; }
+        void SetTypeFilter(AssetType type) { m_TypeFilter = type; }
+        AssetType GetTypeFilter() const { return m_TypeFilter; }
+        void SetFavoritesOnlyFilter(bool only) { m_FavoritesOnlyFilter = only; }
+        bool GetFavoritesOnlyFilter() const { return m_FavoritesOnlyFilter; }
+        const std::string& GetCurrentDirectory() const { return m_CurrentDir; }
+        void SetSearchText(const std::string& query) { m_SearchText = query; }
+        const std::string& GetSearchText() const { return m_SearchText; }
+
         // ── VFS ──
         void Mount(const std::string& mountName, const std::string& physicalPath, bool readOnly = false, int priority = 0);
         void Unmount(const std::string& mountName);
         const std::vector<VFSMountPoint>& GetMountPoints() const { return m_MountPoints; }
         void SetActiveRoot(const std::string& rootName) { m_ActiveRoot = rootName; }
         std::string GetActiveRoot() const { return m_ActiveRoot; }
+        /// Resolves "Mount:sub" or database virtual "Assets/sub" to a physical
+        /// path; invalid mounts, escaping paths or missing databases fail
+        /// closed with an empty string.
+        std::string ResolveVFSPath(const std::string& virtualPath) const;
+        /// Maps a physical path under a mount (preferring m_ActiveRoot) to
+        /// "Mount:relative"; falls back to the database virtual path, then "".
+        std::string VFSToVirtual(const std::string& physicalPath) const;
+        bool IsReadOnlyPath(const std::string& virtualPath) const;
+        bool IsPathUnderMount(const std::string& path, const VFSMountPoint& mount) const;
 
         // ── 标签系统 ──
         void AddTag(const GUID& guid, const std::string& tag);
@@ -133,12 +155,6 @@ namespace Engine {
         void RenameAsset(const AssetBrowserEntry& entry, const std::string& newName);
         void DuplicateAsset(const AssetBrowserEntry& entry);
 
-        // ── VFS ──
-        std::string ResolveVFSPath(const std::string& virtualPath) const;
-        std::string VFSToVirtual(const std::string& physicalPath) const;
-        bool IsReadOnlyPath(const std::string& virtualPath) const;
-        bool IsPathUnderMount(const std::string& path, const VFSMountPoint& mount) const;
-
         // ── 重命名 ──
         bool m_IsRenaming = false;
         GUID m_RenamingGUID;
@@ -158,11 +174,12 @@ namespace Engine {
         int m_SelectedEntryIndex = -1;
         GUID m_SelectedGUID;
 
-        enum class ViewMode : uint8_t { Grid, List, LargeIcon };
         ViewMode m_ViewMode = ViewMode::Grid;
         float m_IconSize = 64.0f;
 
         bool m_ShowFilterBar = false;
+        AssetType m_TypeFilter = AssetType::Unknown;
+        bool m_FavoritesOnlyFilter = false;
         bool m_ShowImportSettings = false;
         AssetBrowserEntry m_SelectedForImport;
         bool m_ShowDependencyGraph = false;

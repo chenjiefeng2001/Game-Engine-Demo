@@ -1,5 +1,6 @@
 #include "Engine/Editor/AssetBrowserPanel.h"
 #include "Engine/Editor/AssetDatabase.h"
+#include "Engine/Editor/EditorAssetBrowserTools.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Editor/IconsFontAwesome6.h"
 
@@ -43,35 +44,44 @@ namespace Engine {
 
     bool SearchQuery::Match(const AssetBrowserEntry& entry) const {
         if (tokens.empty()) return true;
-        std::string_view lowName(entry.displayName);
+        const std::string lowName =
+            AssetBrowserToolsDetail::LowerAscii(entry.displayName);
         for (const auto& tok : tokens) {
-            std::string lowVal = tok.value;
-            std::transform(lowVal.begin(), lowVal.end(), lowVal.begin(), ::tolower);
+            const std::string lowVal =
+                AssetBrowserToolsDetail::LowerAscii(tok.value);
             switch (tok.type) {
                 case SearchToken::TypeFilter: {
-                    std::string tname = AssetTypeName(entry.type);
-                    std::transform(tname.begin(), tname.end(), tname.begin(), ::tolower);
-                    if (tname.find(lowVal) == std::string::npos) return false; break;
+                    const std::string tname = AssetBrowserToolsDetail::LowerAscii(
+                        AssetTypeName(entry.type));
+                    if (tname.find(lowVal) == std::string::npos) return false;
+                    break;
                 }
                 case SearchToken::NameFilter: {
-                    std::string ln(lowName);
-                    std::transform(ln.begin(), ln.end(), ln.begin(), ::tolower);
-                    if (ln.find(lowVal) == std::string::npos) return false; break;
+                    if (lowName.find(lowVal) == std::string::npos) return false;
+                    break;
                 }
                 case SearchToken::SizeFilter: {
-                    int64_t val = std::stoll(tok.value);
-                    bool ok = false;
-                    if (tok.op == ">")  ok = (entry.fileSize > val);
-                    if (tok.op == "<")  ok = (entry.fileSize < val);
-                    if (tok.op == ">=") ok = (entry.fileSize >= val);
-                    if (tok.op == "<=") ok = (entry.fileSize <= val);
-                    if (tok.op == ":")  ok = (entry.fileSize == val);
-                    if (!ok) return false; break;
+                    try {
+                        size_t parsed = 0;
+                        const long long val = std::stoll(tok.value, &parsed);
+                        if (parsed != tok.value.size()) return false;
+                        bool ok = false;
+                        if (tok.op == ">")  ok = (entry.fileSize > val);
+                        if (tok.op == "<")  ok = (entry.fileSize < val);
+                        if (tok.op == ">=") ok = (entry.fileSize >= val);
+                        if (tok.op == "<=") ok = (entry.fileSize <= val);
+                        if (tok.op == ":")  ok = (entry.fileSize == val);
+                        if (!ok) return false;
+                    } catch (const std::exception&) {
+                        return false;
+                    }
+                    break;
                 }
+                case SearchToken::TagFilter:
+                    break; // evaluated by MatchQuery against the tag store
                 default: {
-                    std::string ln(lowName);
-                    std::transform(ln.begin(), ln.end(), ln.begin(), ::tolower);
-                    if (ln.find(lowVal) == std::string::npos) return false; break;
+                    if (lowName.find(lowVal) == std::string::npos) return false;
+                    break;
                 }
             }
         }
@@ -101,17 +111,135 @@ namespace Engine {
     void AssetBrowserPanel::Unmount(const std::string& name) {
         m_MountPoints.erase(std::remove_if(m_MountPoints.begin(), m_MountPoints.end(), [&](auto& mp) { return mp.mountName == name; }), m_MountPoints.end());
     }
-    std::string AssetBrowserPanel::ResolveVFSPath(const std::string& vp) const {
-        auto c = vp.find(':'); if (c == std::string::npos) return vp;
-        std::string mn = vp.substr(0, c), rp = vp.substr(c + 1);
-        for (auto& mp : m_MountPoints) if (mp.mountName == mn) return (std::filesystem::path(mp.physicalPath) / rp).string();
-        return vp;
+    std::string AssetBrowserPanel::ResolveVFSPath(
+        const std::string& virtualPath) const {
+        if (virtualPath.find(':') != std::string::npos) {
+            std::string mountName;
+            std::string relative;
+            if (!ParseMountVfsPath(virtualPath, mountName, relative))
+                return "";
+            for (const VFSMountPoint& mount : m_MountPoints) {
+                if (mount.mountName != mountName) continue;
+                return BuildMountPhysicalPath(mount.physicalPath, relative);
+            }
+            return "";
+        }
+        if (m_Database && (virtualPath == "Assets" ||
+                           virtualPath.starts_with("Assets/"))) {
+            return m_Database->ToPhysicalPath(virtualPath);
+        }
+        return virtualPath;
     }
+
+    std::string AssetBrowserPanel::VFSToVirtual(
+        const std::string& physicalPath) const {
+        if (physicalPath.empty()) return "";
+        auto mountedVirtual = [&](const VFSMountPoint& mount) -> std::string {
+            if (!IsPathUnderMount(physicalPath, mount)) return "";
+            std::error_code ec;
+            const std::filesystem::path root =
+                std::filesystem::absolute(std::filesystem::path(mount.physicalPath), ec)
+                    .lexically_normal();
+            if (ec) return "";
+            const std::filesystem::path target =
+                std::filesystem::absolute(std::filesystem::path(physicalPath), ec)
+                    .lexically_normal();
+            if (ec) return "";
+            const std::filesystem::path relative = target.lexically_relative(root);
+            if (relative.empty()) return "";
+            return FormatMountVfsPath(mount.mountName, relative.generic_string());
+        };
+        for (const VFSMountPoint& mount : m_MountPoints) {
+            if (mount.mountName != m_ActiveRoot) continue;
+            const std::string mapped = mountedVirtual(mount);
+            if (!mapped.empty()) return mapped;
+        }
+        for (const VFSMountPoint& mount : m_MountPoints) {
+            const std::string mapped = mountedVirtual(mount);
+            if (!mapped.empty()) return mapped;
+        }
+        if (m_Database) {
+            const GUID guid = m_Database->GetGUID(physicalPath);
+            if (guid.IsValid()) {
+                const std::string virtualPath = m_Database->GetVirtualPath(guid);
+                if (!virtualPath.empty()) return virtualPath;
+            }
+        }
+        return "";
+    }
+
     bool AssetBrowserPanel::IsReadOnlyPath(const std::string& vp) const {
-        auto c = vp.find(':'); if (c == std::string::npos) return false;
-        std::string mn = vp.substr(0, c);
-        for (auto& mp : m_MountPoints) if (mp.mountName == mn) return mp.isReadOnly;
+        std::string mn;
+        std::string relative;
+        if (!ParseMountVfsPath(vp, mn, relative)) return false;
+        for (const auto& mp : m_MountPoints)
+            if (mp.mountName == mn) return mp.isReadOnly;
         return false;
+    }
+
+    bool AssetBrowserPanel::IsPathUnderMount(const std::string& path,
+                                             const VFSMountPoint& mount) const {
+        return IsPathWithinRoot(mount.physicalPath, path);
+    }
+
+    void AssetBrowserPanel::SetViewMode(ViewMode mode) {
+        m_ViewMode = mode;
+        m_IconSize = mode == ViewMode::LargeIcon ? 96.0f : 64.0f;
+    }
+
+    void AssetBrowserPanel::NavigateTo(const std::string& virtualPath) {
+        if (virtualPath.empty()) return;
+        std::string target = virtualPath;
+        std::replace(target.begin(), target.end(), '\\', '/');
+        while (target.size() > 1 && target.back() == '/') target.pop_back();
+        if (target.find(':') != std::string::npos) {
+            std::string mountName;
+            std::string relative;
+            if (!ParseMountVfsPath(target, mountName, relative)) return;
+            bool found = false;
+            for (const VFSMountPoint& mount : m_MountPoints) {
+                if (mount.mountName != mountName) continue;
+                found = true;
+                m_ActiveRoot = mount.mountName;
+                break;
+            }
+            if (!found) return;
+            target = FormatMountVfsPath(mountName, relative);
+        } else {
+            std::string normalized;
+            if (!NormalizeAssetRelativeSubpath(target, normalized)) return;
+            target = normalized;
+            if (target != "Assets" && !target.starts_with("Assets/")) return;
+            if (m_Database) {
+                const std::string physical = m_Database->ToPhysicalPath(target);
+                std::error_code ec;
+                if (physical.empty() ||
+                    !std::filesystem::is_directory(physical, ec) || ec)
+                    return;
+            }
+        }
+        m_CurrentDir = target;
+        m_ActiveCollection.clear();
+        m_ShowFavoritesPanel = false;
+        m_SelectedEntryIndex = -1;
+        m_SelectedGUID = GUID{};
+        RefreshDirectories();
+        m_SelectedDirIndex = -1;
+        for (size_t i = 0; i < m_Directories.size(); ++i) {
+            if (m_Directories[i] == m_CurrentDir) {
+                m_SelectedDirIndex = static_cast<int>(i);
+                break;
+            }
+        }
+        Refresh();
+    }
+
+    std::string AssetBrowserPanel::FormatFileSize(int64_t bytes) const {
+        return FormatAssetBrowserSize(bytes);
+    }
+
+    std::string AssetBrowserPanel::FormatTime(int64_t timestamp) const {
+        return FormatAssetBrowserTime(timestamp);
     }
 
     void AssetBrowserPanel::AddTag(const GUID& g, const std::string& t) { if (!t.empty()) { m_Tags[g].insert(t); m_AllTags.insert(t); } }
@@ -162,33 +290,54 @@ namespace Engine {
         if (!m_Database) return;
         RefreshDirectories();
 
-        // 将扫描任务发往后台线程
-        if (!g_AsyncBusy.exchange(true)) {
-            auto db = m_Database;
-            auto curDir = m_CurrentDir;
-            auto searchText = m_SearchText;
-            auto activeCollection = m_ActiveCollection;
-            auto showFav = m_ShowFavoritesPanel;
-            auto* favSet = &m_Favorites;
-            auto* tagMap = &m_Tags;
+        if (g_AsyncBusy.exchange(true)) {
+            m_NeedRefresh = true;
+            return;
+        }
+        auto db = m_Database;
+        auto curDir = m_CurrentDir;
+        auto activeCollection = m_ActiveCollection;
+        auto showFav = m_ShowFavoritesPanel;
+        auto mounts = m_MountPoints;
+        std::set<GUID> favorites = m_Favorites;
 
-            g_AssetScanner = std::jthread([db, curDir, searchText, activeCollection, showFav, favSet, tagMap]() {
-                std::vector<AssetBrowserEntry> result;
+        g_AssetScanner = std::jthread([db, curDir, activeCollection, showFav,
+                                       mounts, favorites]() {
+            std::vector<AssetBrowserEntry> result;
+            auto isFav = [&](const GUID& guid) {
+                return favorites.count(guid) > 0;
+            };
 
-                SearchQuery q;
-                if (!searchText.empty()) {
-                    // 简单解析——仅做基本文本过滤
-                    SearchToken t; t.type = SearchToken::Text; t.value = searchText;
-                    q.tokens.push_back(t);
+            bool isMountPath = curDir.find(':') != std::string::npos;
+
+            if (isMountPath) {
+                std::string mountName;
+                std::string relative;
+                if (ParseMountVfsPath(curDir, mountName, relative)) {
+                    for (const VFSMountPoint& mount : mounts) {
+                        if (mount.mountName != mountName) continue;
+                        auto entries = ScanMountDirectory(
+                            mount.mountName, mount.physicalPath, relative);
+                        for (auto& e : entries) {
+                            if (db) {
+                                const GUID guid = db->GetGUID(e.physicalPath);
+                                if (guid.IsValid()) {
+                                    if (const AssetMeta* meta = db->GetMeta(guid)) {
+                                        e.guid = meta->guid;
+                                        e.type = meta->type;
+                                        e.fileSize = meta->fileSize;
+                                        e.lastModified = meta->lastModifiedTime;
+                                        e.hasMetaFile = true;
+                                        e.isFavorite = isFav(guid);
+                                    }
+                                }
+                            }
+                            result.push_back(std::move(e));
+                        }
+                        break;
+                    }
                 }
-
-                auto colonPos = curDir.find(':');
-                bool isMountRoot = (colonPos != std::string::npos && (colonPos + 1) >= (int)curDir.size());
-
-                if (isMountRoot) {
-                    std::string mn = curDir.substr(0, colonPos);
-                    // 简化：不在此做挂载点扫描
-                } else if (!activeCollection.empty()) {
+            } else if (!activeCollection.empty()) {
                     // 收藏集：全量扫描
                     if (db) {
                         for (auto& guid : db->GetAllAssets()) {
@@ -199,7 +348,7 @@ namespace Engine {
                                 e.physicalPath = meta->originalPath;
                                 e.type = meta->type; e.fileSize = meta->fileSize;
                                 e.isDirectory = meta->isDirectory;
-                                e.isFavorite = (favSet->count(guid) > 0);
+                                e.isFavorite = isFav(guid);
                                 result.push_back(std::move(e));
                             }
                         }
@@ -207,7 +356,7 @@ namespace Engine {
                 } else if (showFav) {
                     // 收藏夹
                     if (db) {
-                        for (auto& f : *favSet) {
+                        for (const auto& f : favorites) {
                             if (auto* meta = db->GetMeta(f)) {
                                 AssetBrowserEntry e; e.guid = f;
                                 e.displayName = std::string(ExtractFileName(meta->originalPath));
@@ -227,14 +376,7 @@ namespace Engine {
                                 e.displayName = std::string(ExtractFileName(meta->originalPath));
                                 e.virtualPath = meta->virtualPath; e.physicalPath = meta->originalPath;
                                 e.type = meta->type; e.fileSize = meta->fileSize;
-                                e.isDirectory = meta->isDirectory; e.isFavorite = (favSet->count(guid) > 0);
-                                // 简单搜索过滤
-                                if (!searchText.empty()) {
-                                    std::string sn(searchText), dn(e.displayName);
-                                    std::transform(sn.begin(), sn.end(), sn.begin(), ::tolower);
-                                    std::transform(dn.begin(), dn.end(), dn.begin(), ::tolower);
-                                    if (dn.find(sn) == std::string::npos) continue;
-                                }
+                                e.isDirectory = meta->isDirectory; e.isFavorite = isFav(guid);
                                 result.push_back(std::move(e));
                             }
                         }
@@ -272,8 +414,6 @@ namespace Engine {
                 }
                 g_AsyncBusy = false;
             });
-        }
-
         m_NeedRefresh = false;
     }
 
@@ -292,8 +432,28 @@ namespace Engine {
         // 从异步结果获取
         if (g_AsyncPending.exchange(false)) {
             std::lock_guard<std::mutex> lock(g_AsyncMutex);
-            m_Entries = std::move(g_AsyncResult);
+            std::vector<AssetBrowserEntry> raw = std::move(g_AsyncResult);
             g_AsyncResult.clear();
+            const SearchQuery query = ParseSearchQuery(m_SearchText);
+            m_Entries.clear();
+            m_Entries.reserve(raw.size());
+            for (auto& entry : raw) {
+                if (m_TypeFilter != AssetType::Unknown &&
+                    entry.type != m_TypeFilter)
+                    continue;
+                if (m_FavoritesOnlyFilter && !entry.isFavorite) continue;
+                if (!MatchQuery(entry, query)) continue;
+                m_Entries.push_back(std::move(entry));
+            }
+            if (m_SelectedGUID.IsValid()) {
+                m_SelectedEntryIndex = -1;
+                for (int i = 0; i < static_cast<int>(m_Entries.size()); ++i) {
+                    if (m_Entries[i].guid == m_SelectedGUID) {
+                        m_SelectedEntryIndex = i;
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -336,11 +496,11 @@ namespace Engine {
     }
 
     bool AssetBrowserPanel::PassesFilter(const AssetBrowserEntry& e) const {
-        if (m_SearchText.empty()) return true;
-        std::string s = m_SearchText, n = e.displayName;
-        std::transform(s.begin(), s.end(), s.begin(), ::tolower);
-        std::transform(n.begin(), n.end(), n.begin(), ::tolower);
-        return n.find(s) != std::string::npos;
+        if (m_TypeFilter != AssetType::Unknown && e.type != m_TypeFilter)
+            return false;
+        if (m_FavoritesOnlyFilter && !e.isFavorite) return false;
+        const SearchQuery query = ParseSearchQuery(m_SearchText);
+        return MatchQuery(e, query);
     }
 
     void AssetBrowserPanel::OpenAssetExternally(const std::string& p) { 
@@ -395,6 +555,8 @@ namespace Engine {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
         ImGui::Begin("Content Browser", &m_Visible);
         DrawToolbar();
+        DrawSearchBar();
+        if (m_ShowFilterBar) DrawFilterBar();
         if (ImGui::BeginTable("BrowserLayout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
             ImGui::TableSetupColumn("Tree", ImGuiTableColumnFlags_WidthFixed, 240.0f);
             ImGui::TableSetupColumn("Content", ImGuiTableColumnFlags_WidthStretch);
@@ -403,7 +565,9 @@ namespace Engine {
             ImGui::BeginChild("LeftTree", ImVec2(0, -28), false, ImGuiWindowFlags_NoScrollWithMouse);
             DrawDirectoryTree(); ImGui::EndChild();
             ImGui::TableSetColumnIndex(1);
-            DrawAssetGrid(); ImGui::EndTable();
+            if (m_ViewMode == ViewMode::List) DrawListView();
+            else DrawAssetGrid();
+            ImGui::EndTable();
         }
         DrawStatusBar();
         if (m_ShowCollectionPanel) DrawCollectionPanel();
@@ -420,7 +584,7 @@ namespace Engine {
         if (ImGui::BeginCombo("##root", m_ActiveRoot.c_str(), ImGuiComboFlags_WidthFitPreview)) {
             for (auto& mp : m_MountPoints) {
                 bool sel = (mp.mountName == m_ActiveRoot);
-                if (ImGui::Selectable((mp.mountName + (mp.isReadOnly ? " [RO]" : "")).c_str(), sel)) { m_ActiveRoot = mp.mountName; m_CurrentDir = mp.mountName + ":"; Refresh(); }
+                if (ImGui::Selectable((mp.mountName + (mp.isReadOnly ? " [RO]" : "")).c_str(), sel)) NavigateTo(mp.mountName + ":");
                 if (sel) ImGui::SetItemDefaultFocus();
             } ImGui::EndCombo();
         }
@@ -434,20 +598,21 @@ namespace Engine {
                 if (!first) { ImGui::SameLine(0, 2); ImGui::TextDisabled(">"); ImGui::SameLine(0, 2); }
                 if (first && tok.find(':') != std::string::npos) {
                     bool ro = false; for (auto& mp : m_MountPoints) if (mp.mountName == tok.substr(0, tok.find(':'))) { ro = mp.isReadOnly; break; }
-                    acc = tok; if (ImGui::Button((tok + (ro ? " [RO]" : "")).c_str())) { m_CurrentDir = acc; Refresh(); }
+                    acc = tok; if (ImGui::Button((tok + (ro ? " [RO]" : "")).c_str())) NavigateTo(acc);
                 } else {
-                    acc += (acc.empty() ? "" : "/") + tok; if (ImGui::Button(((first ? "\xef\x81\x9b " : "") + tok).c_str())) { m_CurrentDir = acc; Refresh(); }
+                    acc += (acc.empty() ? "" : "/") + tok; if (ImGui::Button(((first ? "\xef\x81\x9b " : "") + tok).c_str())) NavigateTo(acc);
                 } first = false;
             }
         }
-        float rightOffset = ImGui::GetWindowWidth() - 430.0f; ImGui::SameLine(rightOffset);
+        float rightOffset = (std::max)(0.0f, ImGui::GetWindowWidth() - 620.0f); ImGui::SameLine(rightOffset);
         if (ImGui::Button(ICON_FA_CIRCLE)) m_ShowFavoritesPanel = !m_ShowFavoritesPanel; if (ImGui::IsItemHovered()) ImGui::SetTooltip("Favorites"); ImGui::SameLine();
         if (ImGui::Button(ICON_FA_CUBES)) m_ShowCollectionPanel = !m_ShowCollectionPanel; if (ImGui::IsItemHovered()) ImGui::SetTooltip("Collections"); ImGui::SameLine();
         if (ImGui::Button(ICON_FA_SYNC)) { if (m_Database) m_Database->ScanSync(); Refresh(); } if (ImGui::IsItemHovered()) ImGui::SetTooltip("Refresh"); ImGui::SameLine();
-        ImGui::PushItemWidth(180.0f);
-        char sb[256] = {}; std::strncpy(sb, m_SearchText.c_str(), sizeof(sb)-1);
-        if (ImGui::InputTextWithHint("##search", "\xef\x80\x82 type: name: size:> tag:", sb, sizeof(sb))) { m_SearchText = sb; Refresh(); }
-        ImGui::PopItemWidth(); ImGui::EndChild();
+        if (ImGui::SmallButton("Grid")) SetViewMode(ViewMode::Grid); ImGui::SameLine();
+        if (ImGui::SmallButton("List")) SetViewMode(ViewMode::List); ImGui::SameLine();
+        if (ImGui::SmallButton("Large")) SetViewMode(ViewMode::LargeIcon); ImGui::SameLine();
+        if (ImGui::SmallButton(m_ShowFilterBar ? "Filters *" : "Filters")) m_ShowFilterBar = !m_ShowFilterBar;
+        ImGui::EndChild();
     }
 
     void AssetBrowserPanel::DrawDirectoryTree() {
@@ -455,7 +620,7 @@ namespace Engine {
             ImGuiTreeNodeFlags f = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth;
             std::string vd = mp.mountName + ":"; if (m_CurrentDir == vd) f |= ImGuiTreeNodeFlags_Selected;
             bool o = ImGui::TreeNodeEx((void*)(intptr_t)(&mp), f, "%s", (mp.mountName + (mp.isReadOnly ? " [RO]" : "")).c_str());
-            if (ImGui::IsItemClicked()) { m_CurrentDir = vd; m_ActiveCollection.clear(); Refresh(); }
+            if (ImGui::IsItemClicked()) NavigateTo(vd);
             if (o) { ImGui::TreePop(); }
         }
         ImGui::Separator();
@@ -463,8 +628,8 @@ namespace Engine {
         ImGuiTreeNodeFlags af = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth;
         if (m_CurrentDir == "Assets") af |= ImGuiTreeNodeFlags_Selected;
         bool ao = ImGui::TreeNodeEx((void*)(intptr_t)1, af, "%s", ICON_FA_FOLDER_OPEN " Assets");
-        if (ImGui::IsItemClicked()) { m_CurrentDir = "Assets"; m_ActiveCollection.clear(); m_ShowFavoritesPanel = false; Refresh(); }
-        if (ao) { auto dc = m_Directories; for (auto& d : dc) { if (d == "Assets" || d.empty() || d.find(':') != std::string::npos) continue; ImGuiTreeNodeFlags nf = ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_SpanAvailWidth; if (d == m_CurrentDir) nf |= ImGuiTreeNodeFlags_Selected; std::string dn = d; auto p = dn.rfind('/'); if (p != std::string::npos) dn = dn.substr(p + 1); bool no = ImGui::TreeNodeEx((void*)(&d), nf, "%s %s", ICON_FA_FOLDER_OPEN, dn.c_str()); if (ImGui::IsItemClicked()) { m_CurrentDir = d; m_ActiveCollection.clear(); Refresh(); } if (no) ImGui::TreePop(); } ImGui::TreePop(); }
+        if (ImGui::IsItemClicked()) NavigateTo("Assets");
+        if (ao) { auto dc = m_Directories; for (auto& d : dc) { if (d == "Assets" || d.empty() || d.find(':') != std::string::npos) continue; ImGuiTreeNodeFlags nf = ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_SpanAvailWidth; if (d == m_CurrentDir) nf |= ImGuiTreeNodeFlags_Selected; std::string dn = d; auto p = dn.rfind('/'); if (p != std::string::npos) dn = dn.substr(p + 1); bool no = ImGui::TreeNodeEx((void*)(&d), nf, "%s %s", ICON_FA_FOLDER_OPEN, dn.c_str()); if (ImGui::IsItemClicked()) NavigateTo(d); if (no) ImGui::TreePop(); } ImGui::TreePop(); }
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -523,7 +688,7 @@ namespace Engine {
         if (ImGui::IsItemHovered()) {
             if (!sel) dl->AddRectFilled(p0, p1, IM_COL32(70,70,70,100),6.0f);
             if (ImGui::IsMouseClicked(0)) { m_SelectedEntryIndex = index; m_SelectedGUID = entry.guid; if (m_OnAssetSelect) m_OnAssetSelect(entry.guid, entry.physicalPath); if (m_IsRenaming && m_RenamingGUID != entry.guid) m_IsRenaming = false; }
-            if (ImGui::IsMouseDoubleClicked(0)) { if (entry.isDirectory) { m_CurrentDir = entry.virtualPath; Refresh(); } else OpenAssetExternally(entry.physicalPath); }
+            if (ImGui::IsMouseDoubleClicked(0)) { if (entry.isDirectory) NavigateTo(entry.virtualPath); else OpenAssetExternally(entry.physicalPath); }
         }
 
         const char* icon = GetFileTypeIcon(entry.type, entry.isDirectory);
@@ -549,14 +714,50 @@ namespace Engine {
 
     void AssetBrowserPanel::DrawContextMenuEmptySpace() {
         if (ImGui::BeginPopup("AssetCreateMenu")) {
+            auto currentPhysical = [&]() -> std::string {
+                if (!m_Database || IsReadOnlyPath(m_CurrentDir)) return "";
+                return ResolveVFSPath(m_CurrentDir);
+            };
             if (ImGui::BeginMenu(ICON_FA_PLUS " Create")) {
-                if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN " Folder")) { if (m_Database && !IsReadOnlyPath(m_CurrentDir)) { std::string pp = m_Database->ToPhysicalPath(m_CurrentDir) + "/NewFolder"; std::filesystem::create_directory(pp); m_Database->ScanSync(); Refresh(); } }
+                if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN " Folder")) {
+                    const std::string root = currentPhysical();
+                    if (!root.empty()) {
+                        std::error_code ec;
+                        std::filesystem::create_directory(
+                            std::filesystem::path(root) / "NewFolder", ec);
+                        if (m_Database) m_Database->ScanSync();
+                        Refresh();
+                    }
+                }
                 ImGui::Separator();
-                if (ImGui::MenuItem(ICON_FA_CIRCLE " Material")) { if (m_Database && !IsReadOnlyPath(m_CurrentDir)) { std::string pp = m_Database->ToPhysicalPath(m_CurrentDir) + "/NewMaterial.mat"; std::ofstream f(pp); f << "{ \"type\": \"Material\" }"; f.close(); m_Database->ScanSync(); Refresh(); } }
-                if (ImGui::MenuItem(ICON_FA_CODE " Shader")) { if (m_Database && !IsReadOnlyPath(m_CurrentDir)) { std::string pp = m_Database->ToPhysicalPath(m_CurrentDir) + "/NewShader.sg"; std::ofstream f(pp); f << "{ \"type\": \"ShaderGraph\" }"; f.close(); m_Database->ScanSync(); Refresh(); } }
+                if (ImGui::MenuItem(ICON_FA_CIRCLE " Material")) {
+                    const std::string root = currentPhysical();
+                    if (!root.empty()) {
+                        const auto pp = std::filesystem::path(root) / "NewMaterial.mat";
+                        std::ofstream f(pp);
+                        f << "{ \"type\": \"Material\" }";
+                        f.close();
+                        if (m_Database) m_Database->ScanSync();
+                        Refresh();
+                    }
+                }
+                if (ImGui::MenuItem(ICON_FA_CODE " Shader")) {
+                    const std::string root = currentPhysical();
+                    if (!root.empty()) {
+                        const auto pp = std::filesystem::path(root) / "NewShader.sg";
+                        std::ofstream f(pp);
+                        f << "{ \"type\": \"ShaderGraph\" }";
+                        f.close();
+                        if (m_Database) m_Database->ScanSync();
+                        Refresh();
+                    }
+                }
                 ImGui::EndMenu();
             } ImGui::Separator();
-            if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN " Show in Explorer")) { if (m_Database) OpenAssetExternally(m_Database->ToPhysicalPath(m_CurrentDir)); }
+            if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN " Show in Explorer")) {
+                const std::string physical = ResolveVFSPath(m_CurrentDir);
+                if (!physical.empty()) OpenAssetExternally(physical);
+            }
             ImGui::EndPopup();
         }
     }
@@ -566,7 +767,7 @@ namespace Engine {
         bool isFav = IsFavorite(entry.guid); if (ImGui::MenuItem(isFav ? "[*] Unfavorite" : "[*] Favorite")) { ToggleFavorite(entry.guid); Refresh(); }
         if (ImGui::MenuItem("[Tags] Edit Tags")) m_ShowTagEditor = true;
         ImGui::Separator();
-        if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN " Open")) { if (entry.isDirectory) { m_CurrentDir = entry.virtualPath; Refresh(); } else OpenAssetExternally(entry.physicalPath); }
+        if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN " Open")) { if (entry.isDirectory) NavigateTo(entry.virtualPath); else OpenAssetExternally(entry.physicalPath); }
         if (ImGui::MenuItem(ICON_FA_EYE " Show in Explorer")) { std::system(("explorer /select,\"" + entry.physicalPath + "\"").c_str()); }
         if (ImGui::MenuItem(ICON_FA_GEAR " Import Settings...")) m_ShowImportSettings = true;
         if (!entry.isDirectory && ImGui::MenuItem(ICON_FA_CUBES " Show Dependencies")) m_ShowDependencyGraph = true;
@@ -669,7 +870,7 @@ namespace Engine {
     void AssetBrowserPanel::DrawCollectionPanel() {
         ImGui::SetNextWindowSize(ImVec2(350, 350), ImGuiCond_FirstUseEver);
         ImGui::Begin("Collections", &m_ShowCollectionPanel);
-        for (auto& sc : m_SmartCollections) { bool active = (m_ActiveCollection == sc.name); if (ImGui::Selectable((sc.name + (sc.isDynamic ? " (Dynamic)" : "")).c_str(), active)) { m_ActiveCollection = sc.name; Refresh(); } ImGui::SameLine(); if (ImGui::SmallButton(("Delete##" + sc.name).c_str())) { RemoveSmartCollection(sc.name); m_ActiveCollection.clear(); } }
+        for (auto& sc : m_SmartCollections) { bool active = (m_ActiveCollection == sc.name); if (ImGui::Selectable((sc.name + (sc.isDynamic ? " (Dynamic)" : "")).c_str(), active)) { m_ActiveCollection = sc.name; m_SearchText = sc.searchQuery; Refresh(); } ImGui::SameLine(); if (ImGui::SmallButton(("Delete##" + sc.name).c_str())) { RemoveSmartCollection(sc.name); m_ActiveCollection.clear(); } }
         ImGui::Separator();
         ImGui::InputText("Name", m_NewCollectionName, sizeof(m_NewCollectionName));
         ImGui::InputText("Query", m_NewCollectionQuery, sizeof(m_NewCollectionQuery));
@@ -682,11 +883,154 @@ namespace Engine {
         ImGui::BeginChild("AssetBrowserStatusBar", ImVec2(0, 24), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
         ImGui::SetCursorPos(ImVec2(10, 4)); int fc = 0; for (auto& e : m_Entries) if (e.isFavorite) fc++;
         ImGui::TextDisabled("%zu items%s | %d favorites | %d validations | Path: %s", m_Entries.size(), m_ActiveCollection.empty() ? "" : (" (Collection: " + m_ActiveCollection + ")").c_str(), fc, (int)m_ValidationFailures.size(), m_CurrentDir.c_str());
+        if (m_SelectedEntryIndex >= 0 &&
+            m_SelectedEntryIndex < static_cast<int>(m_Entries.size())) {
+            const AssetBrowserEntry& selected = m_Entries[m_SelectedEntryIndex];
+            ImGui::SameLine();
+            if (selected.isDirectory)
+                ImGui::TextDisabled("| %s (Folder)", selected.displayName.c_str());
+            else
+                ImGui::TextDisabled("| %s: %s | %s",
+                                    selected.displayName.c_str(),
+                                    FormatFileSize(selected.fileSize).c_str(),
+                                    FormatTime(selected.lastModified).c_str());
+        }
         ImGui::EndChild();
     }
 
-    void AssetBrowserPanel::DrawListView() {}
-    void AssetBrowserPanel::DrawSearchBar() {}
-    void AssetBrowserPanel::DrawFilterBar() {}
+    void AssetBrowserPanel::DrawSearchBar() {
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6, 4));
+        char buffer[256] = {};
+        std::strncpy(buffer, m_SearchText.c_str(), sizeof(buffer) - 1);
+        ImGui::SetNextItemWidth(
+            (std::max)(120.0f, ImGui::GetContentRegionAvail().x - 78.0f));
+        if (ImGui::InputTextWithHint("##AssetBrowserSearch",
+                                     "Search: type: name: size:> tag:",
+                                     buffer, sizeof(buffer))) {
+            m_SearchText = buffer;
+            Refresh();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Clear", ImVec2(64, 0))) {
+            m_SearchText.clear();
+            Refresh();
+        }
+        ImGui::PopStyleVar();
+    }
+
+    void AssetBrowserPanel::DrawFilterBar() {
+        static const AssetType kFilterTypes[] = {
+            AssetType::Unknown,       AssetType::Texture,
+            AssetType::Shader,        AssetType::AudioClip,
+            AssetType::Font,          AssetType::Scene,
+            AssetType::Model,         AssetType::Material,
+            AssetType::Prefab,        AssetType::Script,
+            AssetType::Animation,     AssetType::AnimationClip,
+            AssetType::PhysicsMaterial, AssetType::Video,
+            AssetType::ParticleSystem, AssetType::RenderTexture,
+            AssetType::ComputeShader, AssetType::Custom};
+        const char* preview = m_TypeFilter == AssetType::Unknown
+                                  ? "All Types"
+                                  : AssetTypeName(m_TypeFilter);
+        if (ImGui::BeginCombo("Type", preview)) {
+            for (AssetType type : kFilterTypes) {
+                const bool selected = (m_TypeFilter == type);
+                const char* label = type == AssetType::Unknown
+                                        ? "All Types"
+                                        : AssetTypeName(type);
+                if (ImGui::Selectable(label, selected)) {
+                    m_TypeFilter = type;
+                    Refresh();
+                }
+                if (selected) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        bool favoritesOnly = m_FavoritesOnlyFilter;
+        if (ImGui::Checkbox("Favorites Only", &favoritesOnly)) {
+            m_FavoritesOnlyFilter = favoritesOnly;
+            Refresh();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Reset Filters")) {
+            m_TypeFilter = AssetType::Unknown;
+            m_FavoritesOnlyFilter = false;
+            m_SearchText.clear();
+            Refresh();
+        }
+    }
+
+    void AssetBrowserPanel::DrawListView() {
+        ImGui::BeginChild("##AssetList", ImVec2(0, -28), false);
+        if (m_Entries.empty()) {
+            ImGui::TextDisabled("No assets matching criteria");
+        } else if (ImGui::BeginTable(
+                       "AssetListTable", 4,
+                       ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                           ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable)) {
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableSetupColumn("Name",
+                                    ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Type",
+                                    ImGuiTableColumnFlags_WidthFixed, 110.0f);
+            ImGui::TableSetupColumn("Size",
+                                    ImGuiTableColumnFlags_WidthFixed, 90.0f);
+            ImGui::TableSetupColumn("Modified",
+                                    ImGuiTableColumnFlags_WidthFixed, 130.0f);
+            ImGui::TableHeadersRow();
+            for (int i = 0; i < static_cast<int>(m_Entries.size()); ++i) {
+                const AssetBrowserEntry& entry = m_Entries[i];
+                ImGui::PushID(i);
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                const bool selected = (m_SelectedEntryIndex == i);
+                const std::string label =
+                    std::string(GetFileTypeIcon(entry.type, entry.isDirectory)) +
+                    " " + entry.displayName;
+                if (ImGui::Selectable(
+                        label.c_str(), selected,
+                        ImGuiSelectableFlags_SpanAllColumns |
+                            ImGuiSelectableFlags_AllowDoubleClick)) {
+                    m_SelectedEntryIndex = i;
+                    m_SelectedGUID = entry.guid;
+                    if (ImGui::IsMouseDoubleClicked(0)) {
+                        if (entry.isDirectory) NavigateTo(entry.virtualPath);
+                        else OpenAssetExternally(entry.physicalPath);
+                    } else if (m_OnAssetSelect) {
+                        m_OnAssetSelect(entry.guid, entry.physicalPath);
+                    }
+                }
+                if (ImGui::BeginPopupContextItem("AssetListContext")) {
+                    m_SelectedEntryIndex = i;
+                    m_SelectedGUID = entry.guid;
+                    DrawContextMenuAsset(entry);
+                    ImGui::EndPopup();
+                }
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(AssetTypeName(entry.type));
+                ImGui::TableNextColumn();
+                if (entry.isDirectory)
+                    ImGui::TextUnformatted("-");
+                else
+                    ImGui::TextUnformatted(
+                        FormatFileSize(entry.fileSize).c_str());
+                ImGui::TableNextColumn();
+                if (entry.isDirectory)
+                    ImGui::TextUnformatted("-");
+                else
+                    ImGui::TextUnformatted(
+                        FormatTime(entry.lastModified).c_str());
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+        if (ImGui::IsWindowHovered() &&
+            ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
+            !ImGui::IsAnyItemHovered())
+            ImGui::OpenPopup("AssetCreateMenu");
+        DrawContextMenuEmptySpace();
+        ImGui::EndChild();
+    }
 
 } // namespace Engine
