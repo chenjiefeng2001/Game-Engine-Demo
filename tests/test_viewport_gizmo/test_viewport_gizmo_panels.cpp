@@ -3871,4 +3871,64 @@ TEST(EditorSceneManager, PlayClonesIsolatesAndStopRestoresLifecycle) {
     }
 }
 
+TEST(SceneHierarchyPanel, LocksBlockMutationsAcrossSubtrees) {
+    using namespace Engine;
+    Scene scene;
+    auto root = std::make_shared<GameObject>("Hero");
+    auto child = std::make_shared<GameObject>("Weapon");
+    root->AddChild(child);
+    auto otherRoot = std::make_shared<GameObject>("Environment");
+    scene.AddObject(root);
+    scene.AddObject(otherRoot);
+    ASSERT_NE(root->GetSceneEntityId(), 0u);
+    ASSERT_NE(child->GetSceneEntityId(), 0u);
+
+    SceneHierarchyPanel panel(&scene);
+    UndoStack stack;
+    panel.SetUndoStack(&stack);
+    EXPECT_FALSE(panel.SetObjectLocked(nullptr, true));
+    EXPECT_FALSE(panel.IsObjectLocked(nullptr));
+    Scene foreignScene;
+    auto foreign = std::make_shared<GameObject>("Foreign");
+    foreignScene.AddObject(foreign);
+    EXPECT_FALSE(panel.SetObjectLocked(foreign.get(), true));
+    EXPECT_FALSE(panel.IsObjectLocked(foreign.get()));
+
+    ASSERT_TRUE(panel.SetObjectLocked(root.get(), true));
+    EXPECT_TRUE(panel.IsObjectLocked(root.get()));
+    EXPECT_FALSE(panel.IsObjectLocked(child.get()));
+    EXPECT_FALSE(panel.DuplicateObject(root.get()));
+    EXPECT_FALSE(panel.DuplicateObject(child.get()));
+    EXPECT_FALSE(panel.DeleteObject(root.get()));
+    EXPECT_FALSE(panel.DeleteObject(child.get()));
+    EXPECT_EQ(scene.GetObjects().size(), 2u);
+    ASSERT_EQ(root->GetChildren().size(), 1u);
+
+    // Unlocked sibling remains editable while locked subtree is protected.
+    EXPECT_TRUE(panel.DuplicateObject(otherRoot.get()));
+    EXPECT_EQ(scene.GetObjects().size(), 3u);
+    GameObject* copy = panel.GetSelected();
+    ASSERT_NE(copy, nullptr);
+    EXPECT_TRUE(panel.DeleteObject(copy));
+    EXPECT_EQ(scene.GetObjects().size(), 2u);
+
+    // Locked descendant blocks duplicating/deleting the whole ancestor.
+    ASSERT_TRUE(panel.SetObjectLocked(root.get(), false));
+    ASSERT_TRUE(panel.SetObjectLocked(child.get(), true));
+    EXPECT_FALSE(panel.DeleteObject(root.get()));
+    EXPECT_FALSE(panel.DeleteObject(child.get()));
+    EXPECT_FALSE(panel.DuplicateObject(root.get()));
+    EXPECT_FALSE(panel.DuplicateObject(child.get()));
+    ASSERT_TRUE(panel.SetObjectLocked(child.get(), false));
+    EXPECT_TRUE(panel.DeleteObject(child.get()));
+    EXPECT_EQ(root->GetChildren().size(), 0u);
+
+    ASSERT_TRUE(panel.SetObjectLocked(otherRoot.get(), true));
+    EXPECT_FALSE(panel.DeleteObject(otherRoot.get()));
+    ASSERT_TRUE(panel.SetObjectLocked(otherRoot.get(), false));
+    EXPECT_TRUE(panel.DeleteObject(otherRoot.get()));
+    EXPECT_EQ(scene.GetObjects().size(), 1u);
+    EXPECT_FALSE(panel.DeleteObject(nullptr));
+}
+
 } // namespace
