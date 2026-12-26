@@ -611,6 +611,15 @@ target_include_directories(test_presentation_policy PRIVATE ${CMAKE_SOURCE_DIR}/
 target_link_libraries(test_presentation_policy PRIVATE GTest::gtest_main)
 add_test(NAME test_presentation_policy COMMAND test_presentation_policy)
 
+# ── EngineAgentCore ABI / handles / RuntimeGuard / ActorTag audit (AI-0) ──
+add_executable(test_engine_agent
+    test_agent/EngineAgentAbiTest.cpp
+    test_agent/abi_c_compat.c
+)
+target_link_libraries(test_engine_agent PRIVATE EngineAgent EngineCore GTest::gtest_main)
+add_test(NAME test_engine_agent COMMAND test_engine_agent)
+set_tests_properties(test_engine_agent PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
 # ── 共享 PCH：多源测试 target ≥3 个源文件才启用 ──
 # 用例目标共 30+ 个、大多为 1–2 个源文件；只为 PCH 可摊薄的
 # 多源 target 注入 test_pch.h（gtest + glm + nlohmann/json + STL，

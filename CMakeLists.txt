@@ -96,6 +96,7 @@ option(ENABLE_COVERAGE "Enable code coverage" OFF)
 # 包含子模块
 add_subdirectory(third_party)
 add_subdirectory(engine)
+add_subdirectory(agent)
 add_subdirectory(bridge)
 add_subdirectory(sandbox)
 
