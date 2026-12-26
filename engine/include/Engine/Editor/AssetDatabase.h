@@ -59,6 +59,12 @@ namespace Engine {
         void ScanAsync();
         void ScanSync();
         void ScanIncremental();
+        /// Polls tracked assets when file watching is enabled: detects moved
+        /// files carrying a .meta (preserving GUID), deleted assets, modified
+        /// content/size and newly added files, persists .meta files/cache and
+        /// invokes callbacks after releasing the database lock. Fails closed
+        /// when the database is uninitialized, watching is disabled or the
+        /// asset root directory is missing.
         void Update();
 
         // ── GUID 查询 ──
@@ -85,6 +91,9 @@ namespace Engine {
         bool CreateMetaFile(const std::string& physicalPath);
         bool ReadMetaFile(const std::string& metaPath, AssetMeta& outMeta) const;
         bool WriteMetaFile(const std::string& metaPath, const AssetMeta& meta) const;
+        /// Rewrites the .meta file of every tracked asset; returns false if
+        /// any write fails (remaining assets are still attempted).
+        bool SaveAllMetaFiles();
         static std::string GetMetaPath(const std::string& physicalPath);
 
         // ── 导入管理 ──
@@ -118,8 +127,7 @@ namespace Engine {
 
         void ScanDirectory(const std::filesystem::path& dir, bool recursive);
         void ProcessFile(const std::filesystem::path& filePath);
-        void LoadMetaFile(const std::filesystem::path& metaPath);
-        void SaveAllMetaFiles();
+        bool LoadMetaFile(const std::filesystem::path& metaPath);
 
         void LoadCache();
         void SaveCache();

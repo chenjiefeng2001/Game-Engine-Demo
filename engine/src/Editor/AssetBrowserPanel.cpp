@@ -96,9 +96,20 @@ namespace Engine {
         Mount("Engine", "assets", true, 10);
         Mount("Game", "assets", false, 0);
         if (m_Database) {
-            AssetDatabaseCallbacks cbs;
+            AssetDatabaseCallbacks cbs = m_Database->GetCallbacks();
             cbs.onScanCompleted = [this]() { m_NeedRefresh = true; };
+            cbs.onAssetImported = [this](const GUID&, const std::string&) {
+                m_NeedRefresh = true;
+            };
+            cbs.onAssetDeleted = [this](const GUID&, const std::string&) {
+                m_NeedRefresh = true;
+            };
+            cbs.onAssetMoved = [this](const GUID&, const std::string&,
+                                      const std::string&) {
+                m_NeedRefresh = true;
+            };
             m_Database->SetCallbacks(cbs);
+            m_Database->EnableFileWatching(true);
         }
         Refresh();
     }
@@ -458,6 +469,7 @@ namespace Engine {
     }
 
     void AssetBrowserPanel::OnUpdate(float dt) {
+        if (m_Database) m_Database->Update();
         if (m_NeedRefresh) Refresh();
         // 每帧尝试获取异步结果
         if (g_AsyncPending.load()) {
