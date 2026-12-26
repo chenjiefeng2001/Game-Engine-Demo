@@ -604,6 +604,100 @@ internal static unsafe class EngineAgentNative
         float scaleMin, float scaleMax, float maxUvStretch,
         HealthIssueDescRaw* outIssues, uint capacity, uint* outCount);
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FrameSurfaceRaw
+    {
+        public ulong data;
+        public uint width;
+        public uint height;
+        public ulong row_pitch_bytes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FrameSourceRaw
+    {
+        public ulong frame_id;
+        public uint width;
+        public uint height;
+        public FrameSurfaceRaw color;
+        public FrameSurfaceRaw depth;
+        public FrameSurfaceRaw object_id;
+        public FrameSurfaceRaw normal;
+        public FrameSurfaceRaw velocity;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FrameChannelViewRaw
+    {
+        public uint channel;
+        public uint element_bytes;
+        public ulong data;
+        public uint width;
+        public uint height;
+        public ulong row_stride_bytes;
+        public ulong pixel_stride_bytes;
+        public uint valid;
+        public uint reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FrameObservationRaw
+    {
+        public uint struct_size;
+        public uint requested_mask;
+        public uint full_width;
+        public uint full_height;
+        public uint roi_x;
+        public uint roi_y;
+        public uint roi_width;
+        public uint roi_height;
+        public uint downsample;
+        public uint complete;
+        public ulong frame_id;
+        public FrameChannelViewRaw channel0;
+        public FrameChannelViewRaw channel1;
+        public FrameChannelViewRaw channel2;
+        public FrameChannelViewRaw channel3;
+        public FrameChannelViewRaw channel4;
+
+        internal readonly FrameChannelViewRaw GetChannel(int index) =>
+            index switch
+            {
+                0 => channel0,
+                1 => channel1,
+                2 => channel2,
+                3 => channel3,
+                4 => channel4,
+                _ => default
+            };
+    }
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern IntPtr EngineAgent_CreateFrameObserver();
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern void EngineAgent_DestroyFrameObserver(
+        IntPtr observer);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_FrameObserverObserve(
+        IntPtr observer, FrameSourceRaw* source, uint requestedMask,
+        uint roiX, uint roiY, uint roiWidth, uint roiHeight,
+        uint downsample, FrameObservationRaw* outObservation);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_GetFrameObserverCount(
+        IntPtr observer, out ulong count);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_ResetFrameObserver(
+        IntPtr observer);
+
     internal static unsafe string ReadFixedUtf8(byte* pointer, int capacity)
     {
         int length = 0;

@@ -31,7 +31,7 @@
 #endif
 
 #define ENGINE_AGENT_ABI_VERSION_MAJOR 1
-#define ENGINE_AGENT_ABI_VERSION_MINOR 9
+#define ENGINE_AGENT_ABI_VERSION_MINOR 10
 #define ENGINE_AGENT_ABI_VERSION \
     ((ENGINE_AGENT_ABI_VERSION_MAJOR << 16) | ENGINE_AGENT_ABI_VERSION_MINOR)
 
@@ -653,3 +653,85 @@ ENGINE_AGENT_API int32_t EngineAgent_HealthCollectIssues(
     uint32_t shader_error_count, float scale_min, float scale_max,
     float max_uv_stretch, EngineAgentHealthIssueDesc* out_issues,
     uint32_t capacity, uint32_t* out_count);
+
+/* ── 零拷贝帧观测 C ABI（AI-6.2 / ABI v1.10）────────────────────
+ * 与 AgentFrameObserver 同语义：调用方拥有源缓冲，输出通道视图只携带
+ * 地址（uint64）、尺寸与字节步长，不复制像素；ROI/降采样通过步长表达。
+ * 观察器句柄为不透明指针，内部 live-set 校验拒绝空/已销毁/伪造句柄。
+ */
+#define ENGINE_AGENT_FRAME_MAX_DIMENSION 16384u
+#define ENGINE_AGENT_FRAME_MAX_DOWNSAMPLE 64u
+
+enum {
+    ENGINE_AGENT_FRAME_CHANNEL_COLOR = 1u << 0,
+    ENGINE_AGENT_FRAME_CHANNEL_DEPTH = 1u << 1,
+    ENGINE_AGENT_FRAME_CHANNEL_OBJECT_ID = 1u << 2,
+    ENGINE_AGENT_FRAME_CHANNEL_NORMAL = 1u << 3,
+    ENGINE_AGENT_FRAME_CHANNEL_VELOCITY = 1u << 4,
+    ENGINE_AGENT_FRAME_CHANNEL_ALL = (1u << 5) - 1u
+};
+
+typedef void* EngineAgentFrameObserverHandle;
+
+typedef struct EngineAgentFrameSurface {
+    uint64_t data;
+    uint32_t width;
+    uint32_t height;
+    uint64_t row_pitch_bytes; /* 0 = tightly packed width * elementBytes */
+} EngineAgentFrameSurface;
+
+typedef struct EngineAgentFrameSource {
+    uint64_t frame_id;
+    uint32_t width;
+    uint32_t height;
+    EngineAgentFrameSurface color;
+    EngineAgentFrameSurface depth;
+    EngineAgentFrameSurface object_id;
+    EngineAgentFrameSurface normal;
+    EngineAgentFrameSurface velocity;
+} EngineAgentFrameSource;
+
+typedef struct EngineAgentFrameChannelView {
+    uint32_t channel;
+    uint32_t element_bytes;
+    uint64_t data;
+    uint32_t width;
+    uint32_t height;
+    uint64_t row_stride_bytes;
+    uint64_t pixel_stride_bytes;
+    uint32_t valid;
+    uint32_t reserved;
+} EngineAgentFrameChannelView;
+
+typedef struct EngineAgentFrameObservation {
+    uint32_t struct_size;
+    uint32_t requested_mask;
+    uint32_t full_width;
+    uint32_t full_height;
+    uint32_t roi_x;
+    uint32_t roi_y;
+    uint32_t roi_width;
+    uint32_t roi_height;
+    uint32_t downsample;
+    uint32_t complete;
+    uint64_t frame_id;
+    EngineAgentFrameChannelView channels[5];
+} EngineAgentFrameObservation;
+
+ENGINE_AGENT_API EngineAgentFrameObserverHandle
+EngineAgent_CreateFrameObserver(void);
+ENGINE_AGENT_API void EngineAgent_DestroyFrameObserver(
+    EngineAgentFrameObserverHandle observer);
+
+/** 观测一帧；失败关闭且不修改 out_observation。 */
+ENGINE_AGENT_API int32_t EngineAgent_FrameObserverObserve(
+    EngineAgentFrameObserverHandle observer,
+    const EngineAgentFrameSource* source, uint32_t requested_mask,
+    uint32_t roi_x, uint32_t roi_y, uint32_t roi_width,
+    uint32_t roi_height, uint32_t downsample,
+    EngineAgentFrameObservation* out_observation);
+
+ENGINE_AGENT_API int32_t EngineAgent_GetFrameObserverCount(
+    EngineAgentFrameObserverHandle observer, uint64_t* out_count);
+ENGINE_AGENT_API int32_t EngineAgent_ResetFrameObserver(
+    EngineAgentFrameObserverHandle observer);
