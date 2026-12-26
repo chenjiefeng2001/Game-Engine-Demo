@@ -1,5 +1,10 @@
 #include "Engine/DockspaceBuilder.h"
+
+#include "Engine/Core/Log.h"
+#include "Engine/Editor/EditorDockspaceLayoutTools.h"
+
 #include <imgui.h>
+#include <imgui_internal.h>
 
 namespace Engine {
 
@@ -17,10 +22,12 @@ namespace Engine {
         m_DockspaceId = static_cast<uint64>(ImGui::DockSpaceOverViewport(
             id, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode));
 
-        // ── 2. 首次运行 → 创建默认布局 ──
+        // ── 2. 首次运行（或 ResetLayout 之后）→ 创建默认布局 ──
         if (!m_LayoutInitialized) {
             SetupDefaultLayout();
-            m_LayoutInitialized = true;
+            // SetupDefaultLayout 失败（工作区尺寸非法）时保持未初始化，
+            // 下一帧再试；否则会留下一个完全没有停靠关系的空 DockSpace。
+            m_LayoutInitialized = m_LastLayoutValid;
         }
     }
 
@@ -30,48 +37,79 @@ namespace Engine {
     }
 
     // ============================================================
-    // 默认布局说明：
-    //
-    // 我们将 Dockspace 分割为以下区域：
+    // 默认布局
     //
     //   ┌──────────────┬──────────────────────┬──────────────┐
-    //   │              │                      │              │
-    //   │  Left Side   │      Center          │  Right Side  │
-    //   │  (Hierarchy) │    (Viewport)        │ (Inspector)  │
-    //   │              │                      │              │
+    //   │              │                      │  Inspector   │
+    //   │  Left Side   │      Center          │  (RightTop)  │
+    //   │  (Hierarchy) │    (Viewport)        ├──────────────┤
+    //   │              │                      │  RightBottom │
     //   ├──────────────┴──────────────────────┴──────────────┤
     //   │                   Bottom (Console)                 │
     //   └────────────────────────────────────────────────────┘
     //
-    // 使用 ImGui::Splitter 模拟方式在 ImGui master 分支实现初始布局：
-    //   1. 在主 Dockspace 上分割出底部区域 (25%)
-    //   2. 在上部区域分割出左右侧面板
-    // 由于 ImGui master 分支没有公开的 DockBuilder API，
-    // 我们通过创建带窗口名称的面板来达到初始布局目的。
-    //
-    // 注意：ImGui master 分支的 Docking 系统会自动从 imgui.ini 恢复布局，
-    //      如果用户已经调整过布局，这里的初始分割会被覆盖。
+    // 切分顺序与比例来自 EditorLayoutSpec.h（kLayout*Fraction），
+    // 窗口归属来自 kEditorDockEntries，切分算术来自
+    // EditorDockspaceLayoutTools.h —— 三处都不在这里重复写死。
     // ============================================================
 
     void DockspaceBuilder::SetupDefaultLayout() {
-        // ImGui master 分支没有公开的 DockBuilder API (仅在 docking 分支有)，
-        // 但 Docking 系统本身已启用 (ImGuiConfigFlags_DockingEnable)。
-        //
-        // 布局恢复策略：
-        //   1. 布局由 imgui.ini 自动持久化，用户调整后重启自动恢复
-        //   2. 我们只需要确保第一个运行时有合理的初始布局即可
-        //
-        // 通过 DockSpaceOverViewport() 创建的 Dockspace 默认是一个单一中央节点。
-        // 如果没有任何窗口被显式 Dock，所有窗口都会浮动在中央区域。
-        //
-        // 对于需要初始分割布局的场景，可以考虑以下替代方案：
-        //   - 切换到 imgui docking 分支启用 DockBuilder API
-        //   - 在单帧中手动创建带 Splitter 的窗口系统
-        //   - 依赖用户手动拖拽面板形成布局（imgui.ini 会记住）
-        //
-        // 当前实现启用 Docking 能力，面板会自动吸附到彼此边缘形成分割。
-        // 用户只需拖拽 "Scene Hierarchy" 到左边缘、"Console" 到底部，
-        // 布局即会形成上述结构，并被 imgui.ini 持久化。
+        m_LastLayoutValid = false;
+
+        const ImGuiViewport* viewport = ImGui::GetMainViewport();
+        if (!viewport || m_DockspaceId == 0) return;
+
+        const ImVec2 workSize = viewport->WorkSize;
+        if (!IsValidEditorDockspaceExtent(workSize.x, workSize.y)) return;
+
+        // 先算纯逻辑矩形：它同时充当 Fail-Closed 校验（任一区域塌陷即拒绝建布局）。
+        const EditorDockspaceLayout layout =
+            ComputeEditorDockspaceLayout(workSize.x, workSize.y);
+        if (!layout.valid) return;
+
+        const ImGuiID dockspaceId = static_cast<ImGuiID>(m_DockspaceId);
+
+        ImGui::DockBuilderRemoveNode(dockspaceId);
+        ImGui::DockBuilderAddNode(
+            dockspaceId,
+            ImGuiDockNodeFlags_DockSpace | ImGuiDockNodeFlags_PassthruCentralNode);
+        ImGui::DockBuilderSetNodeSize(dockspaceId, workSize);
+
+        ImGuiID mainNode = dockspaceId;
+        const ImGuiID dockBottom = ImGui::DockBuilderSplitNode(
+            mainNode, ImGuiDir_Down, kLayoutBottomFraction, nullptr, &mainNode);
+        const ImGuiID dockRight = ImGui::DockBuilderSplitNode(
+            mainNode, ImGuiDir_Right, kLayoutRightFraction, nullptr, &mainNode);
+        const ImGuiID dockLeft = ImGui::DockBuilderSplitNode(
+            mainNode, ImGuiDir_Left, kLayoutLeftFraction, nullptr, &mainNode);
+
+        ImGuiID dockRightTop = dockRight;
+        const ImGuiID dockRightBottom = ImGui::DockBuilderSplitNode(
+            dockRightTop, ImGuiDir_Down, kLayoutRightBottomFraction, nullptr,
+            &dockRightTop);
+
+        // 下标必须与 EditorDockZone 的枚举值一一对应。
+        const ImGuiID zoneNode[kEditorZoneCount] = {
+            dockLeft, mainNode, dockBottom, dockRightTop, dockRightBottom};
+
+        uint32 dockedWindows = 0;
+        for (size_t i = 0; i < kEditorDockEntryCount; ++i) {
+            const EditorDockEntry& entry = kEditorDockEntries[i];
+            const int zone = EditorDockZoneIndex(entry.Zone);
+            if (zone < 0 || zone >= kEditorZoneCount) continue;
+            if (!entry.WindowTitle || *entry.WindowTitle == '\0') continue;
+            ImGui::DockBuilderDockWindow(entry.WindowTitle, zoneNode[zone]);
+            ++dockedWindows;
+        }
+
+        ImGui::DockBuilderFinish(dockspaceId);
+
+        m_LastLayoutValid = dockedWindows > 0;
+        if (!m_LastLayoutValid) return;
+
+        m_LastDockedWindowCount = dockedWindows;
+        Log::Info("DockspaceBuilder: default layout applied ({} windows, {} zones)",
+                  dockedWindows, kEditorZoneCount);
     }
 
 } // namespace Engine

@@ -51,7 +51,7 @@ namespace Engine {
         void End();
 
         /**
-         * @brief 设置初始布局（仅在首次运行时生效）
+         * @brief 设置初始布局（仅在首次运行或 ResetLayout() 之后生效）
          *
          * 默认布局：
          *   ┌────────────┬──────────────┬────────────┐
@@ -62,13 +62,26 @@ namespace Engine {
          *   ├────────────┴──────────────┴────────────┤
          *   │              Console (Bottom)          │
          *   └────────────────────────────────────────┘
+         *
+         * 具体切分比例与窗口归属来自 EditorLayoutSpec.h（kLayout*Fraction、
+         * kEditorDockEntries），切分算术来自 EditorDockspaceLayoutTools.h；
+         * 本函数只负责把计算结果交给 DockBuilder 应用。
+         *
+         * Fail-Closed：工作区尺寸非法或任一区域会被切到 0 面积时直接返回，
+         * m_LastLayoutValid 保持 false，Begin() 下一帧重试而不是留下空布局。
          */
         void SetupDefaultLayout();
 
         /** @brief 查询是否已完成初始布局 */
         bool IsLayoutInitialized() const { return m_LayoutInitialized; }
 
-        /** @brief 标记布局为未初始化，下次 Begin() 时重新创建 */
+        /** @brief 最近一次 SetupDefaultLayout() 是否真的应用成功 */
+        bool IsLayoutApplied() const { return m_LastLayoutValid; }
+
+        /** @brief 最近一次应用成功时停靠的窗口数量（未应用时为 0） */
+        uint32 GetDockedWindowCount() const { return m_LastDockedWindowCount; }
+
+        /** @brief 标记布局为未初始化，下次 Begin() 时重新创建（如用户请求重置布局） */
         void ResetLayout() { m_LayoutInitialized = false; }
 
     private:
@@ -77,6 +90,12 @@ namespace Engine {
 
         /** 是否已完成初始布局设置 */
         bool m_LayoutInitialized = false;
+
+        /** 最近一次布局应用是否成功（Fail-Closed 判定结果） */
+        bool m_LastLayoutValid = false;
+
+        /** 最近一次成功停靠的窗口数量 */
+        uint32 m_LastDockedWindowCount = 0;
     };
 
 } // namespace Engine
