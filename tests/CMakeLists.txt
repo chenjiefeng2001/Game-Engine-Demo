@@ -617,6 +617,9 @@ add_executable(test_engine_agent
     test_agent/abi_c_compat.c
 )
 target_link_libraries(test_engine_agent PRIVATE EngineAgent EngineCore GTest::gtest_main)
+if(MSVC)
+  target_compile_options(test_engine_agent PRIVATE /bigobj)
+endif()
 if(TARGET EngineAgentNative)
   add_dependencies(test_engine_agent EngineAgentNative)
 endif()

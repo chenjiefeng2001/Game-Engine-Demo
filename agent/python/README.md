@@ -1,6 +1,6 @@
 # EngineAgent Python Native SDK
 
-In-process pybind11 extension over the stable EngineAgent C ABI (`ABI v1.8`).
+In-process pybind11 extension over the stable EngineAgent C ABI (`ABI v1.9`).
 The extension links the native `EngineAgent` static core directly (no IPC/HTTP),
 and exposes:
 
@@ -15,6 +15,12 @@ and exposes:
   and **DLPack** (`__dlpack__` / `__dlpack_device__`; DLPack 1.0 versioned
   read-only capsule with legacy capsule fallback), with ROI and integer
   downsample expressed purely as pointer/strides.
+- Stateless spatial / health oracles: `spatial_raycast`,
+  `spatial_find_overlaps`, `spatial_find_penetrations`,
+  `spatial_find_floating`, `spatial_is_supported`,
+  `spatial_classify_relation`, `spatial_find_aabbs_in_frustum`,
+  `spatial_query_occlusion`, `health_collect_issues` plus relative-relation,
+  severity and health issue-code constants.
 - `EngineAgentError` with `.code` and `.audit_sequence` attributes using the
   stable ABI error codes.
 
@@ -43,6 +49,7 @@ python -m pytest agent\python\tests\test_engine_agent_py.py -q
 python agent\python\examples\demo_scene_branch_trace.py
 python agent\python\examples\demo_preemption_pie.py
 python agent\python\examples\demo_observation_control_loop.py
+python agent\python\examples\demo_oracle_audit.py
 ```
 
 Each demo prints a `DEMO_OK <name> <summary>` line and covers a distinct agent
@@ -57,3 +64,5 @@ workflow:
 3. Vision observe-decide-act-step loop: 80 frames of in-place NumPy buffer
    updates observed through Buffer Protocol and DLPack read-only views with
    zero-copy pointer verification and deterministic repeated-run checksums.
+4. Spatial/health oracle audit: overlap/penetration/floating/raycast/occlusion
+   queries plus health issue collection with deterministic repair actions.

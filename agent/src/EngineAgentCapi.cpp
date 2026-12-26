@@ -2,6 +2,7 @@
 
 #include "AgentCore.h"
 
+#include <cmath>
 #include <cstring>
 #include <exception>
 #include <memory>
@@ -1181,6 +1182,424 @@ ENGINE_AGENT_API int32_t EngineAgent_GetPieInfo(
         out->input_pending = pie.PendingInputCount();
         out->input_consumed = pie.ConsumedInputCount();
         return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+/* ── Spatial / health oracle C ABI (AI-6.1 / ABI v1.9) ─────────────── */
+
+#include "engine_agent/AgentSpatialOracle.h"
+#include "engine_agent/AgentHealthOracle.h"
+
+namespace {
+
+using engine_agent::AgentAabb;
+using engine_agent::AgentAabbPair;
+using engine_agent::AgentAabbPenetration;
+using engine_agent::AgentHealthEntity;
+using engine_agent::AgentHealthIssue;
+using engine_agent::AgentHealthQuery;
+using engine_agent::AgentHealthShaderError;
+using engine_agent::AgentRaycastHit;
+using engine_agent::AgentSpatialEntity;
+
+Engine::Vec3 ToOracleVec3(const EngineAgentVec3& value) {
+    return Engine::Vec3(value.x, value.y, value.z);
+}
+
+EngineAgentVec3 FromOracleVec3(const Engine::Vec3& value) {
+    return EngineAgentVec3{value.x, value.y, value.z};
+}
+
+AgentAabb ToOracleAabb(const EngineAgentAabb& value) {
+    AgentAabb box;
+    box.min = ToOracleVec3(value.min);
+    box.max = ToOracleVec3(value.max);
+    return box;
+}
+
+bool ValidateSpatialEntityArray(const EngineAgentSpatialEntity* entities,
+                                uint32_t count, uint32_t maxCount) {
+    if (count > maxCount) return false;
+    if (count > 0 && !entities) return false;
+    return true;
+}
+
+bool CollectSpatialEntities(const EngineAgentSpatialEntity* entities,
+                            uint32_t count, uint32_t maxCount,
+                            std::vector<AgentSpatialEntity>& out) {
+    if (!ValidateSpatialEntityArray(entities, count, maxCount)) return false;
+    out.clear();
+    out.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        AgentSpatialEntity entity;
+        entity.id = entities[i].id;
+        entity.bounds = ToOracleAabb(entities[i].bounds);
+        out.push_back(entity);
+    }
+    return true;
+}
+
+bool ValidateOracleArrayOutput(const void* out, uint32_t capacity,
+                               const uint32_t* outCount) {
+    if (!outCount) return false;
+    if (!out && capacity != 0) return false;
+    return true;
+}
+
+template <typename T>
+int32_t WriteOracleArray(const std::vector<T>& result, T* out,
+                         uint32_t capacity, uint32_t* outCount) {
+    if (!outCount) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    if (!out && capacity != 0) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    if (out && result.size() > capacity)
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    if (out && !result.empty()) {
+        std::memcpy(out, result.data(), result.size() * sizeof(T));
+    }
+    *outCount = static_cast<uint32_t>(result.size());
+    return ENGINE_AGENT_OK;
+}
+
+bool ReadBoundedFixedCString(const char* data, size_t capacity,
+                             std::string& out) {
+    if (!data || capacity == 0) return false;
+    const char* end = static_cast<const char*>(std::memchr(data, '\0', capacity));
+    if (!end) return false;
+    out.assign(data, static_cast<size_t>(end - data));
+    return true;
+}
+
+bool WriteBoundedFixedCString(char* dest, size_t capacity,
+                              const std::string& source) {
+    if (!dest || capacity == 0 || source.size() >= capacity) return false;
+    std::memset(dest, 0, capacity);
+    if (!source.empty()) std::memcpy(dest, source.data(), source.size());
+    return true;
+}
+
+}  // namespace
+
+ENGINE_AGENT_API int32_t EngineAgent_SpatialRaycast(
+    const EngineAgentVec3* origin, const EngineAgentVec3* direction,
+    const EngineAgentSpatialEntity* entities, uint32_t entity_count,
+    float max_distance, EngineAgentRaycastHit* out_hits, uint32_t capacity,
+    uint32_t* out_count) {
+    if (!origin || !direction ||
+        !ValidateOracleArrayOutput(out_hits, capacity, out_count)) {
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    }
+    try {
+        std::vector<AgentSpatialEntity> converted;
+        if (!CollectSpatialEntities(entities, entity_count,
+                                    ENGINE_AGENT_SPATIAL_MAX_ENTITIES,
+                                    converted)) {
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        }
+        std::vector<AgentRaycastHit> hits;
+        if (!engine_agent::BatchRaycastAgentAabbs(
+                ToOracleVec3(*origin), ToOracleVec3(*direction), converted,
+                max_distance, hits)) {
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        }
+        std::vector<EngineAgentRaycastHit> output;
+        output.reserve(hits.size());
+        for (const AgentRaycastHit& hit : hits) {
+            EngineAgentRaycastHit entry{};
+            entry.id = hit.id;
+            entry.distance = hit.distance;
+            entry.point = FromOracleVec3(hit.point);
+            entry.normal = FromOracleVec3(hit.normal);
+            entry.reserved = 0;
+            output.push_back(entry);
+        }
+        return WriteOracleArray(output, out_hits, capacity, out_count);
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_SpatialFindAabbOverlaps(
+    const EngineAgentSpatialEntity* entities, uint32_t entity_count,
+    EngineAgentAabbPair* out_pairs, uint32_t capacity, uint32_t* out_count) {
+    if (!ValidateOracleArrayOutput(out_pairs, capacity, out_count))
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    try {
+        std::vector<AgentSpatialEntity> converted;
+        if (!CollectSpatialEntities(entities, entity_count,
+                                    ENGINE_AGENT_SPATIAL_MAX_PAIR_ENTITIES,
+                                    converted)) {
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        }
+        std::vector<AgentAabbPair> pairs;
+        if (!engine_agent::FindAgentAabbOverlaps(converted, pairs))
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        std::vector<EngineAgentAabbPair> output;
+        output.reserve(pairs.size());
+        for (const AgentAabbPair& pair : pairs)
+            output.push_back(EngineAgentAabbPair{pair.a, pair.b});
+        return WriteOracleArray(output, out_pairs, capacity, out_count);
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_SpatialFindAabbPenetrations(
+    const EngineAgentSpatialEntity* entities, uint32_t entity_count,
+    EngineAgentAabbPenetration* out_penetrations, uint32_t capacity,
+    uint32_t* out_count) {
+    if (!ValidateOracleArrayOutput(out_penetrations, capacity, out_count))
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    try {
+        std::vector<AgentSpatialEntity> converted;
+        if (!CollectSpatialEntities(entities, entity_count,
+                                    ENGINE_AGENT_SPATIAL_MAX_PAIR_ENTITIES,
+                                    converted)) {
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        }
+        std::vector<AgentAabbPenetration> penetrations;
+        if (!engine_agent::FindAgentAabbPenetrations(converted,
+                                                     penetrations)) {
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        }
+        std::vector<EngineAgentAabbPenetration> output;
+        output.reserve(penetrations.size());
+        for (const AgentAabbPenetration& penetration : penetrations) {
+            EngineAgentAabbPenetration entry{};
+            entry.a = penetration.a;
+            entry.b = penetration.b;
+            entry.normal = FromOracleVec3(penetration.normal);
+            entry.depth = penetration.depth;
+            output.push_back(entry);
+        }
+        return WriteOracleArray(output, out_penetrations, capacity,
+                                out_count);
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_SpatialFindFloatingEntities(
+    const EngineAgentSpatialEntity* entities, uint32_t entity_count,
+    float ground_y, float tolerance, uint64_t* out_ids, uint32_t capacity,
+    uint32_t* out_count) {
+    if (!ValidateOracleArrayOutput(out_ids, capacity, out_count))
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    try {
+        std::vector<AgentSpatialEntity> converted;
+        if (!CollectSpatialEntities(entities, entity_count,
+                                    ENGINE_AGENT_SPATIAL_MAX_ENTITIES,
+                                    converted)) {
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        }
+        std::vector<uint64_t> floating;
+        if (!engine_agent::FindFloatingAgentAabbs(converted, ground_y,
+                                                  tolerance, floating)) {
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        }
+        return WriteOracleArray(floating, out_ids, capacity, out_count);
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_SpatialIsSupported(
+    const EngineAgentAabb* box, uint64_t self_id,
+    const EngineAgentSpatialEntity* others, uint32_t other_count,
+    float ground_y, float tolerance, int32_t* out_supported) {
+    if (!box || !out_supported) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    try {
+        std::vector<AgentSpatialEntity> converted;
+        if (!CollectSpatialEntities(others, other_count,
+                                    ENGINE_AGENT_SPATIAL_MAX_ENTITIES,
+                                    converted)) {
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        }
+        const AgentAabb boxValue = ToOracleAabb(*box);
+        if (!engine_agent::IsValidAgentAabb(boxValue) ||
+            !std::isfinite(ground_y) || !std::isfinite(tolerance) ||
+            tolerance < 0.0f) {
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        }
+        const bool supported = engine_agent::IsAgentAabbSupported(
+            boxValue, self_id, converted, ground_y, tolerance);
+        *out_supported = supported ? 1 : 0;
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_SpatialClassifyRelation(
+    const EngineAgentAabb* subject, const EngineAgentAabb* reference,
+    const EngineAgentVec3* view_forward, uint8_t* out_relation) {
+    if (!subject || !reference || !view_forward || !out_relation)
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    try {
+        engine_agent::AgentRelativeRelation relation =
+            engine_agent::AgentRelativeRelation::Disjoint;
+        if (!engine_agent::ClassifyAgentRelativeRelation(
+                ToOracleAabb(*subject), ToOracleAabb(*reference),
+                ToOracleVec3(*view_forward), relation)) {
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        }
+        *out_relation = static_cast<uint8_t>(relation);
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_SpatialFindAabbsInFrustum(
+    const EngineAgentSpatialEntity* entities, uint32_t entity_count,
+    const float column_major_view_projection[16], uint64_t* out_ids,
+    uint32_t capacity, uint32_t* out_count) {
+    if (!column_major_view_projection ||
+        !ValidateOracleArrayOutput(out_ids, capacity, out_count)) {
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    }
+    try {
+        std::vector<AgentSpatialEntity> converted;
+        if (!CollectSpatialEntities(entities, entity_count,
+                                    ENGINE_AGENT_SPATIAL_MAX_ENTITIES,
+                                    converted)) {
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        }
+        engine_agent::AgentFrustum frustum;
+        if (!engine_agent::BuildAgentFrustumFromViewProjection(
+                column_major_view_projection, frustum)) {
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        }
+        std::vector<uint64_t> visible;
+        if (!engine_agent::FindAgentAabbsInFrustum(converted, frustum,
+                                                   visible)) {
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        }
+        return WriteOracleArray(visible, out_ids, capacity, out_count);
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_SpatialQueryOcclusion(
+    const EngineAgentVec3* observer, const EngineAgentAabb* target,
+    const EngineAgentSpatialEntity* occluders, uint32_t occluder_count,
+    EngineAgentSpatialOcclusion* out_occlusion) {
+    if (!observer || !target || !out_occlusion)
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    try {
+        std::vector<AgentSpatialEntity> converted;
+        if (!CollectSpatialEntities(occluders, occluder_count,
+                                    ENGINE_AGENT_SPATIAL_MAX_ENTITIES,
+                                    converted)) {
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        }
+        bool occluded = false;
+        uint64_t occluder_id = 0;
+        float distance = 0.0f;
+        if (!engine_agent::QueryAgentAabbOcclusion(
+                ToOracleVec3(*observer), ToOracleAabb(*target), converted,
+                occluded, &occluder_id, &distance)) {
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        }
+        std::memset(out_occlusion, 0, sizeof(*out_occlusion));
+        out_occlusion->struct_size =
+            static_cast<uint32_t>(sizeof(*out_occlusion));
+        out_occlusion->occluded = occluded ? 1u : 0u;
+        out_occlusion->occluder_id = occluder_id;
+        out_occlusion->distance = distance;
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_HealthCollectIssues(
+    const EngineAgentHealthEntity* entities, uint32_t entity_count,
+    const EngineAgentHealthShaderError* shader_errors,
+    uint32_t shader_error_count, float scale_min, float scale_max,
+    float max_uv_stretch, EngineAgentHealthIssueDesc* out_issues,
+    uint32_t capacity, uint32_t* out_count) {
+    if (!ValidateOracleArrayOutput(out_issues, capacity, out_count))
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    if (entity_count > ENGINE_AGENT_HEALTH_MAX_ENTITIES ||
+        shader_error_count > ENGINE_AGENT_HEALTH_MAX_SHADER_ERRORS ||
+        (entity_count > 0 && !entities) ||
+        (shader_error_count > 0 && !shader_errors)) {
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    }
+    try {
+        AgentHealthQuery query;
+        query.scaleMin = scale_min;
+        query.scaleMax = scale_max;
+        query.maxUvStretch = max_uv_stretch;
+        query.entities.reserve(entity_count);
+        for (uint32_t i = 0; i < entity_count; ++i) {
+            const EngineAgentHealthEntity& source = entities[i];
+            AgentHealthEntity entity;
+            entity.entityId = source.entity_id;
+            if (!ReadBoundedFixedCString(source.name, sizeof(source.name),
+                                         entity.name) ||
+                entity.name.size() >
+                    engine_agent::kAgentHealthNameMaxLength) {
+                return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+            }
+            entity.scale = Engine::Vec3(source.scale[0], source.scale[1],
+                                        source.scale[2]);
+            entity.missingAssetRefs = source.missing_asset_refs;
+            entity.brokenAssetRefs = source.broken_asset_refs;
+            entity.zeroWeightVertices = source.zero_weight_vertices;
+            entity.nonNormalizedWeightVertices =
+                source.non_normalized_weight_vertices;
+            entity.uvOverlapCount = source.uv_overlap_count;
+            entity.uvMaxStretch = source.uv_max_stretch;
+            entity.flippedNormals = source.flipped_normals;
+            entity.nonManifoldEdges = source.non_manifold_edges;
+            query.entities.push_back(std::move(entity));
+        }
+        query.shaderErrors.reserve(shader_error_count);
+        for (uint32_t i = 0; i < shader_error_count; ++i) {
+            const EngineAgentHealthShaderError& source = shader_errors[i];
+            AgentHealthShaderError error;
+            error.nodeId = source.node_id;
+            if (!ReadBoundedFixedCString(source.message,
+                                         sizeof(source.message),
+                                         error.message) ||
+                error.message.empty() ||
+                error.message.size() >
+                    engine_agent::kAgentHealthDetailMaxLength) {
+                return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+            }
+            query.shaderErrors.push_back(std::move(error));
+        }
+        if (!engine_agent::ValidateAgentHealthQuery(query))
+            return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        std::vector<AgentHealthIssue> issues;
+        if (!engine_agent::CollectAgentHealthIssues(query, issues))
+            return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+        std::vector<EngineAgentHealthIssueDesc> output;
+        output.reserve(issues.size());
+        for (const AgentHealthIssue& issue : issues) {
+            EngineAgentHealthIssueDesc entry{};
+            entry.entity_id = issue.entityId;
+            entry.severity = static_cast<uint8_t>(issue.severity);
+            entry.code = static_cast<uint8_t>(issue.code);
+            entry.reserved = 0;
+            if (!WriteBoundedFixedCString(entry.subject, sizeof(entry.subject),
+                                          issue.subject) ||
+                !WriteBoundedFixedCString(entry.detail, sizeof(entry.detail),
+                                          issue.detail) ||
+                !WriteBoundedFixedCString(
+                    entry.suggested_action_id,
+                    sizeof(entry.suggested_action_id),
+                    issue.suggestedActionId)) {
+                return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+            }
+            entry.reserved2 = 0;
+            output.push_back(entry);
+        }
+        return WriteOracleArray(output, out_issues, capacity, out_count);
     } catch (...) {
         return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
     }

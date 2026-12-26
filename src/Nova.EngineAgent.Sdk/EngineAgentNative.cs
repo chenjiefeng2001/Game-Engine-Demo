@@ -449,6 +449,161 @@ internal static unsafe class EngineAgentNative
     internal static extern int EngineAgent_GetPieInfo(IntPtr session,
         out PieInfo info);
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Vec3Raw
+    {
+        public float x;
+        public float y;
+        public float z;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct AabbRaw
+    {
+        public Vec3Raw min;
+        public Vec3Raw max;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SpatialEntityRaw
+    {
+        public ulong id;
+        public AabbRaw bounds;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct RaycastHitRaw
+    {
+        public ulong id;
+        public float distance;
+        public Vec3Raw point;
+        public Vec3Raw normal;
+        public uint reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct AabbPairRaw
+    {
+        public ulong a;
+        public ulong b;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct AabbPenetrationRaw
+    {
+        public ulong a;
+        public ulong b;
+        public Vec3Raw normal;
+        public float depth;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SpatialOcclusionRaw
+    {
+        public uint struct_size;
+        public uint occluded;
+        public ulong occluder_id;
+        public float distance;
+        public uint reserved0;
+        public uint reserved1;
+        public uint reserved2;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct HealthEntityRaw
+    {
+        public ulong entity_id;
+        public fixed byte name[128];
+        public fixed float scale[3];
+        public uint missing_asset_refs;
+        public uint broken_asset_refs;
+        public uint zero_weight_vertices;
+        public uint non_normalized_weight_vertices;
+        public uint uv_overlap_count;
+        public float uv_max_stretch;
+        public uint flipped_normals;
+        public uint non_manifold_edges;
+        public uint reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct HealthShaderErrorRaw
+    {
+        public int node_id;
+        public uint reserved;
+        public fixed byte message[256];
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct HealthIssueDescRaw
+    {
+        public ulong entity_id;
+        public byte severity;
+        public byte code;
+        public ushort reserved;
+        public fixed byte subject[64];
+        public fixed byte detail[256];
+        public fixed byte suggested_action_id[64];
+        public uint reserved2;
+    }
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_SpatialRaycast(Vec3Raw* origin,
+        Vec3Raw* direction, SpatialEntityRaw* entities, uint entityCount,
+        float maxDistance, RaycastHitRaw* outHits, uint capacity,
+        uint* outCount);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_SpatialFindAabbOverlaps(
+        SpatialEntityRaw* entities, uint entityCount, AabbPairRaw* outPairs,
+        uint capacity, uint* outCount);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_SpatialFindAabbPenetrations(
+        SpatialEntityRaw* entities, uint entityCount,
+        AabbPenetrationRaw* outPenetrations, uint capacity, uint* outCount);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_SpatialFindFloatingEntities(
+        SpatialEntityRaw* entities, uint entityCount, float groundY,
+        float tolerance, ulong* outIds, uint capacity, uint* outCount);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_SpatialIsSupported(AabbRaw* box,
+        ulong selfId, SpatialEntityRaw* others, uint otherCount,
+        float groundY, float tolerance, int* outSupported);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_SpatialClassifyRelation(
+        AabbRaw* subject, AabbRaw* reference, Vec3Raw* viewForward,
+        byte* outRelation);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_SpatialFindAabbsInFrustum(
+        SpatialEntityRaw* entities, uint entityCount, float* matrix,
+        ulong* outIds, uint capacity, uint* outCount);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_SpatialQueryOcclusion(
+        Vec3Raw* observer, AabbRaw* target, SpatialEntityRaw* occluders,
+        uint occluderCount, SpatialOcclusionRaw* outOcclusion);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_HealthCollectIssues(
+        HealthEntityRaw* entities, uint entityCount,
+        HealthShaderErrorRaw* shaderErrors, uint shaderErrorCount,
+        float scaleMin, float scaleMax, float maxUvStretch,
+        HealthIssueDescRaw* outIssues, uint capacity, uint* outCount);
+
     internal static unsafe string ReadFixedUtf8(byte* pointer, int capacity)
     {
         int length = 0;

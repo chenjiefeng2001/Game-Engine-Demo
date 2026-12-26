@@ -135,7 +135,8 @@ void WriteFixedBytes(char* destination, size_t capacity,
     if (!text.empty()) std::memcpy(destination, text.data(), text.size());
 }
 
-double AsNumber(py::handle object, const char* label) {
+double ParseNumberRaw(py::handle object, const char* label,
+                      bool allowNonFinite) {
     if (PyBool_Check(object.ptr()) || !PyNumber_Check(object.ptr())) {
         throw EngineAgentError(ENGINE_AGENT_ERR_INVALID_ARGUMENT,
                                std::string(label) + " must be a number");
@@ -146,14 +147,19 @@ double AsNumber(py::handle object, const char* label) {
         throw EngineAgentError(ENGINE_AGENT_ERR_INVALID_ARGUMENT,
                                std::string(label) + " is not numeric");
     }
-    if (!std::isfinite(value)) {
+    if (!allowNonFinite && !std::isfinite(value)) {
         throw EngineAgentError(ENGINE_AGENT_ERR_INVALID_ARGUMENT,
                                std::string(label) + " must be finite");
     }
     return value;
 }
 
-std::array<float, 3> ParseVec3(py::handle object, const char* label) {
+double AsNumber(py::handle object, const char* label) {
+    return ParseNumberRaw(object, label, false);
+}
+
+std::array<float, 3> ParseVec3Impl(py::handle object, const char* label,
+                                   bool allowNonFinite) {
     if (PyUnicode_Check(object.ptr()) || PyBytes_Check(object.ptr()) ||
         !PySequence_Check(object.ptr())) {
         throw EngineAgentError(
@@ -173,9 +179,13 @@ std::array<float, 3> ParseVec3(py::handle object, const char* label) {
                                                                  i));
         if (!item) throw py::error_already_set();
         out[static_cast<size_t>(i)] =
-            static_cast<float>(AsNumber(item, label));
+            static_cast<float>(ParseNumberRaw(item, label, allowNonFinite));
     }
     return out;
+}
+
+std::array<float, 3> ParseVec3(py::handle object, const char* label) {
+    return ParseVec3Impl(object, label, false);
 }
 
 std::array<float, 3> TransformVecOr(py::dict dict, const char* key,
@@ -185,6 +195,563 @@ std::array<float, 3> TransformVecOr(py::dict dict, const char* key,
     py::object value = dict[pyKey];
     if (value.is_none()) return fallback;
     return ParseVec3(value, key);
+}
+
+// ── Stateless spatial / health oracle Python bindings (AI-6.1) ──────────
+
+uint64_t ParseU64(py::handle object, const char* label) {
+    if (PyBool_Check(object.ptr()) || !PyLong_Check(object.ptr())) {
+        throw EngineAgentError(ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                               std::string(label) + " must be an integer");
+    }
+    unsigned long long value = PyLong_AsUnsignedLongLong(object.ptr());
+    if (value == static_cast<unsigned long long>(-1) && PyErr_Occurred()) {
+        PyErr_Clear();
+        throw EngineAgentError(ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                               std::string(label) + " is out of range");
+    }
+    return static_cast<uint64_t>(value);
+}
+
+uint32_t ParseU32(py::handle object, const char* label) {
+    const uint64_t value = ParseU64(object, label);
+    if (value > 0xFFFFFFFFull) {
+        throw EngineAgentError(ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                               std::string(label) + " exceeds 32-bit range");
+    }
+    return static_cast<uint32_t>(value);
+}
+
+int32_t ParseI32(py::handle object, const char* label) {
+    if (PyBool_Check(object.ptr()) || !PyLong_Check(object.ptr())) {
+        throw EngineAgentError(ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                               std::string(label) + " must be an integer");
+    }
+    long long value = PyLong_AsLongLong(object.ptr());
+    if (value == -1 && PyErr_Occurred()) {
+        PyErr_Clear();
+        throw EngineAgentError(ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                               std::string(label) + " is out of range");
+    }
+    if (value < INT32_MIN || value > INT32_MAX) {
+        throw EngineAgentError(ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                               std::string(label) + " exceeds 32-bit range");
+    }
+    return static_cast<int32_t>(value);
+}
+
+std::string ParseString(py::handle object, const char* label) {
+    if (!py::isinstance<py::str>(object)) {
+        throw EngineAgentError(ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                               std::string(label) + " must be a string");
+    }
+    return py::cast<std::string>(object);
+}
+
+uint32_t DictU32(py::dict dict, const char* key, uint32_t fallback) {
+    py::str pyKey(key);
+    if (!dict.contains(pyKey) || dict[pyKey].is_none()) return fallback;
+    return ParseU32(dict[pyKey], key);
+}
+
+void ParseAabbObject(py::handle object, std::array<float, 3>& minOut,
+                     std::array<float, 3>& maxOut, const char* label) {
+    if (py::isinstance<py::dict>(object)) {
+        py::dict dict = py::reinterpret_borrow<py::dict>(object);
+        if (!dict.contains("min") || !dict.contains("max")) {
+            throw EngineAgentError(
+                ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                std::string(label) + " requires min and max");
+        }
+        minOut = ParseVec3(dict["min"], "min");
+        maxOut = ParseVec3(dict["max"], "max");
+        return;
+    }
+    if (!PyUnicode_Check(object.ptr()) && !PyBytes_Check(object.ptr()) &&
+        PySequence_Check(object.ptr()) &&
+        PySequence_Size(object.ptr()) == 2) {
+        py::sequence sequence =
+            py::reinterpret_borrow<py::sequence>(object);
+        minOut = ParseVec3(sequence[0], label);
+        maxOut = ParseVec3(sequence[1], label);
+        return;
+    }
+    throw EngineAgentError(
+        ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+        std::string(label) + " must be {'min','max'} or (min, max)");
+}
+
+std::vector<EngineAgentSpatialEntity> ParseSpatialEntities(
+    py::object object, uint32_t maxCount) {
+    std::vector<EngineAgentSpatialEntity> result;
+    for (py::handle item : py::reinterpret_borrow<py::iterable>(object)) {
+        if (result.size() >= maxCount) {
+            throw EngineAgentError(ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                                   "spatial entity count exceeds limit");
+        }
+        EngineAgentSpatialEntity entity{};
+        std::array<float, 3> minValue{};
+        std::array<float, 3> maxValue{};
+        if (py::isinstance<py::dict>(item)) {
+            py::dict dict = py::reinterpret_borrow<py::dict>(item);
+            if (!dict.contains("id")) {
+                throw EngineAgentError(
+                    ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                    "spatial entity requires id");
+            }
+            entity.id = ParseU64(dict["id"], "id");
+            if (dict.contains("bounds")) {
+                ParseAabbObject(dict["bounds"], minValue, maxValue, "bounds");
+            } else if (dict.contains("min") && dict.contains("max")) {
+                minValue = ParseVec3(dict["min"], "min");
+                maxValue = ParseVec3(dict["max"], "max");
+            } else {
+                throw EngineAgentError(
+                    ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                    "spatial entity requires bounds or min/max");
+            }
+        } else if (!PyUnicode_Check(item.ptr()) &&
+                   !PyBytes_Check(item.ptr()) &&
+                   PySequence_Check(item.ptr())) {
+            py::sequence sequence = py::reinterpret_borrow<py::sequence>(item);
+            if (sequence.size() != 3) {
+                throw EngineAgentError(
+                    ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                    "spatial entity tuple must be (id, min, max)");
+            }
+            entity.id = ParseU64(sequence[0], "id");
+            minValue = ParseVec3(sequence[1], "min");
+            maxValue = ParseVec3(sequence[2], "max");
+        } else {
+            throw EngineAgentError(
+                ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                "spatial entity must be a dict or (id, min, max) tuple");
+        }
+        entity.bounds.min.x = minValue[0];
+        entity.bounds.min.y = minValue[1];
+        entity.bounds.min.z = minValue[2];
+        entity.bounds.max.x = maxValue[0];
+        entity.bounds.max.y = maxValue[1];
+        entity.bounds.max.z = maxValue[2];
+        result.push_back(entity);
+    }
+    return result;
+}
+
+void ThrowOracleStatus(int32_t status, const char* label) {
+    if (status != ENGINE_AGENT_OK) {
+        throw EngineAgentError(
+            status, std::string(label) + " failed: " + DefaultMessage(status));
+    }
+}
+
+py::object Vec3ToTuple(const EngineAgentVec3& value) {
+    return py::make_tuple(value.x, value.y, value.z);
+}
+
+py::list SpatialRaycast(py::object originObject, py::object directionObject,
+                        py::object entitiesObject, float maxDistance) {
+    const auto originValues = ParseVec3(originObject, "origin");
+    const auto directionValues = ParseVec3(directionObject, "direction");
+    const auto entities = ParseSpatialEntities(
+        entitiesObject, ENGINE_AGENT_SPATIAL_MAX_ENTITIES);
+    EngineAgentVec3 origin{originValues[0], originValues[1], originValues[2]};
+    EngineAgentVec3 direction{directionValues[0], directionValues[1],
+                              directionValues[2]};
+    uint32_t count = 0;
+    ThrowOracleStatus(
+        EngineAgent_SpatialRaycast(
+            &origin, &direction,
+            entities.empty() ? nullptr : entities.data(),
+            static_cast<uint32_t>(entities.size()), maxDistance, nullptr, 0,
+            &count),
+        "spatial_raycast");
+    std::vector<EngineAgentRaycastHit> hits(count);
+    if (count > 0) {
+        uint32_t written = 0;
+        ThrowOracleStatus(
+            EngineAgent_SpatialRaycast(
+                &origin, &direction, entities.data(),
+                static_cast<uint32_t>(entities.size()), maxDistance,
+                hits.data(), count, &written),
+            "spatial_raycast");
+        if (written != count) {
+            throw EngineAgentError(ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                                   "spatial_raycast count changed");
+        }
+        hits.resize(written);
+    }
+    py::list result;
+    for (const EngineAgentRaycastHit& hit : hits) {
+        py::dict entry;
+        entry["id"] = hit.id;
+        entry["distance"] = hit.distance;
+        entry["point"] = Vec3ToTuple(hit.point);
+        entry["normal"] = Vec3ToTuple(hit.normal);
+        result.append(std::move(entry));
+    }
+    return result;
+}
+
+py::list SpatialFindOverlaps(py::object entitiesObject) {
+    const auto entities = ParseSpatialEntities(
+        entitiesObject, ENGINE_AGENT_SPATIAL_MAX_PAIR_ENTITIES);
+    uint32_t count = 0;
+    ThrowOracleStatus(
+        EngineAgent_SpatialFindAabbOverlaps(
+            entities.empty() ? nullptr : entities.data(),
+            static_cast<uint32_t>(entities.size()), nullptr, 0, &count),
+        "spatial_find_overlaps");
+    std::vector<EngineAgentAabbPair> pairs(count);
+    if (count > 0) {
+        uint32_t written = 0;
+        ThrowOracleStatus(
+            EngineAgent_SpatialFindAabbOverlaps(
+                entities.data(), static_cast<uint32_t>(entities.size()),
+                pairs.data(), count, &written),
+            "spatial_find_overlaps");
+        if (written != count) {
+            throw EngineAgentError(ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                                   "spatial_find_overlaps count changed");
+        }
+        pairs.resize(written);
+    }
+    py::list result;
+    for (const EngineAgentAabbPair& pair : pairs) {
+        py::dict entry;
+        entry["a"] = pair.a;
+        entry["b"] = pair.b;
+        result.append(std::move(entry));
+    }
+    return result;
+}
+
+py::list SpatialFindPenetrations(py::object entitiesObject) {
+    const auto entities = ParseSpatialEntities(
+        entitiesObject, ENGINE_AGENT_SPATIAL_MAX_PAIR_ENTITIES);
+    uint32_t count = 0;
+    ThrowOracleStatus(
+        EngineAgent_SpatialFindAabbPenetrations(
+            entities.empty() ? nullptr : entities.data(),
+            static_cast<uint32_t>(entities.size()), nullptr, 0, &count),
+        "spatial_find_penetrations");
+    std::vector<EngineAgentAabbPenetration> items(count);
+    if (count > 0) {
+        uint32_t written = 0;
+        ThrowOracleStatus(
+            EngineAgent_SpatialFindAabbPenetrations(
+                entities.data(), static_cast<uint32_t>(entities.size()),
+                items.data(), count, &written),
+            "spatial_find_penetrations");
+        if (written != count) {
+            throw EngineAgentError(
+                ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                "spatial_find_penetrations count changed");
+        }
+        items.resize(written);
+    }
+    py::list result;
+    for (const EngineAgentAabbPenetration& item : items) {
+        py::dict entry;
+        entry["a"] = item.a;
+        entry["b"] = item.b;
+        entry["normal"] = Vec3ToTuple(item.normal);
+        entry["depth"] = item.depth;
+        result.append(std::move(entry));
+    }
+    return result;
+}
+
+py::list SpatialFindFloatingEntities(py::object entitiesObject,
+                                     float groundY, float tolerance) {
+    const auto entities = ParseSpatialEntities(
+        entitiesObject, ENGINE_AGENT_SPATIAL_MAX_ENTITIES);
+    uint32_t count = 0;
+    ThrowOracleStatus(
+        EngineAgent_SpatialFindFloatingEntities(
+            entities.empty() ? nullptr : entities.data(),
+            static_cast<uint32_t>(entities.size()), groundY, tolerance,
+            nullptr, 0, &count),
+        "spatial_find_floating");
+    std::vector<uint64_t> ids(count);
+    if (count > 0) {
+        uint32_t written = 0;
+        ThrowOracleStatus(
+            EngineAgent_SpatialFindFloatingEntities(
+                entities.data(), static_cast<uint32_t>(entities.size()),
+                groundY, tolerance, ids.data(), count, &written),
+            "spatial_find_floating");
+        if (written != count) {
+            throw EngineAgentError(ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                                   "spatial_find_floating count changed");
+        }
+        ids.resize(written);
+    }
+    py::list result;
+    for (uint64_t id : ids) result.append(id);
+    return result;
+}
+
+bool SpatialIsSupported(py::object boxObject, uint64_t selfId,
+                        py::object othersObject, float groundY,
+                        float tolerance) {
+    std::array<float, 3> minValue{};
+    std::array<float, 3> maxValue{};
+    ParseAabbObject(boxObject, minValue, maxValue, "box");
+    const auto others = ParseSpatialEntities(
+        othersObject, ENGINE_AGENT_SPATIAL_MAX_ENTITIES);
+    EngineAgentAabb box{};
+    box.min = EngineAgentVec3{minValue[0], minValue[1], minValue[2]};
+    box.max = EngineAgentVec3{maxValue[0], maxValue[1], maxValue[2]};
+    int32_t supported = 0;
+    ThrowOracleStatus(
+        EngineAgent_SpatialIsSupported(
+            &box, selfId, others.empty() ? nullptr : others.data(),
+            static_cast<uint32_t>(others.size()), groundY, tolerance,
+            &supported),
+        "spatial_is_supported");
+    return supported != 0;
+}
+
+uint8_t SpatialClassifyRelation(py::object subjectObject,
+                                py::object referenceObject,
+                                py::object viewForwardObject) {
+    std::array<float, 3> subjectMin{}, subjectMax{};
+    std::array<float, 3> referenceMin{}, referenceMax{};
+    ParseAabbObject(subjectObject, subjectMin, subjectMax, "subject");
+    ParseAabbObject(referenceObject, referenceMin, referenceMax,
+                    "reference");
+    const auto forward = ParseVec3(viewForwardObject, "view_forward");
+    EngineAgentAabb subject{};
+    subject.min = EngineAgentVec3{subjectMin[0], subjectMin[1], subjectMin[2]};
+    subject.max = EngineAgentVec3{subjectMax[0], subjectMax[1], subjectMax[2]};
+    EngineAgentAabb reference{};
+    reference.min =
+        EngineAgentVec3{referenceMin[0], referenceMin[1], referenceMin[2]};
+    reference.max =
+        EngineAgentVec3{referenceMax[0], referenceMax[1], referenceMax[2]};
+    EngineAgentVec3 nativeForward{forward[0], forward[1], forward[2]};
+    uint8_t relation = 0;
+    ThrowOracleStatus(
+        EngineAgent_SpatialClassifyRelation(&subject, &reference,
+                                            &nativeForward, &relation),
+        "spatial_classify_relation");
+    return relation;
+}
+
+py::list SpatialFindAabbsInFrustum(py::object entitiesObject,
+                                   py::object matrixObject) {
+    const auto entities = ParseSpatialEntities(
+        entitiesObject, ENGINE_AGENT_SPATIAL_MAX_ENTITIES);
+    if (PyUnicode_Check(matrixObject.ptr()) ||
+        PyBytes_Check(matrixObject.ptr()) ||
+        !PySequence_Check(matrixObject.ptr()) ||
+        PySequence_Size(matrixObject.ptr()) != 16) {
+        throw EngineAgentError(
+            ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+            "matrix must be a 16-element float sequence");
+    }
+    float matrix[16]{};
+    for (Py_ssize_t i = 0; i < 16; ++i) {
+        py::object item = py::reinterpret_steal<py::object>(
+            PySequence_GetItem(matrixObject.ptr(), i));
+        if (!item) throw py::error_already_set();
+        matrix[i] = static_cast<float>(
+            ParseNumberRaw(item, "matrix", true));
+    }
+    uint32_t count = 0;
+    ThrowOracleStatus(
+        EngineAgent_SpatialFindAabbsInFrustum(
+            entities.empty() ? nullptr : entities.data(),
+            static_cast<uint32_t>(entities.size()), matrix, nullptr, 0,
+            &count),
+        "spatial_find_in_frustum");
+    std::vector<uint64_t> ids(count);
+    if (count > 0) {
+        uint32_t written = 0;
+        ThrowOracleStatus(
+            EngineAgent_SpatialFindAabbsInFrustum(
+                entities.data(), static_cast<uint32_t>(entities.size()),
+                matrix, ids.data(), count, &written),
+            "spatial_find_in_frustum");
+        if (written != count) {
+            throw EngineAgentError(ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                                   "spatial_find_in_frustum count changed");
+        }
+        ids.resize(written);
+    }
+    py::list result;
+    for (uint64_t id : ids) result.append(id);
+    return result;
+}
+
+py::dict SpatialQueryOcclusion(py::object observerObject,
+                               py::object targetObject,
+                               py::object occludersObject) {
+    const auto observerValues = ParseVec3(observerObject, "observer");
+    std::array<float, 3> targetMin{};
+    std::array<float, 3> targetMax{};
+    ParseAabbObject(targetObject, targetMin, targetMax, "target");
+    const auto occluders = ParseSpatialEntities(
+        occludersObject, ENGINE_AGENT_SPATIAL_MAX_ENTITIES);
+    EngineAgentVec3 observer{observerValues[0], observerValues[1],
+                             observerValues[2]};
+    EngineAgentAabb target{};
+    target.min = EngineAgentVec3{targetMin[0], targetMin[1], targetMin[2]};
+    target.max = EngineAgentVec3{targetMax[0], targetMax[1], targetMax[2]};
+    EngineAgentSpatialOcclusion native{};
+    native.struct_size = static_cast<uint32_t>(sizeof(native));
+    ThrowOracleStatus(
+        EngineAgent_SpatialQueryOcclusion(
+            &observer, &target,
+            occluders.empty() ? nullptr : occluders.data(),
+            static_cast<uint32_t>(occluders.size()), &native),
+        "spatial_query_occlusion");
+    py::dict result;
+    result["occluded"] = native.occluded != 0;
+    result["occluder_id"] = native.occluder_id;
+    result["distance"] = native.distance;
+    return result;
+}
+
+py::list HealthCollectIssues(py::object entitiesObject,
+                             py::object shaderErrorsObject, float scaleMin,
+                             float scaleMax, float maxUvStretch) {
+    std::vector<EngineAgentHealthEntity> entities;
+    for (py::handle item : py::reinterpret_borrow<py::iterable>(
+             entitiesObject)) {
+        if (entities.size() >= ENGINE_AGENT_HEALTH_MAX_ENTITIES) {
+            throw EngineAgentError(ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                                   "health entity count exceeds limit");
+        }
+        if (!py::isinstance<py::dict>(item)) {
+            throw EngineAgentError(ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                                   "health entity must be a dict");
+        }
+        py::dict dict = py::reinterpret_borrow<py::dict>(item);
+        EngineAgentHealthEntity entity{};
+        if (dict.contains("entity_id")) {
+            entity.entity_id = ParseU64(dict["entity_id"], "entity_id");
+        } else if (dict.contains("id")) {
+            entity.entity_id = ParseU64(dict["id"], "id");
+        } else {
+            throw EngineAgentError(ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                                   "health entity requires entity_id");
+        }
+        std::string name;
+        if (dict.contains("name") && !dict["name"].is_none())
+            name = ParseString(dict["name"], "name");
+        WriteFixedBytes(entity.name, sizeof(entity.name), name, "name");
+        std::array<float, 3> scale{1.0f, 1.0f, 1.0f};
+        if (dict.contains("scale") && !dict["scale"].is_none())
+            scale = ParseVec3Impl(dict["scale"], "scale", true);
+        entity.scale[0] = scale[0];
+        entity.scale[1] = scale[1];
+        entity.scale[2] = scale[2];
+        entity.missing_asset_refs =
+            DictU32(dict, "missing_asset_refs", 0);
+        entity.broken_asset_refs = DictU32(dict, "broken_asset_refs", 0);
+        entity.zero_weight_vertices =
+            DictU32(dict, "zero_weight_vertices", 0);
+        entity.non_normalized_weight_vertices =
+            DictU32(dict, "non_normalized_weight_vertices", 0);
+        entity.uv_overlap_count = DictU32(dict, "uv_overlap_count", 0);
+        entity.uv_max_stretch = 1.0f;
+        if (dict.contains("uv_max_stretch") &&
+            !dict["uv_max_stretch"].is_none()) {
+            entity.uv_max_stretch = static_cast<float>(ParseNumberRaw(
+                dict["uv_max_stretch"], "uv_max_stretch", false));
+        }
+        entity.flipped_normals = DictU32(dict, "flipped_normals", 0);
+        entity.non_manifold_edges = DictU32(dict, "non_manifold_edges", 0);
+        entities.push_back(entity);
+    }
+    std::vector<EngineAgentHealthShaderError> errors;
+    if (!shaderErrorsObject.is_none()) {
+        for (py::handle item : py::reinterpret_borrow<py::iterable>(
+                 shaderErrorsObject)) {
+            if (errors.size() >= ENGINE_AGENT_HEALTH_MAX_SHADER_ERRORS) {
+                throw EngineAgentError(
+                    ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                    "health shader error count exceeds limit");
+            }
+            EngineAgentHealthShaderError error{};
+            std::string message;
+            if (py::isinstance<py::dict>(item)) {
+                py::dict dict = py::reinterpret_borrow<py::dict>(item);
+                if (!dict.contains("node_id") || !dict.contains("message")) {
+                    throw EngineAgentError(
+                        ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                        "shader error dict requires node_id and message");
+                }
+                error.node_id = ParseI32(dict["node_id"], "node_id");
+                message = ParseString(dict["message"], "message");
+            } else if (!PyUnicode_Check(item.ptr()) &&
+                       !PyBytes_Check(item.ptr()) &&
+                       PySequence_Check(item.ptr())) {
+                py::sequence sequence =
+                    py::reinterpret_borrow<py::sequence>(item);
+                if (sequence.size() != 2) {
+                    throw EngineAgentError(
+                        ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                        "shader error tuple must be (node_id, message)");
+                }
+                error.node_id = ParseI32(sequence[0], "node_id");
+                message = ParseString(sequence[1], "message");
+            } else {
+                throw EngineAgentError(
+                    ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                    "shader error must be a dict or (node_id, message)");
+            }
+            if (message.empty()) {
+                throw EngineAgentError(
+                    ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                    "shader error message must be non-empty");
+            }
+            WriteFixedBytes(error.message, sizeof(error.message), message,
+                            "message");
+            errors.push_back(error);
+        }
+    }
+    uint32_t count = 0;
+    ThrowOracleStatus(
+        EngineAgent_HealthCollectIssues(
+            entities.empty() ? nullptr : entities.data(),
+            static_cast<uint32_t>(entities.size()),
+            errors.empty() ? nullptr : errors.data(),
+            static_cast<uint32_t>(errors.size()), scaleMin, scaleMax,
+            maxUvStretch, nullptr, 0, &count),
+        "health_collect_issues");
+    std::vector<EngineAgentHealthIssueDesc> issues(count);
+    if (count > 0) {
+        uint32_t written = 0;
+        ThrowOracleStatus(
+            EngineAgent_HealthCollectIssues(
+                entities.data(), static_cast<uint32_t>(entities.size()),
+                errors.empty() ? nullptr : errors.data(),
+                static_cast<uint32_t>(errors.size()), scaleMin, scaleMax,
+                maxUvStretch, issues.data(), count, &written),
+            "health_collect_issues");
+        if (written != count) {
+            throw EngineAgentError(ENGINE_AGENT_ERR_INVALID_ARGUMENT,
+                                   "health_collect_issues count changed");
+        }
+        issues.resize(written);
+    }
+    py::list result;
+    for (const EngineAgentHealthIssueDesc& issue : issues) {
+        py::dict entry;
+        entry["entity_id"] = issue.entity_id;
+        entry["severity"] = static_cast<int>(issue.severity);
+        entry["code"] = static_cast<int>(issue.code);
+        entry["subject"] =
+            FixedString(issue.subject, sizeof(issue.subject));
+        entry["detail"] = FixedString(issue.detail, sizeof(issue.detail));
+        entry["suggested_action_id"] = FixedString(
+            issue.suggested_action_id, sizeof(issue.suggested_action_id));
+        result.append(std::move(entry));
+    }
+    return result;
 }
 
 class EntityHandle {
@@ -1684,6 +2251,49 @@ PYBIND11_MODULE(_engine_agent_py, m) {
                engine_agent::AgentFrameChannel::Velocity)));
     addInt("CHANNEL_ALL",
            static_cast<long long>(engine_agent::kAgentFrameChannelAll));
+    addInt("SPATIAL_MAX_ENTITIES",
+           ENGINE_AGENT_SPATIAL_MAX_ENTITIES);
+    addInt("SPATIAL_MAX_PAIR_ENTITIES",
+           ENGINE_AGENT_SPATIAL_MAX_PAIR_ENTITIES);
+    addInt("HEALTH_MAX_ENTITIES", ENGINE_AGENT_HEALTH_MAX_ENTITIES);
+    addInt("HEALTH_MAX_SHADER_ERRORS",
+           ENGINE_AGENT_HEALTH_MAX_SHADER_ERRORS);
+    addInt("RELATIVE_DISJOINT", ENGINE_AGENT_RELATIVE_DISJOINT);
+    addInt("RELATIVE_INSIDE", ENGINE_AGENT_RELATIVE_INSIDE);
+    addInt("RELATIVE_OVERLAPPING", ENGINE_AGENT_RELATIVE_OVERLAPPING);
+    addInt("RELATIVE_ABOVE", ENGINE_AGENT_RELATIVE_ABOVE);
+    addInt("RELATIVE_BELOW", ENGINE_AGENT_RELATIVE_BELOW);
+    addInt("RELATIVE_LEFT", ENGINE_AGENT_RELATIVE_LEFT);
+    addInt("RELATIVE_RIGHT", ENGINE_AGENT_RELATIVE_RIGHT);
+    addInt("RELATIVE_IN_FRONT", ENGINE_AGENT_RELATIVE_IN_FRONT);
+    addInt("RELATIVE_BEHIND", ENGINE_AGENT_RELATIVE_BEHIND);
+    addInt("HEALTH_SEVERITY_INFO",
+           ENGINE_AGENT_HEALTH_SEVERITY_INFO);
+    addInt("HEALTH_SEVERITY_WARNING",
+           ENGINE_AGENT_HEALTH_SEVERITY_WARNING);
+    addInt("HEALTH_SEVERITY_ERROR", ENGINE_AGENT_HEALTH_SEVERITY_ERROR);
+    addInt("HEALTH_ISSUE_MISSING_ASSET_GUID",
+           ENGINE_AGENT_HEALTH_ISSUE_MISSING_ASSET_GUID);
+    addInt("HEALTH_ISSUE_BROKEN_ASSET_REFERENCE",
+           ENGINE_AGENT_HEALTH_ISSUE_BROKEN_ASSET_REFERENCE);
+    addInt("HEALTH_ISSUE_ZERO_WEIGHT_VERTEX",
+           ENGINE_AGENT_HEALTH_ISSUE_ZERO_WEIGHT_VERTEX);
+    addInt("HEALTH_ISSUE_NON_NORMALIZED_WEIGHT",
+           ENGINE_AGENT_HEALTH_ISSUE_NON_NORMALIZED_WEIGHT);
+    addInt("HEALTH_ISSUE_UV_OVERLAP",
+           ENGINE_AGENT_HEALTH_ISSUE_UV_OVERLAP);
+    addInt("HEALTH_ISSUE_UV_STRETCH",
+           ENGINE_AGENT_HEALTH_ISSUE_UV_STRETCH);
+    addInt("HEALTH_ISSUE_FLIPPED_NORMAL",
+           ENGINE_AGENT_HEALTH_ISSUE_FLIPPED_NORMAL);
+    addInt("HEALTH_ISSUE_NON_MANIFOLD_EDGE",
+           ENGINE_AGENT_HEALTH_ISSUE_NON_MANIFOLD_EDGE);
+    addInt("HEALTH_ISSUE_SHADER_COMPILE_ERROR",
+           ENGINE_AGENT_HEALTH_ISSUE_SHADER_COMPILE_ERROR);
+    addInt("HEALTH_ISSUE_LARGE_SCALE",
+           ENGINE_AGENT_HEALTH_ISSUE_LARGE_SCALE);
+    addInt("HEALTH_ISSUE_INVALID_SCALE",
+           ENGINE_AGENT_HEALTH_ISSUE_INVALID_SCALE);
 
     m.def("abi_version", []() { return EngineAgent_GetAbiVersion(); });
     m.def("replay_stepper_trace_jsonl",
@@ -1698,6 +2308,30 @@ PYBIND11_MODULE(_engine_agent_py, m) {
               }
               return hash;
           });
+    m.def("spatial_raycast", &SpatialRaycast, py::arg("origin"),
+          py::arg("direction"), py::arg("entities"),
+          py::arg("max_distance"));
+    m.def("spatial_find_overlaps", &SpatialFindOverlaps,
+          py::arg("entities"));
+    m.def("spatial_find_penetrations", &SpatialFindPenetrations,
+          py::arg("entities"));
+    m.def("spatial_find_floating", &SpatialFindFloatingEntities,
+          py::arg("entities"), py::arg("ground_y") = 0.0f,
+          py::arg("tolerance") = 0.01f);
+    m.def("spatial_is_supported", &SpatialIsSupported, py::arg("box"),
+          py::arg("self_id"), py::arg("others"), py::arg("ground_y") = 0.0f,
+          py::arg("tolerance") = 0.01f);
+    m.def("spatial_classify_relation", &SpatialClassifyRelation,
+          py::arg("subject"), py::arg("reference"),
+          py::arg("view_forward"));
+    m.def("spatial_find_aabbs_in_frustum", &SpatialFindAabbsInFrustum,
+          py::arg("entities"), py::arg("matrix"));
+    m.def("spatial_query_occlusion", &SpatialQueryOcclusion,
+          py::arg("observer"), py::arg("target"), py::arg("occluders"));
+    m.def("health_collect_issues", &HealthCollectIssues,
+          py::arg("entities"), py::arg("shader_errors") = py::none(),
+          py::arg("scale_min") = 0.001f, py::arg("scale_max") = 100.0f,
+          py::arg("max_uv_stretch") = 3.0f);
 
     py::class_<EntityHandle>(m, "EntityHandle")
         .def(py::init<>())
