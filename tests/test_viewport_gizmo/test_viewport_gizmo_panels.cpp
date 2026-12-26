@@ -4163,4 +4163,174 @@ TEST(EditorProfilerTools, AggregatesGpuPassesSummarizesPhysicsAndPicksTimelineFr
               -1);
 }
 
+TEST(UndoStack, MergedPropertyCommandsKeepLatestValuesAndClearRedo) {
+    using namespace Engine;
+    GameObject hero("Hero");
+    GameObject other("Other");
+    UndoManager::Get().SetObjectResolver([&](uint64 id) -> GameObject* {
+        if (id == hero.GetID()) return &hero;
+        if (id == other.GetID()) return &other;
+        return nullptr;
+    });
+    struct ResolverReset {
+        ~ResolverReset() { UndoManager::Get().SetObjectResolver(nullptr); }
+    } resolverReset;
+
+    auto snapshot = [](const char* name, float x) {
+        nlohmann::json j;
+        j["name"] = name;
+        j["position"] = {x, 0.0f, 0.0f};
+        j["rotation"] = {0.0f, 0.0f, 0.0f};
+        j["scale"] = {1.0f, 1.0f, 1.0f};
+        return j;
+    };
+
+    UndoStack stack;
+    std::vector<std::vector<uint64>> dirtyEvents;
+    stack.SetDirtyCallback([&](const std::vector<uint64>& ids) {
+        dirtyEvents.push_back(ids);
+    });
+    stack.PushCommand(std::make_unique<PropertyChangeCommand>(
+        &hero, "Transform", snapshot("Hero", 0.0f), snapshot("Hero", 1.0f)));
+    hero.GetTransform().SetPosition(1.0f, 0.0f, 0.0f);
+    stack.PushCommand(std::make_unique<PropertyChangeCommand>(
+        &hero, "Transform", snapshot("Hero", 1.0f), snapshot("Hero", 2.0f)));
+    hero.GetTransform().SetPosition(2.0f, 0.0f, 0.0f);
+    EXPECT_EQ(stack.GetUndoCount(), 1u);
+    ASSERT_EQ(dirtyEvents.size(), 2u);
+    EXPECT_EQ(dirtyEvents.back(), (std::vector<uint64>{hero.GetID()}));
+
+    stack.PushCommand(std::make_unique<PropertyChangeCommand>(
+        &other, "Transform", snapshot("Other", 0.0f), snapshot("Other", 1.0f)));
+    other.GetTransform().SetPosition(1.0f, 0.0f, 0.0f);
+    EXPECT_EQ(stack.GetUndoCount(), 2u);
+    ASSERT_TRUE(stack.Undo());
+    EXPECT_FLOAT_EQ(other.GetTransform().GetPosition().x, 0.0f);
+    EXPECT_EQ(stack.GetRedoCount(), 1u);
+
+    // Merging into the remaining top command is a new edit and must clear redo.
+    stack.PushCommand(std::make_unique<PropertyChangeCommand>(
+        &hero, "Transform", snapshot("Hero", 2.0f), snapshot("Hero", 3.0f)));
+    hero.GetTransform().SetPosition(3.0f, 0.0f, 0.0f);
+    EXPECT_EQ(stack.GetUndoCount(), 1u);
+    EXPECT_EQ(stack.GetRedoCount(), 0u);
+    ASSERT_TRUE(stack.Undo());
+    EXPECT_FLOAT_EQ(hero.GetTransform().GetPosition().x, 0.0f);
+    ASSERT_TRUE(stack.Redo());
+    EXPECT_FLOAT_EQ(hero.GetTransform().GetPosition().x, 3.0f);
+
+    // Merging inside a group must also preserve the latest new value.
+    hero.GetTransform().SetPosition(3.0f, 0.0f, 0.0f);
+    UndoStack grouped;
+    grouped.OpenGroup("Drag");
+    grouped.PushCommand(std::make_unique<PropertyChangeCommand>(
+        &hero, "Transform", snapshot("Hero", 3.0f), snapshot("Hero", 4.0f)));
+    hero.GetTransform().SetPosition(4.0f, 0.0f, 0.0f);
+    grouped.PushCommand(std::make_unique<PropertyChangeCommand>(
+        &hero, "Transform", snapshot("Hero", 4.0f), snapshot("Hero", 5.0f)));
+    hero.GetTransform().SetPosition(5.0f, 0.0f, 0.0f);
+    grouped.CloseGroup();
+    EXPECT_EQ(grouped.GetUndoCount(), 1u);
+    EXPECT_EQ(grouped.GetUndoDescription(), "Drag");
+    ASSERT_TRUE(grouped.Undo());
+    EXPECT_FLOAT_EQ(hero.GetTransform().GetPosition().x, 3.0f);
+    ASSERT_TRUE(grouped.Redo());
+    EXPECT_FLOAT_EQ(hero.GetTransform().GetPosition().x, 5.0f);
+}
+
+TEST(UndoStack, AddAndRemoveComponentCommandsRestoreRegisteredComponents) {
+    using namespace Engine;
+    GameObject rig("Rig");
+    UndoManager::Get().SetObjectResolver([&](uint64 id) -> GameObject* {
+        return id == rig.GetID() ? &rig : nullptr;
+    });
+    struct ResolverReset {
+        ~ResolverReset() { UndoManager::Get().SetObjectResolver(nullptr); }
+    } resolverReset;
+
+    UndoStack stack;
+    nlohmann::json cameraData;
+    cameraData["zoom"] = 2.5f;
+    cameraData["viewport"] = "10 20 640 480";
+    cameraData["enabled"] = false;
+    auto add = std::make_unique<AddComponentCommand>(&rig, "Camera",
+                                                     cameraData);
+    add->Execute();
+    ASSERT_NE(rig.GetComponentByName("Camera"), nullptr);
+    auto* camera = rig.GetComponent<CameraComponent>();
+    ASSERT_NE(camera, nullptr);
+    EXPECT_FLOAT_EQ(camera->GetZoom(), 2.5f);
+    EXPECT_EQ(camera->GetViewport(), "10 20 640 480");
+    EXPECT_FALSE(camera->IsEnabled());
+    stack.PushCommand(std::move(add));
+    ASSERT_TRUE(stack.Undo());
+    EXPECT_EQ(rig.GetComponentByName("Camera"), nullptr);
+    ASSERT_TRUE(stack.Redo());
+    camera = rig.GetComponent<CameraComponent>();
+    ASSERT_NE(camera, nullptr);
+    EXPECT_FLOAT_EQ(camera->GetZoom(), 2.5f);
+    EXPECT_EQ(camera->GetViewport(), "10 20 640 480");
+    EXPECT_FALSE(camera->IsEnabled());
+    ASSERT_TRUE(stack.Undo());
+    EXPECT_EQ(rig.GetComponentByName("Camera"), nullptr);
+
+    camera = rig.AddComponent<CameraComponent>();
+    ASSERT_NE(camera, nullptr);
+    camera->SetZoom(3.25f);
+    camera->SetViewport("0 0 800 600");
+    camera->SetEnabled(true);
+    nlohmann::json removedData;
+    camera->Serialize(removedData);
+    auto remove = std::make_unique<RemoveComponentCommand>(
+        &rig, typeid(CameraComponent).hash_code(), "Camera", removedData);
+    remove->Execute();
+    EXPECT_EQ(rig.GetComponentByName("Camera"), nullptr);
+    stack.PushCommand(std::move(remove));
+    EXPECT_EQ(stack.GetUndoCount(), 1u);
+    EXPECT_EQ(stack.GetRedoCount(), 0u);
+    ASSERT_TRUE(stack.Undo());
+    camera = rig.GetComponent<CameraComponent>();
+    ASSERT_NE(camera, nullptr);
+    EXPECT_FLOAT_EQ(camera->GetZoom(), 3.25f);
+    EXPECT_EQ(camera->GetViewport(), "0 0 800 600");
+    EXPECT_TRUE(camera->IsEnabled());
+    ASSERT_TRUE(stack.Redo());
+    EXPECT_EQ(rig.GetComponentByName("Camera"), nullptr);
+
+    // Nested {"data": {...}} payload shape is also accepted.
+    nlohmann::json nested;
+    nested["enabled"] = true;
+    nested["data"] = {{"zoom", 1.75f}, {"viewport", "nested"}};
+    AddComponentCommand nestedAdd(&rig, "Camera", nested);
+    nestedAdd.Execute();
+    camera = rig.GetComponent<CameraComponent>();
+    ASSERT_NE(camera, nullptr);
+    EXPECT_FLOAT_EQ(camera->GetZoom(), 1.75f);
+    EXPECT_EQ(camera->GetViewport(), "nested");
+    EXPECT_TRUE(camera->IsEnabled());
+
+    // Duplicate, empty, unknown and unresolved targets fail closed.
+    AddComponentCommand duplicate(&rig, "Camera", cameraData);
+    duplicate.Execute();
+    EXPECT_EQ(rig.GetComponent<CameraComponent>(), camera);
+    EXPECT_FLOAT_EQ(camera->GetZoom(), 1.75f);
+    AddComponentCommand emptyType(&rig, "", cameraData);
+    emptyType.Execute();
+    AddComponentCommand unknownType(&rig, "DoesNotExist", cameraData);
+    unknownType.Execute();
+    EXPECT_EQ(rig.GetComponentByName("Camera"), camera);
+    EXPECT_EQ(rig.GetComponentByName("DoesNotExist"), nullptr);
+    AddComponentCommand nullTarget(nullptr, "Camera", cameraData);
+    nullTarget.Execute();
+    RemoveComponentCommand unknownRemove(&rig, 0, "DoesNotExist", cameraData);
+    unknownRemove.Execute();
+    unknownRemove.Undo();
+    EXPECT_EQ(rig.GetComponentByName("Camera"), camera);
+
+    UndoManager::Get().SetObjectResolver(nullptr);
+    AddComponentCommand unresolved(&rig, "Light", nlohmann::json::object());
+    unresolved.Execute();
+    EXPECT_EQ(rig.GetComponentByName("Light"), nullptr);
+}
+
 } // namespace

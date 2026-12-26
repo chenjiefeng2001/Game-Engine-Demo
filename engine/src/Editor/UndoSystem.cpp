@@ -27,6 +27,44 @@ namespace Engine {
             xf.SetScale(Vec3(j["scale"][0].get<float>(), j["scale"][1].get<float>(), j["scale"][2].get<float>()));
     }
 
+    // ── 组件数据恢复辅助（9.582）：兼容扁平字段与 {"data":{...}} 两种
+    // 序列化形状，并在挂载前应用 enabled 状态。
+    static bool ApplySerializedComponentData(Component& component,
+                                             const nlohmann::json& data) {
+        if (!data.is_object()) return false;
+        const nlohmann::json* payload = &data;
+        if (data.contains("data") && data["data"].is_object())
+            payload = &data["data"];
+        const bool deserialized = component.Deserialize(*payload);
+        if (data.contains("enabled") && data["enabled"].is_boolean())
+            component.SetEnabled(data["enabled"].get<bool>());
+        return deserialized;
+    }
+
+    // 按稳定契约类型名创建、反序列化并挂载组件；失败关闭返回 nullptr。
+    static Component* AttachUndoComponent(GameObject* target,
+                                          const std::string& typeName,
+                                          const nlohmann::json& data) {
+        if (!target || typeName.empty()) return nullptr;
+        if (target->GetComponentByName(typeName)) {
+            Log::Warn("[Undo] Component {} already exists on object {}",
+                      typeName, target->GetID());
+            return nullptr;
+        }
+        auto component = ComponentRegistryGo::Create(typeName);
+        if (!component) {
+            Log::Warn("[Undo] Cannot restore unregistered component type '{}'",
+                      typeName);
+            return nullptr;
+        }
+        if (data.is_object() &&
+            !ApplySerializedComponentData(*component, data)) {
+            Log::Warn("[Undo] Component {} data deserialize reported failure",
+                      typeName);
+        }
+        return target->Attach(std::move(component));
+    }
+
     // ── 已序列化对象重建（9.277）：删除撤销与创建重做共用 ──
     // 契约组件按稳定类型名经 ComponentRegistryGo 重建并反序列化；
     // 父级与兄弟索引恢复。返回新实体的场景 ID（失败 0）。
@@ -467,11 +505,30 @@ namespace Engine {
     }
 
     void AddComponentCommand::Execute() {
-        Log::Info("[Undo] Execute: Add {} to object {}", m_ComponentType, m_ObjectID);
+        GameObject* target = UndoManager::Get().ResolveObject(m_ObjectID);
+        if (!target) {
+            Log::Info("[Undo] Cannot execute AddComponent: object {} not found",
+                      m_ObjectID);
+            return;
+        }
+        if (AttachUndoComponent(target, m_ComponentType, m_ComponentData)) {
+            Log::Info("[Undo] Execute: Add {} to object {}", m_ComponentType,
+                      m_ObjectID);
+        }
     }
 
     void AddComponentCommand::Undo() {
-        Log::Info("[Undo] Undo: Add {} to object {}", m_ComponentType, m_ObjectID);
+        GameObject* target = UndoManager::Get().ResolveObject(m_ObjectID);
+        if (!target) {
+            Log::Info("[Undo] Cannot undo AddComponent: object {} not found",
+                      m_ObjectID);
+            return;
+        }
+        if (!target->GetComponentByName(m_ComponentType)) return;
+        if (target->RemoveComponentByName(m_ComponentType)) {
+            Log::Info("[Undo] Undo: Add {} to object {}", m_ComponentType,
+                      m_ObjectID);
+        }
     }
 
     std::vector<uint64> AddComponentCommand::GetAffectedObjectIDs() const {
@@ -497,11 +554,36 @@ namespace Engine {
     }
 
     void RemoveComponentCommand::Execute() {
-        Log::Info("[Undo] Execute: Remove {} from object {}", m_ComponentTypeName, m_ObjectID);
+        GameObject* target = UndoManager::Get().ResolveObject(m_ObjectID);
+        if (!target) {
+            Log::Info("[Undo] Cannot execute RemoveComponent: object {} not found",
+                      m_ObjectID);
+            return;
+        }
+        if (m_ComponentTypeName.empty()) {
+            Log::Warn("[Undo] RemoveComponent missing stable type name");
+            return;
+        }
+        if (target->RemoveComponentByName(m_ComponentTypeName)) {
+            Log::Info("[Undo] Execute: Remove {} from object {}",
+                      m_ComponentTypeName, m_ObjectID);
+        } else {
+            Log::Warn("[Undo] RemoveComponent: {} not found on object {}",
+                      m_ComponentTypeName, m_ObjectID);
+        }
     }
 
     void RemoveComponentCommand::Undo() {
-        Log::Info("[Undo] Undo: Remove {} from object {}", m_ComponentTypeName, m_ObjectID);
+        GameObject* target = UndoManager::Get().ResolveObject(m_ObjectID);
+        if (!target) {
+            Log::Info("[Undo] Cannot undo RemoveComponent: object {} not found",
+                      m_ObjectID);
+            return;
+        }
+        if (AttachUndoComponent(target, m_ComponentTypeName, m_ComponentData)) {
+            Log::Info("[Undo] Undo: Remove {} from object {}", m_ComponentTypeName,
+                      m_ObjectID);
+        }
     }
 
     std::vector<uint64> RemoveComponentCommand::GetAffectedObjectIDs() const {
@@ -598,11 +680,14 @@ namespace Engine {
         if (!command) return;
 
         if (m_GroupLevel > 0) {
-            // 在动作组内：先尝试合并，否则加入组
+            // 在动作组内：先尝试合并，否则加入组。TryMerge 把旧命令的
+            // 旧值并入新命令（保留最新新值），因此合并成功后要用新命令
+            // 替换组尾，而不是丢弃新命令。
             if (!m_GroupCommands.empty()) {
                 auto& last = m_GroupCommands.back();
                 if (command->TryMerge(last.get())) {
-                    return;  // 合并成功，不新增
+                    last = std::move(command);
+                    return;
                 }
             }
             m_GroupCommands.push_back(std::move(command));
@@ -613,11 +698,17 @@ namespace Engine {
     }
 
     void UndoStack::PushInternal(std::unique_ptr<UndoCommand> command) {
-        // 尝试与栈顶合并
+        // 尝试与栈顶合并。PropertyChangeCommand::TryMerge 在新命令上保留
+        // 最旧旧值 + 最新新值，所以必须用合并后的新命令替换栈顶；否则
+        // 最新修改会被直接丢弃。任何新操作同样会清空重做栈。
         if (!m_UndoStack.empty()) {
             auto& last = m_UndoStack.back();
             if (command->TryMerge(last.get())) {
+                last = std::move(command);
+                m_RedoStack.clear();
                 m_Dirty = true;
+                if (m_DirtyCallback)
+                    m_DirtyCallback(last->GetAffectedObjectIDs());
                 return;
             }
         }
