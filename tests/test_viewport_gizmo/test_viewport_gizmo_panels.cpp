@@ -24,6 +24,7 @@
 #include "Engine/Editor/Animation/CurveEditor.h"
 #include "Engine/Editor/Animation/AnimationEditorPanel.h"
 #include "Engine/Editor/Animation/EditorAnimationEditorTools.h"
+#include "Engine/Editor/Animation/EditorAnimationClipSerialization.h"
 #include "Engine/Editor/EditorAssetBrowserTools.h"
 #include "Engine/Editor/EditorSceneGroupTools.h"
 #include "Engine/Editor/EditorSceneViewerTools.h"
@@ -42,6 +43,7 @@
 #include "Engine/Core/GameObject/LightComponent.h"
 #include "Engine/Core/Scene/SceneManager.h"
 #include <filesystem>
+#include <fstream>
 
 namespace {
 
@@ -6531,6 +6533,233 @@ TEST(AnimationEditorPanel, OpenClipDeduplicatesByGuidAndRejectsInvalidGuid) {
     panel.OpenStateMachine(GUID{});
     EXPECT_EQ(panel.GetClipCount(), 2);
     EXPECT_EQ(panel.GetCurrentClipIndex(), 0);
+}
+
+TEST(EditorAnimationClipSerialization, RoundTripsAndRejectsMalformedClipData) {
+    using namespace Engine::Animation;
+    namespace fs = std::filesystem;
+
+    EditorAnimClipFile clip;
+    clip.name = "Run";
+    clip.guid = "11111111-2222-3333-4444-555555555555";
+    clip.duration = 1.5f;
+    clip.fps = 24.0f;
+    AnimTrack track;
+    track.name = "Position.x";
+    track.path = "Root";
+    track.property = "position.x";
+    track.minValue = -1.0f;
+    track.maxValue = 5.0f;
+    track.expanded = false;
+    track.color = ImColor(0.2f, 0.4f, 0.6f, 1.0f);
+    Keyframe kf;
+    kf.time = 0.25f;
+    kf.value = 1.5f;
+    kf.inTangent = 0.1f;
+    kf.outTangent = -0.2f;
+    kf.inMode = Keyframe::TangentMode::Linear;
+    kf.outMode = Keyframe::TangentMode::Stepped;
+    kf.selected = true;
+    track.keyframes.push_back(kf);
+    clip.tracks.push_back(track);
+    AnimEvent ev;
+    ev.time = 0.75f;
+    ev.name = "Hit";
+    ev.parameter = "damage";
+    ev.selected = "yes";
+    clip.events.push_back(ev);
+    EXPECT_TRUE(IsValidEditorAnimClipFile(clip));
+
+    const fs::path dir =
+        fs::temp_directory_path() / "engine_anim_clip_serialization_tests";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    const std::string path = (dir / "Run.anim").string();
+
+    ASSERT_TRUE(SaveEditorAnimClipToFile(clip, path));
+    EditorAnimClipFile loaded;
+    ASSERT_TRUE(LoadEditorAnimClipFromFile(path, loaded));
+    EXPECT_EQ(loaded.name, "Run");
+    EXPECT_EQ(loaded.guid, clip.guid);
+    EXPECT_FLOAT_EQ(loaded.duration, 1.5f);
+    EXPECT_FLOAT_EQ(loaded.fps, 24.0f);
+    ASSERT_EQ(loaded.tracks.size(), 1u);
+    EXPECT_EQ(loaded.tracks[0].name, "Position.x");
+    EXPECT_EQ(loaded.tracks[0].path, "Root");
+    EXPECT_EQ(loaded.tracks[0].property, "position.x");
+    EXPECT_FLOAT_EQ(loaded.tracks[0].minValue, -1.0f);
+    EXPECT_FLOAT_EQ(loaded.tracks[0].maxValue, 5.0f);
+    EXPECT_FALSE(loaded.tracks[0].expanded);
+    EXPECT_FLOAT_EQ(loaded.tracks[0].color.Value.x, 0.2f);
+    EXPECT_FLOAT_EQ(loaded.tracks[0].color.Value.y, 0.4f);
+    EXPECT_FLOAT_EQ(loaded.tracks[0].color.Value.z, 0.6f);
+    EXPECT_FLOAT_EQ(loaded.tracks[0].color.Value.w, 1.0f);
+    ASSERT_EQ(loaded.tracks[0].keyframes.size(), 1u);
+    EXPECT_FLOAT_EQ(loaded.tracks[0].keyframes[0].time, 0.25f);
+    EXPECT_FLOAT_EQ(loaded.tracks[0].keyframes[0].value, 1.5f);
+    EXPECT_FLOAT_EQ(loaded.tracks[0].keyframes[0].inTangent, 0.1f);
+    EXPECT_FLOAT_EQ(loaded.tracks[0].keyframes[0].outTangent, -0.2f);
+    EXPECT_EQ(loaded.tracks[0].keyframes[0].inMode,
+              Keyframe::TangentMode::Linear);
+    EXPECT_EQ(loaded.tracks[0].keyframes[0].outMode,
+              Keyframe::TangentMode::Stepped);
+    EXPECT_TRUE(loaded.tracks[0].keyframes[0].selected);
+    ASSERT_EQ(loaded.events.size(), 1u);
+    EXPECT_FLOAT_EQ(loaded.events[0].time, 0.75f);
+    EXPECT_EQ(loaded.events[0].name, "Hit");
+    EXPECT_EQ(loaded.events[0].parameter, "damage");
+    EXPECT_EQ(loaded.events[0].selected, "yes");
+
+    const nlohmann::json good = EditorAnimClipToJson(clip);
+    EditorAnimClipFile parsed;
+    ASSERT_TRUE(ParseEditorAnimClipJson(good, parsed));
+    EXPECT_EQ(parsed.name, "Run");
+
+    // 失败关闭：任何字段损坏都拒绝且不写 out。
+    EditorAnimClipFile sentinel;
+    sentinel.name = "Untouched";
+    nlohmann::json bad = good;
+    bad["duration"] = 0.0;
+    EXPECT_FALSE(ParseEditorAnimClipJson(bad, sentinel));
+    bad = good;
+    bad["fps"] = -30.0;
+    EXPECT_FALSE(ParseEditorAnimClipJson(bad, sentinel));
+    bad = good;
+    bad["version"] = 2;
+    EXPECT_FALSE(ParseEditorAnimClipJson(bad, sentinel));
+    bad = good;
+    bad["format"] = "Other";
+    EXPECT_FALSE(ParseEditorAnimClipJson(bad, sentinel));
+    bad = good;
+    bad.erase("tracks");
+    EXPECT_FALSE(ParseEditorAnimClipJson(bad, sentinel));
+    bad = good;
+    bad["guid"] = "";
+    EXPECT_FALSE(ParseEditorAnimClipJson(bad, sentinel));
+    bad = good;
+    bad["tracks"][0]["keyframes"][0]["inMode"] = 99;
+    EXPECT_FALSE(ParseEditorAnimClipJson(bad, sentinel));
+    bad = good;
+    bad["tracks"][0]["color"] = nlohmann::json::array({1.0, 2.0, 3.0});
+    EXPECT_FALSE(ParseEditorAnimClipJson(bad, sentinel));
+    bad = good;
+    bad["tracks"][0]["keyframes"][0]["time"] = "x";
+    EXPECT_FALSE(ParseEditorAnimClipJson(bad, sentinel));
+    EXPECT_EQ(sentinel.name, "Untouched");
+
+    EditorAnimClipFile invalid = clip;
+    invalid.duration = -1.0f;
+    EXPECT_FALSE(IsValidEditorAnimClipFile(invalid));
+    EXPECT_FALSE(SaveEditorAnimClipToFile(invalid, path));
+    invalid = clip;
+    invalid.tracks[0].keyframes[0].time =
+        std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(SaveEditorAnimClipToFile(invalid, path));
+    EXPECT_FALSE(SaveEditorAnimClipToFile(
+        clip, (dir / "missing_parent" / "x.anim").string()));
+    EXPECT_FALSE(LoadEditorAnimClipFromFile(
+        (dir / "missing.anim").string(), sentinel));
+
+    const std::string malformed = (dir / "broken.anim").string();
+    {
+        std::ofstream out(malformed);
+        out << "{ definitely not json";
+    }
+    EXPECT_FALSE(LoadEditorAnimClipFromFile(malformed, sentinel));
+    EXPECT_EQ(sentinel.name, "Untouched");
+
+    fs::remove_all(dir, ec);
+}
+
+TEST(AnimationEditorPanel, SavesAndLoadsClipFilesFailClosed) {
+    using namespace Engine::Animation;
+    using Engine::GUID;
+    namespace fs = std::filesystem;
+
+    const fs::path dir =
+        fs::temp_directory_path() / "engine_anim_clip_panel_tests";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    const std::string path = (dir / "Run.anim").string();
+    const std::string malformedPath = (dir / "broken.anim").string();
+    {
+        std::ofstream out(malformedPath);
+        out << "{ definitely not json";
+    }
+
+    AnimationEditorPanel empty;
+    EXPECT_FALSE(empty.SaveClipToFile(path));
+    EditorAnimClipFile bogus;
+    bogus.name = "Bogus";
+    bogus.guid = "not-a-guid";
+    bogus.duration = 1.0f;
+    bogus.fps = 30.0f;
+    ASSERT_TRUE(SaveEditorAnimClipToFile(bogus, path));
+    EXPECT_FALSE(empty.LoadClipFromFile(path));
+    EXPECT_FALSE(empty.HasActiveAsset());
+    EXPECT_EQ(empty.GetClipCount(), 0);
+
+    AnimationEditorPanel panel;
+    const GUID clipGuid = GUID::Generate();
+    panel.OpenClip(clipGuid);
+    ASSERT_TRUE(panel.HasActiveAsset());
+    panel.GetCurveEditor().SetDuration(3.5f);
+    panel.GetCurveEditor().AddTrack("Custom");
+    AnimTrack* addedTrack = panel.GetCurveEditor().GetTrack(
+        panel.GetCurveEditor().GetTrackCount() - 1);
+    ASSERT_NE(addedTrack, nullptr);
+    Keyframe kf;
+    kf.time = 1.25f;
+    kf.value = 4.0f;
+    kf.inMode = Keyframe::TangentMode::Linear;
+    kf.outMode = Keyframe::TangentMode::Linear;
+    addedTrack->keyframes.push_back(kf);
+    panel.GetCurveEditor().AddEvent("Footstep", 1.0f);
+    panel.SetPlayhead(1.25f);
+    panel.SetPlaying(true);
+    ASSERT_TRUE(panel.SaveClipToFile(path));
+    EXPECT_TRUE(fs::exists(path));
+
+    AnimationEditorPanel loaded;
+    ASSERT_TRUE(loaded.LoadClipFromFile(path));
+    EXPECT_TRUE(loaded.HasActiveAsset());
+    EXPECT_EQ(loaded.GetClipCount(), 1);
+    EXPECT_EQ(loaded.GetCurrentClipIndex(), 0);
+    EXPECT_FLOAT_EQ(loaded.GetCurveEditor().GetDuration(), 3.5f);
+    EXPECT_FLOAT_EQ(loaded.GetPlayhead(), 0.0f);
+    EXPECT_FALSE(loaded.IsPlaying());
+    const int loadedTracks = loaded.GetCurveEditor().GetTrackCount();
+    ASSERT_EQ(loadedTracks, panel.GetCurveEditor().GetTrackCount());
+    const AnimTrack* lastTrack =
+        loaded.GetCurveEditor().GetTrack(loadedTracks - 1);
+    ASSERT_NE(lastTrack, nullptr);
+    EXPECT_EQ(lastTrack->name, "Custom");
+    ASSERT_EQ(lastTrack->keyframes.size(), 1u);
+    EXPECT_FLOAT_EQ(lastTrack->keyframes[0].time, 1.25f);
+    EXPECT_FLOAT_EQ(lastTrack->keyframes[0].value, 4.0f);
+    EXPECT_EQ(loaded.GetCurveEditor().GetEventCount(), 1);
+    ASSERT_NE(loaded.GetCurveEditor().GetEvent(0), nullptr);
+    EXPECT_EQ(loaded.GetCurveEditor().GetEvent(0)->name, "Footstep");
+    EXPECT_FLOAT_EQ(loaded.GetCurveEditor().GetEvent(0)->time, 1.0f);
+
+    // 重复载入同一文件复用缓存且复位播放状态。
+    loaded.SetPlaying(true);
+    loaded.SetPlayhead(2.0f);
+    ASSERT_TRUE(loaded.LoadClipFromFile(path));
+    EXPECT_EQ(loaded.GetClipCount(), 1);
+    EXPECT_FLOAT_EQ(loaded.GetPlayhead(), 0.0f);
+    EXPECT_FALSE(loaded.IsPlaying());
+
+    // 损坏/缺失文件失败关闭，保留当前面板状态。
+    EXPECT_FALSE(loaded.LoadClipFromFile(malformedPath));
+    EXPECT_TRUE(loaded.HasActiveAsset());
+    EXPECT_EQ(loaded.GetClipCount(), 1);
+    EXPECT_EQ(loaded.GetCurveEditor().GetTrackCount(), loadedTracks);
+    EXPECT_FALSE(loaded.LoadClipFromFile((dir / "missing.anim").string()));
+
+    fs::remove_all(dir, ec);
 }
 
 } // namespace
