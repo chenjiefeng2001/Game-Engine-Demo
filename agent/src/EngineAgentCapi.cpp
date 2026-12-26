@@ -27,6 +27,7 @@ using engine_agent::AgentSession;
 
 std::mutex g_SessionMutex;
 std::unordered_set<AgentSession*> g_LiveSessions;
+constexpr uint32_t kAgentCapiMaxBatchItems = 100000;
 
 AgentSession* FindSession(EngineAgentSessionHandle handle) {
     if (!handle) return nullptr;
@@ -931,8 +932,10 @@ ENGINE_AGENT_API int32_t EngineAgent_BatchCreateEntities(
     return GuardWithAudit(
         session, "batch_create_entities",
         [items, count, out_handles](AgentSession* s) -> int32_t {
-            if (!items || count == 0 || !out_handles)
+            if (!items || count == 0 || count > kAgentCapiMaxBatchItems ||
+                !out_handles) {
                 return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+            }
             std::vector<AgentBatchCreateItem> converted;
             converted.reserve(count);
             for (uint32_t i = 0; i < count; ++i) {
@@ -964,7 +967,7 @@ ENGINE_AGENT_API int32_t EngineAgent_BatchSetTransforms(
     return GuardWithAudit(
         session, "batch_set_transforms",
         [items, count](AgentSession* s) -> int32_t {
-            if (!items || count == 0)
+            if (!items || count == 0 || count > kAgentCapiMaxBatchItems)
                 return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
             std::vector<AgentBatchTransformUpdate> updates;
             updates.reserve(count);
@@ -986,7 +989,7 @@ ENGINE_AGENT_API int32_t EngineAgent_BatchSetProperties(
     return GuardWithAudit(
         session, "batch_set_properties",
         [items, count](AgentSession* s) -> int32_t {
-            if (!items || count == 0)
+            if (!items || count == 0 || count > kAgentCapiMaxBatchItems)
                 return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
             std::vector<AgentBatchPropertyUpdate> updates;
             updates.reserve(count);
@@ -1019,7 +1022,7 @@ ENGINE_AGENT_API int32_t EngineAgent_BatchAlignEntities(
     return GuardWithAudit(
         session, "batch_align_entities",
         [handles, count, axis, target_value](AgentSession* s) -> int32_t {
-            if (!handles || count == 0)
+            if (!handles || count == 0 || count > kAgentCapiMaxBatchItems)
                 return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
             std::vector<uint64_t> values(handles, handles + count);
             return s->BatchAlignEntities(values, axis, target_value);
@@ -1034,8 +1037,10 @@ ENGINE_AGENT_API int32_t EngineAgent_BatchScatterEntities(
     return GuardWithAudit(
         session, "batch_scatter_entities",
         [handles, count, origin, spacing, columns](AgentSession* s) -> int32_t {
-            if (!handles || count == 0 || !origin || !spacing)
+            if (!handles || count == 0 || count > kAgentCapiMaxBatchItems ||
+                !origin || !spacing) {
                 return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+            }
             std::vector<uint64_t> values(handles, handles + count);
             return s->BatchScatterEntities(
                 values, Engine::Vec3(origin[0], origin[1], origin[2]),
@@ -1123,6 +1128,8 @@ ENGINE_AGENT_API int32_t EngineAgent_PieInjectInput(
         [events, count](AgentSession* s) -> int32_t {
             if (!events || count == 0)
                 return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+            if (count > engine_agent::kAgentPieInputQueueCapacity)
+                return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
             std::vector<engine_agent::AgentInputEvent> converted;
             converted.reserve(count);
             for (uint32_t i = 0; i < count; ++i) {
