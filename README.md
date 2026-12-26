@@ -825,6 +825,18 @@ cmake --build build --target AudioPhysicsSandbox
 
 - 测试：`test_viewport_gizmo` 新增测试 `UndoStack.GroupClosesIntoCompoundUndoRedoAndAffectedIds`，总数 344→345；345/345 通过。
 
+#### 新一轮审计对齐（9.577）
+
+审计发现场景面板中介者 `OnSceneSelected` 把所有非空场景名都当场景组名传给 `HighlightGroup`，查看器选中单个场景时高亮不到任何节点；`OnSceneLoaded`/`OnSceneUnloaded` 仅有刷新占位注释；`ScenePanel::RegisterPanels` 声称连接面板回调实际未注册任何回调；`SceneViewerPanel` 缺少单场景高亮与公开刷新接口：
+
+| 组件 | 说明 |
+|------|------|
+| `Editor/SceneViewerPanel.h/.cpp` | 新增 `HighlightScene(sceneName)`（清除旧高亮并高亮单个场景，空名清空）与公开 `Refresh()`（立即重建运行时条目/Overlay 缓存） |
+| `Editor/ScenePanelMediator.cpp` | `OnSceneSelected` 按来源同步查看器：`Manager` 事件按场景组名调用 `HighlightGroup`；`Viewer`/其他非空场景名调用 `FocusOnScene` + `HighlightScene`；空名清除高亮；`OnSceneLoaded` 触发查看器刷新；`OnSceneUnloaded` 清除高亮并刷新 |
+| `Editor/ScenePanel.cpp` | `RegisterPanels` 为 `SceneViewerPanel::SetSceneSelectCallback` 注册转发到中介者的回调（`SceneSelectionSource::Viewer`），使 Tabbed/独立模式下场景选择可同步全局选择回调与查看器高亮 |
+
+- 测试：`test_viewport_gizmo` 新增测试 `SceneViewerPanel.HighlightsScenesAndMediatorSyncsTabbedPanels`，总数 345→346；346/346 通过。
+
 #### 网格编辑增强（9.445–9.544 对象级延伸）
 
 | 组件 | 说明 |
@@ -1140,13 +1152,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.576）
+### Native / DCC 编辑器验证（本地 Debug，9.577）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **345/345** 通过（覆盖共享基础层、撤销栈分组复合命令、依赖追踪回调锁安全/确定性序列化/失败回滚/依赖面板修复、曲线编辑器求值/JSON 持久化/时间线事件手柄绘制、EditorCamera 网格/角度吸附与旋转锁定、场景查看器分类/搜索/热力图/高亮/叠加包围盒、资产数据库文件监视/元数据全字段持久化、VFX Block 搜索/上下文拖放/编译/预览/撤销、ShaderGraph 节点对齐/分布与快速搜索、资产浏览器 VFS 导航/挂载扫描/搜索过滤/列表视图、场景组编辑/校验/持久化、资产数据库复制与 UV 选区归一化、层级面板子树复制保留变换/组件与撤销、材质图 Min/Max/Append、时间线播放事件回调、ShaderGraph Reroute/Custom HLSL/Subgraph 与持久化、按材质选面纯函数、材质图 ComponentMask/Swizzle、标准视图清除 Roll、UV Pack 旋转岛、雕刻 Symmetrize、比例编辑 Connected Only、VFX 编译输出 Block 属性与 Spawn/Output 上下文、蒙皮全量权重归一化、网格边吸附、VFX 全类别 Block 注册与生成、网格 Recalculate Outside 与内部面清理、相机书签全状态恢复、UV 通道拷贝/交换/清空、岛平均缩放/球面投影、More/Less 与重叠/退化/合并选择、材质图含 Fresnel/Checker/Abs/Saturate/Step、雕刻遮罩 Grow/Shrink、VFX Vortex/Collision/Trail/Light 块编译与 JSON 往返、ShaderGraph Vector4/Gradient/TexelSize 与 Clone 默认值保留、时间线含关键帧/标记跳转/播放子区间/自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **346/346** 通过（覆盖共享基础层、场景面板中介选中/加载同步与单场景高亮、撤销栈分组复合命令、依赖追踪回调锁安全/确定性序列化/失败回滚/依赖面板修复、曲线编辑器求值/JSON 持久化/时间线事件手柄绘制、EditorCamera 网格/角度吸附与旋转锁定、场景查看器分类/搜索/热力图/高亮/叠加包围盒、资产数据库文件监视/元数据全字段持久化、VFX Block 搜索/上下文拖放/编译/预览/撤销、ShaderGraph 节点对齐/分布与快速搜索、资产浏览器 VFS 导航/挂载扫描/搜索过滤/列表视图、场景组编辑/校验/持久化、资产数据库复制与 UV 选区归一化、层级面板子树复制保留变换/组件与撤销、材质图 Min/Max/Append、时间线播放事件回调、ShaderGraph Reroute/Custom HLSL/Subgraph 与持久化、按材质选面纯函数、材质图 ComponentMask/Swizzle、标准视图清除 Roll、UV Pack 旋转岛、雕刻 Symmetrize、比例编辑 Connected Only、VFX 编译输出 Block 属性与 Spawn/Output 上下文、蒙皮全量权重归一化、网格边吸附、VFX 全类别 Block 注册与生成、网格 Recalculate Outside 与内部面清理、相机书签全状态恢复、UV 通道拷贝/交换/清空、岛平均缩放/球面投影、More/Less 与重叠/退化/合并选择、材质图含 Fresnel/Checker/Abs/Saturate/Step、雕刻遮罩 Grow/Shrink、VFX Vortex/Collision/Trail/Light 块编译与 JSON 往返、ShaderGraph Vector4/Gradient/TexelSize 与 Clone 默认值保留、时间线含关键帧/标记跳转/播放子区间/自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过（9.545 编译优化 + 9.546 头文件依赖收敛：全部 32 测试目标 / 36 sandbox 目标构建通过；`Scene.h`/`Config.h`/`UndoSystem.h`/`Prefab*`/`SceneSerializerV1.h`/`EngineEditor.h` 等公共头不再包含 `nlohmann/json.hpp`，`ViewportPanel.h` 已前置声明并移出网格辅助头） |

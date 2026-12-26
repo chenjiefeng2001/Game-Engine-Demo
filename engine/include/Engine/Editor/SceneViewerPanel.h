@@ -152,6 +152,12 @@ namespace Engine {
         /** 高亮显示指定场景组包含的所有场景 */
         void HighlightGroup(const std::string& groupName);
 
+        /** 高亮显示单个场景（空名称清除高亮） */
+        void HighlightScene(const std::string& sceneName);
+
+        /** 立即刷新运行时场景缓存（供加载/卸载通知调用） */
+        void Refresh();
+
         /** 聚焦到指定场景 */
         void FocusOnScene(const std::string& sceneName);
 

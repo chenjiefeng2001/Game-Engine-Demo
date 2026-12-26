@@ -13,6 +13,8 @@
 #include "Engine/Editor/EditorSceneGroupTools.h"
 #include "Engine/Editor/EditorSceneViewerTools.h"
 #include "Engine/Editor/SceneManagerPanel.h"
+#include "Engine/Editor/ScenePanel.h"
+#include "Engine/Editor/ScenePanelMediator.h"
 #include "Engine/Editor/SceneViewerPanel.h"
 #include "Engine/Editor/ShaderGraph/ShaderGraphLayoutTools.h"
 #include "Engine/Editor/UndoSystem.h"
@@ -3696,6 +3698,77 @@ TEST(UndoStack, GroupClosesIntoCompoundUndoRedoAndAffectedIds) {
     EXPECT_FALSE(clearing.IsInGroup());
     EXPECT_EQ(clearing.GetUndoCount(), 0u);
     clearing.CloseGroup();
+}
+
+TEST(SceneViewerPanel, HighlightsScenesAndMediatorSyncsTabbedPanels) {
+    using namespace Engine;
+    SceneManagerTestGuard guard;
+    const std::string groupsJson = R"({
+        "groups": [
+            {
+                "groupName": "Alpha",
+                "masterScene": "Alpha_Main",
+                "subScenes": [
+                    {"sceneName": "Alpha_Sub", "loadPriority": 10}
+                ]
+            }
+        ]
+    })";
+    ASSERT_TRUE(SceneManager::LoadGroupConfigFromString(groupsJson));
+
+    SceneViewerPanel viewer;
+    viewer.HighlightScene("Alpha_Sub");
+    EXPECT_TRUE(viewer.IsSceneHighlighted("Alpha_Sub"));
+    EXPECT_FALSE(viewer.IsSceneHighlighted("Alpha_Main"));
+    viewer.HighlightScene("");
+    EXPECT_FALSE(viewer.IsSceneHighlighted("Alpha_Sub"));
+    viewer.HighlightGroup("Alpha");
+    EXPECT_TRUE(viewer.IsSceneHighlighted("Alpha_Main"));
+    EXPECT_TRUE(viewer.IsSceneHighlighted("Alpha_Sub"));
+
+    SceneViewerPanel wiredViewer;
+    ScenePanelMediator mediator;
+    mediator.RegisterViewer(&wiredViewer);
+    bool callbackFired = false;
+    std::string callbackScene;
+    mediator.SetGlobalSelectionCallback(
+        [&](const SceneSelectionEvent& event) {
+            callbackFired = true;
+            callbackScene = event.sceneName;
+        });
+    SceneSelectionEvent viewerEvent;
+    viewerEvent.sceneName = "Alpha_Sub";
+    viewerEvent.source = SceneSelectionSource::Viewer;
+    mediator.OnSceneSelected(viewerEvent);
+    EXPECT_TRUE(wiredViewer.IsSceneHighlighted("Alpha_Sub"));
+    EXPECT_FALSE(wiredViewer.IsSceneHighlighted("Alpha_Main"));
+    EXPECT_TRUE(callbackFired);
+    EXPECT_EQ(callbackScene, "Alpha_Sub");
+
+    viewerEvent.sceneName = "Alpha";
+    viewerEvent.source = SceneSelectionSource::Manager;
+    mediator.OnSceneSelected(viewerEvent);
+    EXPECT_TRUE(wiredViewer.IsSceneHighlighted("Alpha_Main"));
+    EXPECT_TRUE(wiredViewer.IsSceneHighlighted("Alpha_Sub"));
+    viewerEvent.sceneName.clear();
+    viewerEvent.source = SceneSelectionSource::Viewer;
+    mediator.OnSceneSelected(viewerEvent);
+    EXPECT_FALSE(wiredViewer.IsSceneHighlighted("Alpha_Main"));
+    mediator.OnSceneLoaded("Alpha_Sub");
+    mediator.OnSceneUnloaded("Alpha_Sub");
+    EXPECT_FALSE(wiredViewer.IsSceneHighlighted("Alpha_Sub"));
+
+    ScenePanel scenePanel;
+    SceneHierarchyPanel hierarchy;
+    SceneViewerPanel tabViewer;
+    SceneManagerPanel manager;
+    scenePanel.RegisterPanels(&hierarchy, &tabViewer, &manager);
+    SceneSelectionEvent tabEvent;
+    tabEvent.sceneName = "Alpha_Sub";
+    tabEvent.source = SceneSelectionSource::Viewer;
+    scenePanel.GetMediator().OnSceneSelected(tabEvent);
+    EXPECT_TRUE(tabViewer.IsSceneHighlighted("Alpha_Sub"));
+    EXPECT_FALSE(tabViewer.IsSceneHighlighted("Alpha_Main"));
 }
 
 } // namespace

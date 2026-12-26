@@ -24,9 +24,15 @@ namespace Engine {
 
         // 2. 同步 SceneViewerPanel
         if (m_Viewer) {
-            if (!event.sceneName.empty()) {
+            if (event.source == SceneSelectionSource::Manager) {
+                // Manager 事件携带场景组名
+                if (!event.sceneName.empty())
+                    m_Viewer->HighlightGroup(event.sceneName);
+                else
+                    m_Viewer->ClearHighlights();
+            } else if (!event.sceneName.empty()) {
                 m_Viewer->FocusOnScene(event.sceneName);
-                m_Viewer->HighlightGroup(event.sceneName);
+                m_Viewer->HighlightScene(event.sceneName);
             } else {
                 m_Viewer->ClearHighlights();
             }
@@ -40,17 +46,14 @@ namespace Engine {
 
     void ScenePanelMediator::OnSceneLoaded(const std::string& sceneName) {
         Log::Info("[Mediator] Scene loaded: {}", sceneName);
-        // Viewer 会在下一帧 RefreshSceneData 时自动检测新场景
-        // 如有需要可强制刷新
-        if (m_Viewer) {
-            // 触发 Viewer 刷新
-        }
+        if (m_Viewer) m_Viewer->Refresh();
     }
 
     void ScenePanelMediator::OnSceneUnloaded(const std::string& sceneName) {
         Log::Info("[Mediator] Scene unloaded: {}", sceneName);
         if (m_Viewer) {
             m_Viewer->ClearHighlights();
+            m_Viewer->Refresh();
         }
     }
 

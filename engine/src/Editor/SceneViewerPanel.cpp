@@ -592,6 +592,15 @@ namespace Engine {
         }
     }
 
+    void SceneViewerPanel::HighlightScene(const std::string& sceneName) {
+        m_HighlightedScenes.clear();
+        if (!sceneName.empty()) m_HighlightedScenes.insert(sceneName);
+    }
+
+    void SceneViewerPanel::Refresh() {
+        RefreshSceneData();
+    }
+
     void SceneViewerPanel::ClearHighlights() {
         m_HighlightedScenes.clear();
     }
