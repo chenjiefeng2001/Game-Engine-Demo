@@ -31,7 +31,7 @@
 #endif
 
 #define ENGINE_AGENT_ABI_VERSION_MAJOR 1
-#define ENGINE_AGENT_ABI_VERSION_MINOR 2
+#define ENGINE_AGENT_ABI_VERSION_MINOR 3
 #define ENGINE_AGENT_ABI_VERSION \
     ((ENGINE_AGENT_ABI_VERSION_MAJOR << 16) | ENGINE_AGENT_ABI_VERSION_MINOR)
 
@@ -167,6 +167,19 @@ typedef struct EngineAgentActionInfo {
     char description[ENGINE_AGENT_DESCRIPTION_CAP];
 } EngineAgentActionInfo;
 
+typedef struct EngineAgentStepInfo {
+    uint32_t struct_size;
+    int32_t configured;
+    uint32_t max_frames_per_call;
+    uint32_t reserved;
+    uint64_t seed;
+    uint64_t frame_index;
+    uint64_t state_hash;
+    double elapsed_seconds;
+    float fixed_dt;
+    uint32_t reserved2;
+} EngineAgentStepInfo;
+
 /* ── 生命周期与自省 ────────────────────────────────────────────── */
 
 ENGINE_AGENT_API int32_t EngineAgent_GetAbiVersion(void);
@@ -273,3 +286,14 @@ ENGINE_AGENT_API int32_t EngineAgent_GetActionCount(
 ENGINE_AGENT_API int32_t EngineAgent_GetActionInfo(
     EngineAgentSessionHandle session, int32_t action_index,
     EngineAgentActionInfo* out);
+
+/* ── 确定性 Headless 步进控制器（9.443） ──────────────────────── */
+
+/** 配置固定种子/固定 dt(0 < dt <= 1)；需要 RUNTIME_PLAY 权限。 */
+ENGINE_AGENT_API int32_t EngineAgent_ConfigureStepper(
+    EngineAgentSessionHandle session, uint64_t seed, float fixed_dt);
+/** 确定性推进 frames 帧（>0 且不超过 max_frames_per_call）。 */
+ENGINE_AGENT_API int32_t EngineAgent_StepFrames(
+    EngineAgentSessionHandle session, uint32_t frames);
+ENGINE_AGENT_API int32_t EngineAgent_GetStepperInfo(
+    EngineAgentSessionHandle session, EngineAgentStepInfo* out);

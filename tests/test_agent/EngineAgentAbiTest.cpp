@@ -3,6 +3,7 @@
 #include "engine_agent/AgentHandles.h"
 #include "engine_agent/AgentPolicy.h"
 #include "engine_agent/AgentSchema.h"
+#include "engine_agent/AgentDeterministicStep.h"
 #include "engine_agent/capi.h"
 
 #include <cstddef>
@@ -88,10 +89,21 @@ static_assert(offsetof(EngineAgentActionInfo, reserved) == 12);
 static_assert(offsetof(EngineAgentActionInfo, name) == 16);
 static_assert(offsetof(EngineAgentActionInfo, precondition) == 80);
 static_assert(offsetof(EngineAgentActionInfo, description) == 208);
+static_assert(sizeof(EngineAgentStepInfo) == 56, "frozen ABI layout");
+static_assert(offsetof(EngineAgentStepInfo, struct_size) == 0);
+static_assert(offsetof(EngineAgentStepInfo, configured) == 4);
+static_assert(offsetof(EngineAgentStepInfo, max_frames_per_call) == 8);
+static_assert(offsetof(EngineAgentStepInfo, reserved) == 12);
+static_assert(offsetof(EngineAgentStepInfo, seed) == 16);
+static_assert(offsetof(EngineAgentStepInfo, frame_index) == 24);
+static_assert(offsetof(EngineAgentStepInfo, state_hash) == 32);
+static_assert(offsetof(EngineAgentStepInfo, elapsed_seconds) == 40);
+static_assert(offsetof(EngineAgentStepInfo, fixed_dt) == 48);
+static_assert(offsetof(EngineAgentStepInfo, reserved2) == 52);
 
 TEST(EngineAgentAbi, VersionLayoutAndCreateDescFailClosed) {
     EXPECT_EQ(EngineAgent_GetAbiVersion(), ENGINE_AGENT_ABI_VERSION);
-    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 2);
+    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 3);
     EXPECT_EQ(engine_agent_c_abi_error_info_size(), 336);
     EXPECT_EQ(engine_agent_c_abi_create_desc_size(), 80);
     EXPECT_EQ(engine_agent_c_abi_entity_handle_size(), 8);
@@ -834,6 +846,192 @@ TEST(EngineAgentCapi, SchemaCatalogAndActionRegistryIntrospection) {
     EXPECT_EQ(EngineAgent_GetSchemaInfo(session, 0, &schemaInfo),
               ENGINE_AGENT_ERR_INVALID_HANDLE);
     EXPECT_EQ(EngineAgent_GetActionInfo(session, 0, &actionInfo),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+}
+
+TEST(EngineAgentDeterministicStep, DeterministicRunsMatchAndFailClosed) {
+    AgentDeterministicRng a(12345);
+    AgentDeterministicRng b(12345);
+    AgentDeterministicRng c(54321);
+    bool differs = false;
+    for (int i = 0; i < 16; ++i) {
+        const uint64_t va = a.NextU64();
+        const uint64_t vb = b.NextU64();
+        const uint64_t vc = c.NextU64();
+        EXPECT_EQ(va, vb);
+        if (va != vc) differs = true;
+    }
+    EXPECT_TRUE(differs);
+    const double unit = a.NextUnit();
+    EXPECT_GE(unit, 0.0);
+    EXPECT_LT(unit, 1.0);
+
+    AgentDeterministicStepController controller;
+    EXPECT_FALSE(controller.IsConfigured());
+    EXPECT_FALSE(controller.AdvanceFrames(1));
+    EXPECT_FALSE(controller.Configure(1, 0.0f));
+    EXPECT_FALSE(controller.Configure(1, -0.1f));
+    EXPECT_FALSE(controller.Configure(1, std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(controller.Configure(1, std::numeric_limits<float>::infinity()));
+    EXPECT_FALSE(controller.Configure(1, 1.5f));
+    EXPECT_FALSE(controller.Configure(1, 0.016f, 0));
+    ASSERT_TRUE(controller.Configure(42, 0.01f, 5));
+    EXPECT_TRUE(controller.IsConfigured());
+    EXPECT_EQ(controller.Seed(), 42u);
+    EXPECT_FLOAT_EQ(controller.FixedDt(), 0.01f);
+    EXPECT_EQ(controller.MaxFramesPerCall(), 5u);
+    EXPECT_FALSE(controller.StepFrames(0, [](float, AgentDeterministicRng&) {
+        return true;
+    }));
+    EXPECT_FALSE(controller.StepFrames(6, [](float, AgentDeterministicRng&) {
+        return true;
+    }));
+    EXPECT_FALSE(controller.StepFrames(1, nullptr));
+
+    struct SimState {
+        double x = 0.0;
+        uint64_t ticks = 0;
+    };
+    auto makeStep = [](SimState& state) {
+        return [&state](float dt, AgentDeterministicRng& rng) {
+            state.x += static_cast<double>(dt) * (1.0 + rng.NextUnit());
+            ++state.ticks;
+            return true;
+        };
+    };
+    auto makeHash = [](SimState& state) {
+        return [&state]() {
+            return static_cast<uint64_t>(state.x * 1000000.0) ^
+                   (state.ticks * 0x9E3779B97F4A7C15ull);
+        };
+    };
+
+    AgentDeterministicStepController first;
+    AgentDeterministicStepController second;
+    ASSERT_TRUE(first.Configure(99, 0.02f, 100));
+    ASSERT_TRUE(second.Configure(99, 0.02f, 100));
+    SimState firstState;
+    SimState secondState;
+    ASSERT_TRUE(first.StepFrames(3, makeStep(firstState), makeHash(firstState)));
+    ASSERT_TRUE(second.StepFrames(3, makeStep(secondState), makeHash(secondState)));
+    EXPECT_EQ(first.FrameIndex(), 3u);
+    EXPECT_NEAR(first.ElapsedSeconds(), 0.06, 1e-6);
+    EXPECT_EQ(first.RngState(), second.RngState());
+    EXPECT_EQ(first.StateHash(), second.StateHash());
+    EXPECT_DOUBLE_EQ(firstState.x, secondState.x);
+    EXPECT_EQ(firstState.ticks, 3u);
+
+    AgentDeterministicStepController other;
+    ASSERT_TRUE(other.Configure(100, 0.02f, 100));
+    SimState otherState;
+    ASSERT_TRUE(other.StepFrames(3, makeStep(otherState), makeHash(otherState)));
+    EXPECT_NE(other.StateHash(), first.StateHash());
+
+    // 回调失败：保留已完成的帧并返回 false（调用方决定是否整体回滚）。
+    AgentDeterministicStepController aborting;
+    ASSERT_TRUE(aborting.Configure(7, 0.01f));
+    int calls = 0;
+    EXPECT_FALSE(aborting.StepFrames(5, [&calls](float, AgentDeterministicRng&) {
+        ++calls;
+        return calls < 2;
+    }));
+    EXPECT_EQ(calls, 2);
+    EXPECT_EQ(aborting.FrameIndex(), 1u);
+
+    AgentDeterministicStepController advance;
+    ASSERT_TRUE(advance.Configure(5, 0.016f));
+    ASSERT_TRUE(advance.AdvanceFrames(4));
+    EXPECT_EQ(advance.FrameIndex(), 4u);
+    EXPECT_NE(advance.StateHash(), 0u);
+}
+
+TEST(EngineAgentCapi, DeterministicStepperAndGating) {
+    EngineAgentCreateDesc desc{};
+    ASSERT_EQ(EngineAgent_InitCreateDesc(&desc), ENGINE_AGENT_OK);
+    EngineAgentSessionHandle noPlay = EngineAgent_Create(&desc);
+    ASSERT_NE(noPlay, nullptr);
+    EXPECT_EQ(EngineAgent_ConfigureStepper(noPlay, 1, 0.016f),
+              ENGINE_AGENT_ERR_PERMISSION_DENIED);
+    EXPECT_EQ(EngineAgent_StepFrames(noPlay, 1),
+              ENGINE_AGENT_ERR_PERMISSION_DENIED);
+    EngineAgent_Destroy(noPlay);
+
+    desc.permission_mask |= ENGINE_AGENT_PERMISSION_RUNTIME_PLAY;
+    EngineAgentSessionHandle sessionA = EngineAgent_Create(&desc);
+    ASSERT_NE(sessionA, nullptr);
+    EngineAgentStepInfo info{};
+    ASSERT_EQ(EngineAgent_GetStepperInfo(sessionA, &info), ENGINE_AGENT_OK);
+    EXPECT_EQ(info.struct_size, sizeof(EngineAgentStepInfo));
+    EXPECT_EQ(info.configured, 0);
+    EXPECT_EQ(EngineAgent_StepFrames(sessionA, 1),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_ConfigureStepper(sessionA, 1, 0.0f),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_ConfigureStepper(sessionA, 1, -0.1f),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_ConfigureStepper(sessionA, 1, 1.5f),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_ConfigureStepper(sessionA, 1234u, 0.016f),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetStepperInfo(sessionA, &info), ENGINE_AGENT_OK);
+    EXPECT_EQ(info.configured, 1);
+    EXPECT_EQ(info.seed, 1234u);
+    EXPECT_FLOAT_EQ(info.fixed_dt, 0.016f);
+    EXPECT_EQ(info.max_frames_per_call, 1000000u);
+    EXPECT_EQ(info.frame_index, 0u);
+    EXPECT_DOUBLE_EQ(info.elapsed_seconds, 0.0);
+    EXPECT_NE(info.state_hash, 0u);
+
+    EXPECT_EQ(EngineAgent_StepFrames(sessionA, 0),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_StepFrames(sessionA, 10), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetStepperInfo(sessionA, &info), ENGINE_AGENT_OK);
+    EXPECT_EQ(info.frame_index, 10u);
+    EXPECT_NEAR(info.elapsed_seconds, 0.16, 1e-6);
+    const uint64_t hashA = info.state_hash;
+    EXPECT_NE(hashA, 0u);
+
+    EngineAgentSessionHandle sessionB = EngineAgent_Create(&desc);
+    ASSERT_NE(sessionB, nullptr);
+    ASSERT_EQ(EngineAgent_ConfigureStepper(sessionB, 1234u, 0.016f),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_StepFrames(sessionB, 10), ENGINE_AGENT_OK);
+    EngineAgentStepInfo infoB{};
+    ASSERT_EQ(EngineAgent_GetStepperInfo(sessionB, &infoB), ENGINE_AGENT_OK);
+    EXPECT_EQ(infoB.state_hash, hashA);
+    EXPECT_EQ(infoB.frame_index, 10u);
+
+    EngineAgentSessionHandle sessionC = EngineAgent_Create(&desc);
+    ASSERT_NE(sessionC, nullptr);
+    ASSERT_EQ(EngineAgent_ConfigureStepper(sessionC, 1235u, 0.016f),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_StepFrames(sessionC, 10), ENGINE_AGENT_OK);
+    EngineAgentStepInfo infoC{};
+    ASSERT_EQ(EngineAgent_GetStepperInfo(sessionC, &infoC), ENGINE_AGENT_OK);
+    EXPECT_NE(infoC.state_hash, hashA);
+
+    // 抢占期间拒绝配置与步进；解除后继续推进。
+    ASSERT_EQ(EngineAgent_NotifyHumanInput(sessionA), ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_ConfigureStepper(sessionA, 99u, 0.016f),
+              ENGINE_AGENT_ERR_PREEMPTED);
+    EXPECT_EQ(EngineAgent_StepFrames(sessionA, 1),
+              ENGINE_AGENT_ERR_PREEMPTED);
+    ASSERT_EQ(EngineAgent_ClearPreemption(sessionA), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_StepFrames(sessionA, 1), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetStepperInfo(sessionA, &info), ENGINE_AGENT_OK);
+    EXPECT_EQ(info.frame_index, 11u);
+    EXPECT_NE(info.state_hash, hashA);
+    EXPECT_EQ(EngineAgent_GetStepperInfo(sessionA, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    EngineAgent_Destroy(sessionA);
+    EngineAgent_Destroy(sessionB);
+    EngineAgent_Destroy(sessionC);
+    EXPECT_EQ(EngineAgent_ConfigureStepper(sessionA, 1, 0.016f),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_StepFrames(sessionA, 1),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_GetStepperInfo(sessionA, &info),
               ENGINE_AGENT_ERR_INVALID_HANDLE);
 }
 

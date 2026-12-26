@@ -384,6 +384,14 @@ inline void RegisterBuiltInAgentCatalog(AgentSchemaCatalog& catalog,
     addAction("set_project_root", ENGINE_AGENT_PERMISSION_READ_ONLY,
               AGENT_SIDE_EFFECT_NONE, "absolute existing directory",
               "Configure the explicit project root for path validation.");
+    addAction("configure_stepper", ENGINE_AGENT_PERMISSION_RUNTIME_PLAY,
+              AGENT_SIDE_EFFECT_RUNTIME_STATE,
+              "not preempted; 0 < fixed_dt <= 1",
+              "Configure deterministic headless stepping seed and fixed dt.");
+    addAction("step_frames", ENGINE_AGENT_PERMISSION_RUNTIME_PLAY,
+              AGENT_SIDE_EFFECT_RUNTIME_STATE,
+              "configured stepper; frames > 0; not preempted",
+              "Advance deterministic headless simulation by N frames.");
 }
 
 }  // namespace engine_agent
