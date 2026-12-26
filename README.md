@@ -706,6 +706,19 @@ cmake --build build --target AudioPhysicsSandbox
 
 - 测试：`test_viewport_gizmo` 新增 2 个测试（`EditorAssetDatabase.DuplicatesAssetWithFreshGuidMetaAndFailClosed`、`EditorUvLayoutTools.NormalizesSelectionToTileWithPaddingPinnedAndUndo`），总数 326→328；328/328 通过。
 
+#### 新一轮审计对齐（9.567）
+
+审计发现场景管理器面板 `Apply Changes` 按钮为空实现、十余个已声明方法（运行时监控/性能/校验/快速工具/新建场景对话框等）未定义；`SceneManager::SaveGroupConfig` 丢失 `description`/`boundingRadius`/`isStreaming`/`loadAsync` 字段，`LoadGroupConfigFromString` 遇到非法 JSON 会清空已有场景组并返回成功；缺少场景组增删改与严格校验 API：
+
+| 组件 | 说明 |
+|------|------|
+| `Core/Scene/SceneTypes.h` · 校验与严格解析 | 新增 `IsValidSceneIdentifier`（非空、≤128 字符、无首尾空白/控制字符/路径与保留字符、拒绝 `.`/`..`）、`ValidateSceneGroup`（组名/主场景/非负有限半径、子场景名唯一且不与主场景重复、优先级 0..100）与 `ValidateSceneGroups`（逐组校验并拒绝重名组）；`SceneGroupConfig::TryLoadFromJson(json, out, error)` 严格校验 JSON schema/字段类型并保持输出不变失败，支持合法空数组；`LoadFromJson` 复用严格解析 |
+| `Core/Scene/SceneManager.h/.cpp` · 场景组 CRUD 与持久化 | 新增 `UpsertSceneGroup`（校验后按名替换或追加）、`ReplaceSceneGroup`（原位替换/改名，拒绝缺失原组、非法数据与其他组重名）、`DeleteSceneGroup`；未初始化/非法输入均 Fail-Closed 不改列表；`LoadGroupConfigFromString` 解析失败保留已有场景组；`SaveGroupConfig` 改用 `SceneGroupConfig::ToJson` 完整保存 `description`/`boundingRadius`/`isStreaming`/`loadAsync` 等全部字段 |
+| `EditorSceneGroupTools.h` · 纯编辑/筛选/问题收集 | `SceneGroupEditState` 增加 `boundingRadius`；`MakeSceneGroupEditState`/`BuildSceneGroupFromEditState` 自动裁剪名称与描述并验证，失败不改输出；`SceneGroupMatchesSearch` 对组名/主场景/描述/子场景名不区分大小写匹配；`CollectSceneGroupIssues` 汇总逐组校验错误与重名组问题 |
+| `Editor/SceneManagerPanel.h/.cpp` · 补全面板 | 实现全部已声明方法：`Apply Changes` 走 `SaveCurrentGroup`（校验、拒绝新建重名/改名冲突、修改 `SceneManager` 并持久化至配置路径，持久化失败回滚内存列表，失败不丢现有组）、`DeleteGroup`、侧栏搜索/Streaming/Normal 过滤、`New Scene` 模态对话框与 `CreateSceneLevel`（拒绝重复/非法名/未初始化）、`QuickSwitchToGroup` 回调或回退组加载、运行时监控及生命周期状态色标、加载性能表与清空、校验面板、Quick Tools（重载/保存配置/校验）与状态栏提示 |
+
+- 测试：`test_viewport_gizmo` 新增 3 个测试（`EditorSceneGroupTools.BuildsValidatesFiltersAndCollectsIssues`、`SceneManager.LoadsValidatesUpsertsReplacesDeletesAndSavesFullFields`、`SceneManagerPanel.EditsSavesDeletesFiltersCreatesAndSwitches`），总数 328→331；331/331 通过。
+
 #### 网格编辑增强（9.445–9.544 对象级延伸）
 
 | 组件 | 说明 |
@@ -1021,13 +1034,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.566）
+### Native / DCC 编辑器验证（本地 Debug，9.567）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **328/328** 通过（覆盖共享基础层、资产数据库复制与 UV 选区归一化、层级面板子树复制保留变换/组件与撤销、材质图 Min/Max/Append、时间线播放事件回调、ShaderGraph Reroute/Custom HLSL/Subgraph 与持久化、按材质选面纯函数、材质图 ComponentMask/Swizzle、标准视图清除 Roll、UV Pack 旋转岛、雕刻 Symmetrize、比例编辑 Connected Only、VFX 编译输出 Block 属性与 Spawn/Output 上下文、蒙皮全量权重归一化、网格边吸附、VFX 全类别 Block 注册与生成、网格 Recalculate Outside 与内部面清理、相机书签全状态恢复、UV 通道拷贝/交换/清空、岛平均缩放/球面投影、More/Less 与重叠/退化/合并选择、材质图含 Fresnel/Checker/Abs/Saturate/Step、雕刻遮罩 Grow/Shrink、VFX Vortex/Collision/Trail/Light 块编译与 JSON 往返、ShaderGraph Vector4/Gradient/TexelSize 与 Clone 默认值保留、时间线含关键帧/标记跳转/播放子区间/自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **331/331** 通过（覆盖共享基础层、场景组编辑/校验/持久化、资产数据库复制与 UV 选区归一化、层级面板子树复制保留变换/组件与撤销、材质图 Min/Max/Append、时间线播放事件回调、ShaderGraph Reroute/Custom HLSL/Subgraph 与持久化、按材质选面纯函数、材质图 ComponentMask/Swizzle、标准视图清除 Roll、UV Pack 旋转岛、雕刻 Symmetrize、比例编辑 Connected Only、VFX 编译输出 Block 属性与 Spawn/Output 上下文、蒙皮全量权重归一化、网格边吸附、VFX 全类别 Block 注册与生成、网格 Recalculate Outside 与内部面清理、相机书签全状态恢复、UV 通道拷贝/交换/清空、岛平均缩放/球面投影、More/Less 与重叠/退化/合并选择、材质图含 Fresnel/Checker/Abs/Saturate/Step、雕刻遮罩 Grow/Shrink、VFX Vortex/Collision/Trail/Light 块编译与 JSON 往返、ShaderGraph Vector4/Gradient/TexelSize 与 Clone 默认值保留、时间线含关键帧/标记跳转/播放子区间/自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过（9.545 编译优化 + 9.546 头文件依赖收敛：全部 32 测试目标 / 36 sandbox 目标构建通过；`Scene.h`/`Config.h`/`UndoSystem.h`/`Prefab*`/`SceneSerializerV1.h`/`EngineEditor.h` 等公共头不再包含 `nlohmann/json.hpp`，`ViewportPanel.h` 已前置声明并移出网格辅助头） |

@@ -198,6 +198,22 @@ namespace Engine {
         /** 获取所有场景组 */
         static const std::vector<SceneGroup>& GetSceneGroups() noexcept;
 
+        /** Validates and inserts or replaces a scene group by groupName;
+         *  fails closed without changing the list when validation fails or
+         *  SceneManager is not initialized. */
+        static bool UpsertSceneGroup(const SceneGroup& group,
+                                     std::string* outError = nullptr);
+
+        /** Replaces the group named @p originalName in place with @p group.
+         *  Rejects missing originals, invalid data and name collisions with
+         *  other groups; leaves the list untouched on failure. */
+        static bool ReplaceSceneGroup(const std::string& originalName,
+                                      const SceneGroup& group,
+                                      std::string* outError = nullptr);
+
+        /** Deletes the named scene group; returns false when missing. */
+        static bool DeleteSceneGroup(const std::string& groupName);
+
         /** 保存场景组配置到 JSON 文件 */
         static bool SaveGroupConfig(const std::string& filePath);
 
