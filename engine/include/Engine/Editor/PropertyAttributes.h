@@ -183,6 +183,9 @@ namespace Engine {
         // 撤销支持
         std::function<void()> recordUndo;     ///< 记录撤销快照
 
+        // 属性修改通知（InspectorPanel 注入，供宿主监听修改事件）
+        std::function<void(const char*)> notifyModified;
+
         // 搜索过滤
         std::string searchFilter;             ///< 当前搜索文本
     };

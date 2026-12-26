@@ -95,6 +95,19 @@ namespace Engine {
         /// for null/foreign/locked objects or locked descendants.
         bool DeleteObject(GameObject* obj);
 
+        /// Moves @p child under @p parent (or scene root when null) at optional
+        /// sibling index. Respects locks/cycles, fails closed on foreign or
+        /// unregistered objects, and records one ReparentObjectCommand when an
+        /// UndoStack is bound.
+        bool Reparent(GameObject* child, GameObject* parent, int index);
+
+        /// Deletes every selected object (primary + multi-selection), merging
+        /// nested selections to their top-most ancestor. The whole batch is
+        /// rejected fail-closed if any target is locked or contains a locked
+        /// descendant. With an UndoStack bound the deletions form one compound
+        /// undo step; returns false when the selection is empty or rejected.
+        bool DeleteSelectedObjects();
+
         void SetVisible(bool visible) { m_Visible = visible; }
         bool IsVisible() const { return m_Visible; }
         void ToggleVisibility() { m_Visible = !m_Visible; }
@@ -124,7 +137,6 @@ namespace Engine {
         // ── 上下文菜单动作（UndoStack 联动） ──
         void CreateEmptyParent(GameObject* obj);
         bool CanReparent(GameObject* child, GameObject* parent) const;
-        bool Reparent(GameObject* child, GameObject* parent, int index);
         bool IsObjectOrAncestorLocked(const GameObject* obj) const;
         bool IsSubtreeLocked(const GameObject* obj) const;
         bool IsObjectInScene(const GameObject* obj) const;
@@ -138,6 +150,7 @@ namespace Engine {
 
         // ── 延迟操作（防止遍历树时修改容器导致迭代器失效） ──
         std::shared_ptr<GameObject> m_PendingDestroyObj;
+        bool m_PendingDeleteSelected = false;
         std::shared_ptr<GameObject> m_PendingReparentChild;
         std::shared_ptr<GameObject> m_PendingReparentParent;
 

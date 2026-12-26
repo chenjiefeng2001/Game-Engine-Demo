@@ -465,11 +465,19 @@ namespace Engine {
                              ? object->GetParent()->GetSceneEntityId()
                              : 0;
 
-            // 记录在父级子对象列表中的索引
+            // 记录在父级子对象列表（或无父级时的场景根列表）中的索引
             if (object->GetParent()) {
                 const auto& siblings = object->GetParent()->GetChildren();
                 for (size_t i = 0; i < siblings.size(); ++i) {
                     if (siblings[i].get() == object) {
+                        m_SiblingIndex = static_cast<int>(i);
+                        break;
+                    }
+                }
+            } else if (scene) {
+                const auto& roots = scene->GetObjects();
+                for (size_t i = 0; i < roots.size(); ++i) {
+                    if (roots[i].get() == object) {
                         m_SiblingIndex = static_cast<int>(i);
                         break;
                     }
@@ -507,6 +515,45 @@ namespace Engine {
 
     std::vector<uint64> DeleteGameObjectCommand::GetAffectedObjectIDs() const {
         return {m_ObjectID};
+    }
+
+    // ============================================================
+    // ReparentObjectCommand (9.590)
+    // ============================================================
+    ReparentObjectCommand::ReparentObjectCommand(
+        Scene* scene, uint64 entityId, uint64 oldParentId, int oldIndex,
+        uint64 newParentId, int newIndex)
+        : m_Scene(scene)
+        , m_EntityId(entityId)
+        , m_OldParentId(oldParentId)
+        , m_NewParentId(newParentId)
+        , m_OldIndex(oldIndex)
+        , m_NewIndex(newIndex) {}
+
+    const char* ReparentObjectCommand::GetDescription() const {
+        return "Reparent Object";
+    }
+
+    bool ReparentObjectCommand::Apply(uint64 parentId, int index) {
+        if (!m_Scene || m_EntityId == 0) return false;
+        if (!m_Scene->FindByEntityId(m_EntityId)) return false;
+        std::string error;
+        if (!m_Scene->SetEntityParent(m_EntityId, parentId,
+                                      ReparentMode::KeepLocal, &error)) {
+            Log::Info("[Undo] Reparent failed: {}", error);
+            return false;
+        }
+        if (index >= 0) {
+            (void)m_Scene->SetEntitySiblingIndex(m_EntityId, index, &error);
+        }
+        return true;
+    }
+
+    void ReparentObjectCommand::Execute() { Apply(m_NewParentId, m_NewIndex); }
+    void ReparentObjectCommand::Undo() { Apply(m_OldParentId, m_OldIndex); }
+
+    std::vector<uint64> ReparentObjectCommand::GetAffectedObjectIDs() const {
+        return {m_EntityId};
     }
 
     // ============================================================

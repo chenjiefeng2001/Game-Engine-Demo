@@ -137,25 +137,15 @@ namespace Engine {
         void SetSearchFilter(const std::string& filter) { m_Filter.searchText = filter; }
         const InspectorFilter& GetFilter() const { return m_Filter; }
 
+        /// 通知宿主某个对象的属性已变更（null 对象忽略；propertyName 允许为空）。
+        void OnPropertyModified(GameObject* obj, const char* propertyName);
+
     private:
         // ── 内部绘制函数 ──
         void DrawToolbar();
         void DrawHeader(GameObject* obj, const DrawContext& ctx);
         void DrawTransformComponent(GameObject* obj, const DrawContext& ctx);
-        void DrawComponentSection(GameObject* obj, Component& comp, const DrawContext& ctx);
         void DrawDebugInfo(GameObject* obj);
-
-        // ── 反射自动绘制 ──
-        /**
-         * @brief 使用反射系统自动绘制组件属性
-         * @param comp 组件指针
-         * @return true 如果反射绘制成功
-         *
-         * 如果组件已通过 REFLECT_REGISTER 注册反射元数据，
-         * 则自动遍历所有 FieldDesc 并根据类型生成对应的 ImGui 控件。
-         * 如果未注册反射，返回 false，由 fallback 接管。
-         */
-        bool AutoDrawComponent(Component& comp);
 
         // ── 注册内置组件绘制器 ──
         void RegisterBuiltins();
@@ -163,7 +153,6 @@ namespace Engine {
         // ── 工具函数 ──
         DrawContext MakeDrawContext(GameObject* obj);
         bool PassesFilter(const std::string& name) const;
-        void OnPropertyModified(GameObject* obj, const char* propertyName);
 
         // ── 数据 ──
         GameObject* m_Target = nullptr;

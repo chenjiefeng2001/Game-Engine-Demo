@@ -187,6 +187,31 @@ namespace Engine {
     };
 
     // ============================================================
+    // 3b. 层级重挂命令（9.590：拖拽重挂/父级索引撤销）
+    // ============================================================
+    class ReparentObjectCommand : public UndoCommand {
+    public:
+        ReparentObjectCommand(Scene* scene, uint64 entityId,
+                              uint64 oldParentId, int oldIndex,
+                              uint64 newParentId, int newIndex);
+
+        const char* GetDescription() const override;
+        void Execute() override;
+        void Undo() override;
+        std::vector<uint64> GetAffectedObjectIDs() const override;
+
+    private:
+        bool Apply(uint64 parentId, int index);
+
+        Scene* m_Scene = nullptr;
+        uint64 m_EntityId = 0;
+        uint64 m_OldParentId = 0;
+        uint64 m_NewParentId = 0;
+        int m_OldIndex = -1;
+        int m_NewIndex = -1;
+    };
+
+    // ============================================================
     // 4. 组件修改命令（增加/删除/修改组件）
     // ============================================================
     class AddComponentCommand : public UndoCommand {
