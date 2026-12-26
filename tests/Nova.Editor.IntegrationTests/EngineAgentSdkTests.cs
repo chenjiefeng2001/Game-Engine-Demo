@@ -45,7 +45,7 @@ public sealed class EngineAgentSdkTests
             EngineAgentNativeLocator.LastError);
         Assert.IsNotNull(path);
         Assert.IsTrue(File.Exists(path), path);
-        Assert.AreEqual((1 << 16) | 10, EngineAgentClient.AbiVersion);
+        Assert.AreEqual((1 << 16) | 11, EngineAgentClient.AbiVersion);
 
         Assert.AreEqual(80, Marshal.SizeOf<EngineAgentNative.CreateDesc>());
         Assert.AreEqual(336, Marshal.SizeOf<EngineAgentNative.ErrorInfo>());
@@ -91,6 +91,18 @@ public sealed class EngineAgentSdkTests
             Marshal.SizeOf<EngineAgentNative.FrameChannelViewRaw>());
         Assert.AreEqual(288,
             Marshal.SizeOf<EngineAgentNative.FrameObservationRaw>());
+        Assert.AreEqual(20,
+            Marshal.SizeOf<EngineAgentNative.UvMetricsRaw>());
+        Assert.AreEqual(336,
+            Marshal.SizeOf<EngineAgentNative.MaterialIssueRaw>());
+        Assert.AreEqual(52,
+            Marshal.SizeOf<EngineAgentNative.AnimationPoseRaw>());
+        Assert.AreEqual(56,
+            Marshal.SizeOf<EngineAgentNative.SculptBrushRaw>());
+        Assert.AreEqual(32,
+            Marshal.SizeOf<EngineAgentNative.SculptVertexRaw>());
+        Assert.AreEqual(56,
+            Marshal.SizeOf<EngineAgentNative.DomainMeshStatsRaw>());
     }
 
     [TestMethod]
@@ -236,6 +248,368 @@ public sealed class EngineAgentSdkTests
         observer.Dispose();
         Assert.ThrowsException<ObjectDisposedException>(
             () => observer.Observe(frame3, EngineAgentFrameChannels.Color));
+    }
+
+    [TestMethod]
+    public void Domain_adapters_expose_core_workflows_and_fail_closed()
+    {
+        var quadPositions = new[]
+        {
+            new Vector3(0, 0, 0),
+            new Vector3(1, 0, 0),
+            new Vector3(1, 1, 0),
+            new Vector3(0, 1, 0)
+        };
+        var quadIndices = new[] { 0, 1, 2, 2, 3, 0 };
+
+        // UV adapter
+        using (var uv = new EngineAgentUvAdapter(quadPositions, quadIndices))
+        {
+            var before = uv.Analyze();
+            Assert.AreEqual(2u, before.DegenerateFaces);
+            Assert.AreEqual(0u, before.OverlappingFaces);
+            Assert.AreEqual(2.0f, before.MaxAreaDistortion, 1e-5f);
+            Assert.AreEqual(180.0f, before.MaxAngleDistortionDegrees, 1e-4f);
+            var failed = Assert.ThrowsException<EngineAgentException>(
+                () => uv.Repair(EngineAgentUvProjection.PlanarX));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                failed.Code);
+            var repaired = uv.Repair(EngineAgentUvProjection.PlanarZ);
+            Assert.AreEqual(0u, repaired.DegenerateFaces);
+            Assert.AreEqual(0u, repaired.OverlappingFaces);
+            Assert.IsTrue(repaired.MaxAreaDistortion <= 1.0f);
+            Assert.AreEqual(0.0f, repaired.MaxAngleDistortionDegrees, 1e-4f);
+            Assert.AreEqual(0.0f, repaired.MaxOverlapFraction, 1e-6f);
+            var uvs = uv.GetUvs();
+            Assert.AreEqual(4, uvs.Length);
+            Assert.IsTrue(uvs[0].X is >= 0.0f and <= 1.0f);
+            Assert.IsTrue(uvs[0].Y is >= 0.0f and <= 1.0f);
+            var badIndex = Assert.ThrowsException<EngineAgentException>(
+                () => new EngineAgentUvAdapter(quadPositions,
+                    new[] { 0, 1, 9 }));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badIndex.Code);
+            var nanPositions = new[]
+            {
+                new Vector3(float.NaN, 0, 0),
+                new Vector3(1, 0, 0),
+                new Vector3(1, 1, 0),
+                new Vector3(0, 1, 0)
+            };
+            Assert.ThrowsException<EngineAgentException>(
+                () => new EngineAgentUvAdapter(nanPositions, quadIndices));
+            var badUvLength = Assert.ThrowsException<EngineAgentException>(
+                () => new EngineAgentUvAdapter(quadPositions, quadIndices,
+                    new[] { Vector2.Zero }));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badUvLength.Code);
+            uv.Dispose();
+            Assert.IsTrue(uv.IsDisposed);
+            Assert.ThrowsException<ObjectDisposedException>(() => uv.Analyze());
+        }
+
+        // Material graph adapter
+        using (var material = new EngineAgentMaterialGraphAdapter())
+        {
+            var empty = material.Compile();
+            Assert.IsFalse(empty.Compiled);
+            Assert.AreEqual(string.Empty, empty.Glsl);
+            Assert.IsTrue(empty.Issues.Any(issue =>
+                issue.Code == "compile.output.missing" &&
+                issue.Severity == 1u &&
+                !string.IsNullOrEmpty(issue.Message)));
+            var repaired = material.AutoRepairCompile();
+            Assert.IsTrue(repaired.Compiled);
+            Assert.IsTrue(repaired.Glsl.Contains("MaterialGraphSurface"));
+            var badKind = Assert.ThrowsException<EngineAgentException>(
+                () => material.AddNode("NoSuchKind", 0, 0, "x"));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badKind.Code);
+            var badIterations = Assert.ThrowsException<EngineAgentException>(
+                () => material.AutoRepairCompile(0));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badIterations.Code);
+        }
+        using (var material = new EngineAgentMaterialGraphAdapter())
+        {
+            var colorId = material.AddNode("Color", -200, 0, "Tint");
+            var outputId = material.AddNode("Output", 0, 0, "Main");
+            var duplicate = Assert.ThrowsException<EngineAgentException>(
+                () => material.AddNode("Output", 0, 0, "Dup"));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                duplicate.Code);
+            var linkId = material.AddLink(colorId, 0, outputId, 0);
+            Assert.AreNotEqual(0u, linkId);
+            var badLink = Assert.ThrowsException<EngineAgentException>(
+                () => material.AddLink(colorId, 0, 999, 0));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badLink.Code);
+            material.SetNodeValues(colorId, new Vector4(0, 1, 0, 1));
+            var compiled = material.Compile();
+            Assert.IsTrue(compiled.Compiled);
+            Assert.AreEqual(0, compiled.Issues.Count);
+            Assert.IsTrue(compiled.Glsl.Contains("MaterialGraphSurface"));
+            var nanValues = Assert.ThrowsException<EngineAgentException>(
+                () => material.SetNodeValues(colorId, float.NaN, 0, 0, 1));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                nanValues.Code);
+            var textureId = material.AddNode("TextureSample", -400, 0, "Tex");
+            material.SetTexturePath(textureId, "textures/grid.png");
+            material.SetTexturePath(textureId, string.Empty);
+            var badPathNode = Assert.ThrowsException<EngineAgentException>(
+                () => material.SetTexturePath(999, "textures/grid.png"));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badPathNode.Code);
+            material.Dispose();
+            Assert.ThrowsException<ObjectDisposedException>(
+                () => material.Compile());
+        }
+
+        // Animation adapter
+        using (var animation = new EngineAgentAnimationAdapter())
+        {
+            var track = animation.AddTrack("Position",
+                EngineAgentAnimationPropertyType.Vec3, "Hero", "position");
+            Assert.AreNotEqual(0u, track);
+            Assert.AreNotEqual(0u,
+                animation.AddKeyframe(track, 0.0f, 0f, 0f, 0f));
+            Assert.AreNotEqual(0u,
+                animation.AddKeyframe(track, 1.0f, 2f, 0f, 0f));
+            var pose = animation.SamplePose("Hero", 0.5f);
+            Assert.IsTrue(pose.HasPosition);
+            Assert.IsFalse(pose.HasRotation);
+            Assert.IsFalse(pose.HasScale);
+            Assert.AreEqual(1.0f, pose.Position.X, 1e-5f);
+            Assert.AreEqual(0.0f, pose.Position.Y, 1e-6f);
+            Assert.AreEqual(2.0f,
+                animation.SamplePose("Hero", 1.0f).Position.X, 1e-5f);
+            animation.Retime(2.0f, 0.0f);
+            Assert.AreEqual(1.0f,
+                animation.SamplePose("Hero", 1.0f).Position.X, 1e-5f);
+            Assert.AreEqual(2.0f,
+                animation.SamplePose("Hero", 2.0f).Position.X, 1e-5f);
+            var missing = Assert.ThrowsException<EngineAgentException>(
+                () => animation.SamplePose("Missing", 0.5f));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                missing.Code);
+            var badType = Assert.ThrowsException<EngineAgentException>(
+                () => animation.AddTrack("Bad",
+                    (EngineAgentAnimationPropertyType)9, "Hero", "x"));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badType.Code);
+            var negativeTime = Assert.ThrowsException<EngineAgentException>(
+                () => animation.AddKeyframe(track, -1.0f, 0f));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                negativeTime.Code);
+            var nanKey = Assert.ThrowsException<EngineAgentException>(
+                () => animation.AddKeyframe(track, 1.0f, float.NaN, 0f));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                nanKey.Code);
+            var badRetime = Assert.ThrowsException<EngineAgentException>(
+                () => animation.Retime(0.0f, 0.0f));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badRetime.Code);
+            animation.Dispose();
+            Assert.ThrowsException<ObjectDisposedException>(
+                () => animation.SamplePose("Hero", 0f));
+        }
+
+        // Rig adapter
+        using (var rig = new EngineAgentRigAdapter())
+        {
+            var root = rig.AddBone("Root");
+            var child = rig.AddBone("Child", root, new Vector3(2, 0, 0));
+            var badParent = Assert.ThrowsException<EngineAgentException>(
+                () => rig.AddBone("Orphan", 999));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badParent.Code);
+            rig.SetVertexPositions(new[]
+            {
+                new Vector3(-1, 0, 0), new Vector3(1, 0, 0)
+            });
+            rig.AutoBind(4);
+            var bind = rig.DeformVertices();
+            Assert.AreEqual(2, bind.Length);
+            Assert.AreEqual(-1.0f, bind[0].X, 1e-5f);
+            Assert.AreEqual(1.0f, bind[1].X, 1e-5f);
+            rig.SetBoneLocalPose(child, new Vector3(5, 0, 0), Vector3.Zero);
+            var posed = rig.DeformVertices();
+            Assert.IsTrue(posed[1].X > 2.0f);
+            Assert.AreEqual(-0.25f, posed[0].X, 0.05f);
+            rig.ResetPoseToBind();
+            Assert.AreEqual(1.0f, rig.DeformVertices()[1].X, 1e-5f);
+            var badBone = Assert.ThrowsException<EngineAgentException>(
+                () => rig.SetBoneLocalPose(999, Vector3.Zero, Vector3.Zero));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badBone.Code);
+            var badInfluence = Assert.ThrowsException<EngineAgentException>(
+                () => rig.AutoBind(5));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badInfluence.Code);
+            var badPositions = Assert.ThrowsException<EngineAgentException>(
+                () => rig.SetVertexPositions(
+                    new[] { new Vector3(float.NaN, 0, 0) }));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badPositions.Code);
+            rig.Dispose();
+            Assert.ThrowsException<ObjectDisposedException>(
+                () => rig.DeformVertices());
+        }
+
+        // Sculpt adapter
+        using (var sculpt = new EngineAgentSculptAdapter(quadPositions,
+            quadIndices, "Relief"))
+        {
+            var counts = sculpt.GetCounts();
+            Assert.AreEqual(4u, counts.VertexCount);
+            Assert.AreEqual(2u, counts.TriangleCount);
+            sculpt.SetLocked(new[] { 0 }, true);
+            var badLock = Assert.ThrowsException<EngineAgentException>(
+                () => sculpt.SetLocked(new[] { 99 }));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badLock.Code);
+            sculpt.ApplyBrush(new EngineAgentSculptBrush(
+                EngineAgentSculptBrushType.Draw, Vector3.Zero, 1.5f, 0.2f)
+            {
+                Falloff = 1.0f
+            });
+            var vertices = sculpt.ExportVertices();
+            Assert.AreEqual(4, vertices.Length);
+            Assert.IsTrue(vertices[0].Locked);
+            Assert.AreEqual(0.0f, vertices[0].Position.Y, 1e-6f);
+            Assert.IsTrue(vertices[1].Position.Y > 0.0f);
+            sculpt.PaintMask(Vector3.Zero, 2.0f, 0.5f);
+            Assert.IsTrue(sculpt.ExportVertices()[1].Mask > 0.0f);
+            var badBrush = Assert.ThrowsException<EngineAgentException>(
+                () => sculpt.ApplyBrush(new EngineAgentSculptBrush(
+                    (EngineAgentSculptBrushType)99, Vector3.Zero, 1.0f,
+                    0.1f)));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badBrush.Code);
+            var badMask = Assert.ThrowsException<EngineAgentException>(
+                () => sculpt.PaintMask(Vector3.Zero, 0.0f, 0.5f));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badMask.Code);
+            sculpt.Subdivide(1);
+            Assert.AreEqual(8u, sculpt.GetCounts().TriangleCount);
+            var subdivideTooMuch =
+                Assert.ThrowsException<EngineAgentException>(
+                    () => sculpt.Subdivide(4));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                subdivideTooMuch.Code);
+            Assert.AreEqual(8u, sculpt.GetCounts().TriangleCount);
+            Assert.AreEqual(24, sculpt.ExportIndices().Length);
+            using var half = new EngineAgentSculptAdapter(new[]
+            {
+                new Vector3(1, 0, 0), new Vector3(2, 0, 0),
+                new Vector3(1, 0, 1)
+            }, new[] { 0, 1, 2 }, "Half");
+            half.Symmetrize(0);
+            Assert.AreEqual(6u, half.GetCounts().VertexCount);
+            Assert.AreEqual(2u, half.GetCounts().TriangleCount);
+            var badAxis = Assert.ThrowsException<EngineAgentException>(
+                () => half.Symmetrize(5));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badAxis.Code);
+            var badEpsilon = Assert.ThrowsException<EngineAgentException>(
+                () => half.Symmetrize(0, true, 0.0f));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badEpsilon.Code);
+            var badIndex = Assert.ThrowsException<EngineAgentException>(
+                () => new EngineAgentSculptAdapter(quadPositions,
+                    new[] { 0, 1, 9 }));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badIndex.Code);
+            sculpt.Dispose();
+            Assert.ThrowsException<ObjectDisposedException>(
+                () => sculpt.GetCounts());
+        }
+
+        // Procedural mesh adapter
+        using (var mesh = new EngineAgentMeshAdapter())
+        {
+            var emptyCounts = mesh.GetCounts();
+            Assert.AreEqual(0u, emptyCounts.VertexCount);
+            Assert.AreEqual(0u, emptyCounts.TriangleCount);
+            var emptyAnalyze = Assert.ThrowsException<EngineAgentException>(
+                () => mesh.Analyze());
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                emptyAnalyze.Code);
+            var emptyCenter = Assert.ThrowsException<EngineAgentException>(
+                () => mesh.CenterToOrigin());
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                emptyCenter.Code);
+            mesh.CreateCube(2.0f);
+            var stats = mesh.Analyze();
+            Assert.AreEqual(24u, stats.VertexCount);
+            Assert.AreEqual(12u, stats.TriangleCount);
+            Assert.AreEqual(24.0f, stats.SurfaceArea, 1e-4f);
+            Assert.AreEqual(8.0f, stats.SignedVolume, 1e-4f);
+            Assert.AreEqual(-1.0f, stats.BoundsMin.X, 1e-5f);
+            Assert.AreEqual(-1.0f, stats.BoundsMin.Y, 1e-5f);
+            Assert.AreEqual(-1.0f, stats.BoundsMin.Z, 1e-5f);
+            Assert.AreEqual(2.0f, stats.BoundsSize.X, 1e-5f);
+            Assert.AreEqual(2.0f, stats.BoundsSize.Y, 1e-5f);
+            Assert.AreEqual(2.0f, stats.BoundsSize.Z, 1e-5f);
+            Assert.IsFalse(stats.IsClosedManifold);
+            mesh.BakeTransform(Matrix4x4.CreateTranslation(5, 0, 0));
+            var center = mesh.CenterToOrigin();
+            Assert.AreEqual(5.0f, center.X, 1e-4f);
+            Assert.AreEqual(0.0f, center.Y, 1e-5f);
+            Assert.AreEqual(0.0f, center.Z, 1e-5f);
+            Assert.AreEqual(-1.0f, mesh.Analyze().BoundsMin.X, 1e-4f);
+            Assert.AreEqual(24, mesh.ExportPositions().Length);
+            Assert.AreEqual(36, mesh.ExportIndices().Length);
+            var badMatrix = Matrix4x4.Identity;
+            badMatrix.M41 = float.NaN;
+            var bakeError = Assert.ThrowsException<EngineAgentException>(
+                () => mesh.BakeTransform(badMatrix));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                bakeError.Code);
+            mesh.CreatePlane(2.0f, 2.0f);
+            Assert.AreEqual(4u, mesh.GetCounts().VertexCount);
+            Assert.AreEqual(2u, mesh.GetCounts().TriangleCount);
+            mesh.SubdivideFaces(new[] { 0 });
+            Assert.AreEqual(5u, mesh.GetCounts().TriangleCount);
+            var badFace = Assert.ThrowsException<EngineAgentException>(
+                () => mesh.SubdivideFaces(new[] { 9999 }));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badFace.Code);
+            Assert.AreEqual(5u, mesh.GetCounts().TriangleCount);
+            var badPlane = Assert.ThrowsException<EngineAgentException>(
+                () => mesh.CreatePlane(0.0f, 1.0f));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badPlane.Code);
+            var badPrimitive = Assert.ThrowsException<EngineAgentException>(
+                () => mesh.CreatePrimitive(
+                    (EngineAgentMeshPrimitive)99, 1.0f));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badPrimitive.Code);
+            mesh.CreateSphere(1.0f, 8);
+            var sphere = mesh.Analyze();
+            Assert.IsTrue(sphere.VertexCount > 0);
+            Assert.IsTrue(sphere.TriangleCount > 0);
+            mesh.CreateCylinder(1.0f, 2.0f, 8);
+            var cylinder = mesh.Analyze();
+            Assert.AreEqual(2.0f, cylinder.BoundsSize.Y, 1e-4f);
+            Assert.AreEqual(2.0f, cylinder.BoundsSize.X, 1e-4f);
+            mesh.CreateCube(2.0f);
+            mesh.Symmetrize(0);
+            Assert.AreEqual(8u, mesh.GetCounts().VertexCount);
+            Assert.AreEqual(4u, mesh.GetCounts().TriangleCount);
+            var badAxis = Assert.ThrowsException<EngineAgentException>(
+                () => mesh.Symmetrize(5));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badAxis.Code);
+            var badEpsilon = Assert.ThrowsException<EngineAgentException>(
+                () => mesh.Symmetrize(0, true, 0.0f));
+            Assert.AreEqual(EngineAgentErrorCodes.InvalidArgument,
+                badEpsilon.Code);
+            Assert.AreEqual(4u, mesh.GetCounts().TriangleCount);
+            mesh.Dispose();
+            Assert.ThrowsException<ObjectDisposedException>(
+                () => mesh.GetCounts());
+        }
     }
 
     [TestMethod]
