@@ -2,6 +2,7 @@
 #include "Engine/SceneHierarchyPanel.h"
 #include "Engine/Editor/SceneViewerPanel.h"
 #include "Engine/Editor/SceneManagerPanel.h"
+#include "Engine/Core/GameObject/GameObject.h"
 #include <imgui.h>
 
 namespace Engine {
@@ -28,6 +29,38 @@ namespace Engine {
                 event.source = SceneSelectionSource::Viewer;
                 m_Mediator.OnSceneSelected(event);
             });
+        }
+
+        // SceneManager 切换场景组时通过中介者高亮整组
+        if (m_Manager) {
+            m_Manager->SetSceneSwitchCallback([this](const std::string& groupName) {
+                SceneSelectionEvent event;
+                event.sceneName = groupName;
+                event.source = SceneSelectionSource::Manager;
+                m_Mediator.OnSceneSelected(event);
+            });
+        }
+
+        // Hierarchy 选中实体时通过中介者同步查看器/全局回调。
+        // 用监听器列表而不是 SetSelectionCallback：后者已被 EngineEditor
+        // 用于 Inspector 路由，直接覆盖会让 Inspector 停止刷新。
+        if (m_Hierarchy) {
+            if (m_HierarchyListenerId != 0) {
+                m_Hierarchy->RemoveSelectionListener(m_HierarchyListenerId);
+                m_HierarchyListenerId = 0;
+            }
+            m_HierarchyListenerId = m_Hierarchy->AddSelectionListener(
+                [this](GameObject* obj) {
+                    SceneSelectionEvent event;
+                    event.source = SceneSelectionSource::Hierarchy;
+                    if (m_Hierarchy && m_Hierarchy->GetScene())
+                        event.sceneName = m_Hierarchy->GetScene()->GetName();
+                    if (obj) {
+                        event.objectName = obj->GetName();
+                        event.objectId = obj->GetID();
+                    }
+                    m_Mediator.OnSceneSelected(event);
+                });
         }
     }
 

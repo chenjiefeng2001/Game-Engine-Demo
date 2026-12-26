@@ -83,6 +83,7 @@ namespace Engine {
         m_Selected = obj;
         m_MultiSelected.clear();
         if (m_SelectionCallback) m_SelectionCallback(obj);
+        NotifySelectionListeners(obj);
     }
 
     void SceneHierarchyPanel::ClearSelection() {
@@ -90,6 +91,7 @@ namespace Engine {
         m_MultiSelected.clear();
         m_MultiSelectActive = false;
         if (m_SelectionCallback) m_SelectionCallback(nullptr);
+        NotifySelectionListeners(nullptr);
     }
 
     const char* SceneHierarchyPanel::GetEntityIcon(GameObject* obj) const {
@@ -138,8 +140,12 @@ namespace Engine {
         return m_FilterText.empty() || ContainsInsensitive(name, m_FilterText);
     }
 
-    bool SceneHierarchyPanel::IsNodeVisible(GameObject* obj) const {
-        return obj && m_HiddenObjects.count(obj->GetID()) == 0;
+    bool SceneHierarchyPanel::IsObjectHidden(const GameObject* obj) const {
+        for (const GameObject* current = obj; current;
+             current = current->GetParent()) {
+            if (m_HiddenObjects.count(current->GetID()) > 0) return true;
+        }
+        return false;
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -169,6 +175,8 @@ namespace Engine {
 
     void SceneHierarchyPanel::VisitVisible(GameObject* obj, int depth) {
         if (!obj) return;
+        // 隐藏隔离：自身或任一祖先被隐藏时整棵子树不出现在行数组里。
+        if (IsObjectHidden(obj)) return;
 
         const auto& children = obj->GetChildren();
         const bool expanded = m_Expanded.count(obj->GetID()) > 0;
@@ -201,6 +209,8 @@ namespace Engine {
         const std::unordered_set<uint32>& matched,
         const std::unordered_set<uint32>& ancestors) {
         if (!obj) return;
+
+        if (IsObjectHidden(obj)) return;
 
         const bool isMatch = matched.count(obj->GetID()) > 0;
         const bool isAncestor = ancestors.count(obj->GetID()) > 0;
@@ -307,6 +317,14 @@ namespace Engine {
         ImGui::SameLine();
         if (ImGui::SmallButton(ICON_FA_PLUS))
             ImGui::OpenPopup("HierarchyCtx_Empty");
+
+        ImGui::SameLine();
+        ImGui::BeginDisabled(m_HiddenObjects.empty());
+        if (ImGui::SmallButton(ICON_FA_EYE)) ClearHiddenObjects();
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Show all hidden objects (%zu)",
+                              m_HiddenObjects.size());
 
         if (ImGui::BeginPopup("HierarchyCtx_Empty")) {
             if (ImGui::MenuItem(ICON_FA_PLUS " Create Empty")) {
@@ -523,10 +541,10 @@ namespace Engine {
         ImGui::TextDisabled("%s", GetEntityType(obj).c_str());
 
         ImGui::TableSetColumnIndex(2);
-        const bool hidden = m_HiddenObjects.count(objectId) > 0;
+        const bool hidden = IsObjectHidden(obj);
         if (ImGui::SmallButton(hidden ? ICON_FA_EYE_SLASH : ICON_FA_EYE)) {
-            if (hidden) m_HiddenObjects.erase(objectId);
-            else m_HiddenObjects.insert(objectId);
+            // 隐藏何物由面板决定，行构建据此裁剪整棵子树（不是只改标志位）。
+            SetObjectHidden(obj, !m_HiddenObjects.count(objectId));
         }
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip(hidden ? "Show in outliner" : "Hide in outliner");
@@ -591,11 +609,12 @@ namespace Engine {
         }
 
         ImGui::Separator();
-        const bool hidden = m_HiddenObjects.count(obj->GetID()) > 0;
+        const bool hidden = IsObjectHidden(obj);
         if (ImGui::MenuItem(hidden ? "Show in Outliner" : "Hide in Outliner")) {
-            if (hidden) m_HiddenObjects.erase(obj->GetID());
-            else m_HiddenObjects.insert(obj->GetID());
+            SetObjectHidden(obj, !m_HiddenObjects.count(obj->GetID()));
         }
+        if (!m_HiddenObjects.empty() && ImGui::MenuItem("Show All Hidden"))
+            ClearHiddenObjects();
 
         ImGui::Separator();
         if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del", false,
@@ -952,6 +971,98 @@ namespace Engine {
         }
 
         ImGui::EndDragDropTarget();
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 大纲视图隔离 / 监听者 / 按名定位
+    // ═══════════════════════════════════════════════════════════════
+
+    bool SceneHierarchyPanel::SetObjectHidden(GameObject* obj, bool hidden) {
+        if (!IsObjectInScene(obj)) return false;
+        const uint32 id = obj->GetID();
+        if (hidden) {
+            m_HiddenObjects.insert(id);
+            // 选中项被移出行数组后不应保留"隐形选中"，否则 Inspector 仍
+            // 指向用户看不见的行。此时就地取消选中并通知监听者。
+            if (m_Selected == obj) {
+                ClearSelection();
+            } else {
+                m_MultiSelected.erase(obj);
+                m_MultiSelectActive = !m_MultiSelected.empty();
+            }
+        } else {
+            m_HiddenObjects.erase(id);
+        }
+        return true;
+    }
+
+    void SceneHierarchyPanel::ClearHiddenObjects() {
+        m_HiddenObjects.clear();
+    }
+
+    bool SceneHierarchyPanel::SelectObjectByName(const std::string& objectName) {
+        if (!m_Scene || objectName.empty()) return false;
+
+        auto equalsInsensitive = [](const std::string& a, const std::string& b) {
+            if (a.size() != b.size()) return false;
+            return ContainsInsensitive(a, b);
+        };
+
+        GameObject* exact = nullptr;
+        GameObject* loose = nullptr;
+        std::function<void(GameObject*)> visit = [&](GameObject* obj) {
+            if (!obj || (exact && loose)) return;
+            if (!exact && obj->GetName() == objectName) exact = obj;
+            else if (!loose && equalsInsensitive(obj->GetName(), objectName))
+                loose = obj;
+            for (const auto& child : obj->GetChildren()) visit(child.get());
+        };
+        for (const auto& obj : m_Scene->GetObjects()) visit(obj.get());
+
+        GameObject* target = exact ? exact : loose;
+        if (!target) return false;  // Fail-Closed：找不到就保持当前选中
+
+        // 定位目标必须可见：展开所有祖先，并解除自身/祖先的大纲隐藏标记。
+        for (GameObject* current = target; current;
+             current = current->GetParent()) {
+            m_HiddenObjects.erase(current->GetID());
+            if (current != target) m_Expanded.insert(current->GetID());
+        }
+
+        SetSelected(target);
+        return true;
+    }
+
+    uint32 SceneHierarchyPanel::AddSelectionListener(SelectionCallback callback) {
+        if (!callback) return 0;
+
+        uint32 id = m_NextSelectionListenerId;
+        if (id == 0 || m_SelectionListeners.count(id) > 0) {
+            id = 1;
+            while (m_SelectionListeners.count(id) > 0) ++id;
+        }
+        m_NextSelectionListenerId = id + 1;  // 允许回绕，新增时跳过已占用键
+        m_SelectionListeners.emplace(id, std::move(callback));
+        return id;
+    }
+
+    bool SceneHierarchyPanel::RemoveSelectionListener(uint32 listenerId) {
+        if (listenerId == 0) return false;
+        return m_SelectionListeners.erase(listenerId) > 0;
+    }
+
+    void SceneHierarchyPanel::NotifySelectionListeners(GameObject* obj) {
+        if (m_SelectionListeners.empty()) return;
+
+        // 先快照：监听者可能在回调里增删监听（例如中介者重建接线），
+        // 直接遍历容器会让迭代器失效。
+        std::vector<SelectionCallback> snapshot;
+        snapshot.reserve(m_SelectionListeners.size());
+        for (const auto& entry : m_SelectionListeners) snapshot.push_back(entry.second);
+
+        for (const auto& callback : snapshot) {
+            if (callback) callback(obj);
+        }
     }
 
     void SceneHierarchyPanel::ProcessPendingActions() {
