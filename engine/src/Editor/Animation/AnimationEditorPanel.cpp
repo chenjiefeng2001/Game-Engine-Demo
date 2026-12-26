@@ -1,4 +1,5 @@
 #include "Engine/Editor/Animation/AnimationEditorPanel.h"
+#include "Engine/Editor/Animation/EditorAnimationClipSerialization.h"
 #include "Engine/Editor/AssetDatabase.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Core/Scene/Scene.h"
@@ -19,6 +20,37 @@ namespace Animation {
     // ══════════════════════════════════════════════════════════════
     static ImU32 Col(int r, int g, int b, int a = 255) {
         return IM_COL32(r, g, b, a);
+    }
+
+    static int FindClipIndexByGuidString(const std::vector<AnimClipData>& clips,
+                                         const std::string& guid) {
+        for (size_t i = 0; i < clips.size(); ++i) {
+            if (clips[i].guid == guid) return static_cast<int>(i);
+        }
+        return -1;
+    }
+
+    static void ApplyClipFileToCurveEditor(const EditorAnimClipFile& file,
+                                           CurveEditor& editor,
+                                           float& playhead,
+                                           bool& playing) {
+        for (int i = editor.GetTrackCount() - 1; i >= 0; --i)
+            editor.RemoveTrack(i);
+        for (int i = editor.GetEventCount() - 1; i >= 0; --i)
+            editor.RemoveEvent(i);
+        for (const AnimTrack& track : file.tracks) {
+            AnimTrack& dst = editor.AddTrack(track.name);
+            dst = track;
+        }
+        for (const AnimEvent& ev : file.events) {
+            editor.AddEvent(ev.name, ev.time);
+            if (AnimEvent* dst = editor.GetEvent(editor.GetEventCount() - 1))
+                *dst = ev;
+        }
+        editor.SetDuration(file.duration);
+        editor.SetPlayhead(0.0f);
+        playhead = 0.0f;
+        playing = false;
     }
 
     // ══════════════════════════════════════════════════════════════
@@ -53,31 +85,55 @@ namespace Animation {
 
         // 同一 GUID 重复打开时复用已有缓存，避免 AssetBrowser 双击堆积重复片段。
         const std::string clipGuidString = clipGuid.ToString();
-        int existingIndex = -1;
-        for (size_t i = 0; i < m_Clips.size(); ++i) {
-            if (m_Clips[i].guid == clipGuidString) {
-                existingIndex = static_cast<int>(i);
-                break;
+        int clipIndex = FindClipIndexByGuidString(m_Clips, clipGuidString);
+
+        EditorAnimClipFile loadedFile;
+        bool loadedFromDisk = false;
+        if (!physPath.empty() &&
+            LoadEditorAnimClipFromFile(physPath, loadedFile)) {
+            const GUID fileGuid = GUID::FromString(loadedFile.guid);
+            if (fileGuid.IsValid() && fileGuid == clipGuid) {
+                loadedFromDisk = true;
+            } else {
+                ENGINE_LOG_WARN("AnimEditor",
+                                "Clip file GUID mismatch, ignoring: {}", physPath);
             }
         }
-        if (existingIndex >= 0) {
-            m_CurrentClipIndex = existingIndex;
-            m_CurveEditor.SetDuration(m_Clips[existingIndex].duration);
-        } else {
-            // 创建缓存数据
+
+        if (clipIndex < 0) {
+            // 创建缓存数据（磁盘文件合法时以文件内容为准）
             AnimClipData clip;
-            clip.name = virtPath.empty() ? "Unnamed" : virtPath;
+            clip.name = (loadedFromDisk && !loadedFile.name.empty())
+                            ? loadedFile.name
+                            : (virtPath.empty() ? "Unnamed" : virtPath);
             clip.guid = clipGuidString;
-            clip.duration = 2.0f;
-            clip.fps = 30.0f;
-            m_Clips.push_back(clip);
-            m_CurrentClipIndex = static_cast<int>(m_Clips.size()) - 1;
-            m_CurveEditor.SetDuration(clip.duration);
+            clip.duration = loadedFromDisk ? loadedFile.duration : 2.0f;
+            clip.fps = loadedFromDisk ? loadedFile.fps : 30.0f;
+            if (loadedFromDisk) {
+                clip.tracks = loadedFile.tracks;
+                clip.events = loadedFile.events;
+            }
+            m_Clips.push_back(std::move(clip));
+            clipIndex = static_cast<int>(m_Clips.size()) - 1;
+        } else if (loadedFromDisk) {
+            AnimClipData& clip = m_Clips[clipIndex];
+            if (!loadedFile.name.empty()) clip.name = loadedFile.name;
+            clip.duration = loadedFile.duration;
+            clip.fps = loadedFile.fps;
+            clip.tracks = loadedFile.tracks;
+            clip.events = loadedFile.events;
+        }
+        m_CurrentClipIndex = clipIndex;
+        if (loadedFromDisk) {
+            ApplyClipFileToCurveEditor(loadedFile, m_CurveEditor, m_Playhead,
+                                       m_IsPlaying);
+        } else {
+            m_CurveEditor.SetDuration(m_Clips[clipIndex].duration);
         }
 
         // 发布选中事件 → Inspector 面板显示该资产属性
         m_CurrentMode = AnimEditorMode::Clip;
-        PublishSelectionToInspector("clip:" + clipGuid.ToString());
+        PublishSelectionToInspector("clip:" + clipGuidString);
     }
 
     void AnimationEditorPanel::OpenStateMachine(const GUID& smGuid) {
@@ -92,6 +148,74 @@ namespace Animation {
         ENGINE_LOG_INFO("AnimEditor", "Opened StateMachine: {}", virtPath);
 
         PublishSelectionToInspector("statemachine:" + smGuid.ToString());
+    }
+
+    bool AnimationEditorPanel::SaveClipToFile(const std::string& path) {
+        if (path.empty() || !m_HasActiveAsset || m_CurrentClipIndex < 0 ||
+            m_CurrentClipIndex >= static_cast<int>(m_Clips.size())) {
+            return false;
+        }
+        const AnimClipData& clip = m_Clips[m_CurrentClipIndex];
+        EditorAnimClipFile file;
+        file.name = clip.name;
+        file.guid = clip.guid.empty() ? m_ActiveAssetGUID.ToString() : clip.guid;
+        file.duration = m_CurveEditor.GetDuration();
+        file.fps = clip.fps;
+        for (int i = 0; i < m_CurveEditor.GetTrackCount(); ++i) {
+            if (AnimTrack* track = m_CurveEditor.GetTrack(i))
+                file.tracks.push_back(*track);
+        }
+        for (int i = 0; i < m_CurveEditor.GetEventCount(); ++i) {
+            if (AnimEvent* ev = m_CurveEditor.GetEvent(i))
+                file.events.push_back(*ev);
+        }
+        return SaveEditorAnimClipToFile(file, path);
+    }
+
+    bool AnimationEditorPanel::SaveActiveClip() {
+        if (!m_HasActiveAsset) return false;
+        const std::string physicalPath =
+            EditorAssetDatabase::Get().GetPhysicalPath(m_ActiveAssetGUID);
+        if (physicalPath.empty()) return false;
+        if (!SaveClipToFile(physicalPath)) return false;
+        ENGINE_LOG_INFO("AnimEditor", "Saved asset: {}", physicalPath);
+        return true;
+    }
+
+    bool AnimationEditorPanel::LoadClipFromFile(const std::string& path) {
+        EditorAnimClipFile file;
+        if (!LoadEditorAnimClipFromFile(path, file)) return false;
+        const GUID guid = GUID::FromString(file.guid);
+        if (!guid.IsValid()) return false;
+
+        m_ActiveAssetGUID = guid;
+        m_HasActiveAsset = true;
+        m_CurrentMode = AnimEditorMode::Clip;
+        m_Visible = true;
+
+        const std::string guidString = guid.ToString();
+        int clipIndex = FindClipIndexByGuidString(m_Clips, guidString);
+        if (clipIndex < 0) {
+            AnimClipData clip;
+            clip.name = file.name.empty() ? "Unnamed" : file.name;
+            clip.guid = guidString;
+            clip.duration = file.duration;
+            clip.fps = file.fps;
+            clip.tracks = file.tracks;
+            clip.events = file.events;
+            m_Clips.push_back(std::move(clip));
+            clipIndex = static_cast<int>(m_Clips.size()) - 1;
+        } else {
+            AnimClipData& clip = m_Clips[clipIndex];
+            if (!file.name.empty()) clip.name = file.name;
+            clip.duration = file.duration;
+            clip.fps = file.fps;
+            clip.tracks = file.tracks;
+            clip.events = file.events;
+        }
+        m_CurrentClipIndex = clipIndex;
+        ApplyClipFileToCurveEditor(file, m_CurveEditor, m_Playhead, m_IsPlaying);
+        return true;
     }
 
     void AnimationEditorPanel::PublishSelectionToInspector(const std::string& context) {
@@ -183,9 +307,9 @@ namespace Animation {
         if (ImGui::BeginMenuBar()) {
             if (ImGui::BeginMenu("File")) {
                 if (ImGui::MenuItem(ICON_FA_SAVE " Save Asset", "Ctrl+S")) {
-                    if (m_HasActiveAsset) {
-                        auto& db = EditorAssetDatabase::Get();
-                        ENGINE_LOG_INFO("AnimEditor", "Saved asset: {}", db.GetVirtualPath(m_ActiveAssetGUID));
+                    if (!SaveActiveClip()) {
+                        ENGINE_LOG_WARN("AnimEditor",
+                                        "Save Asset failed: no active clip or invalid asset path");
                     }
                 }
                 ImGui::EndMenu();
@@ -250,9 +374,9 @@ namespace Animation {
 
         // 保存按钮
         if (ImGui::Button(ICON_FA_FLOPPY_DISK " Save", ImVec2(0, 22))) {
-            if (m_HasActiveAsset) {
-                auto& db = EditorAssetDatabase::Get();
-                ENGINE_LOG_INFO("AnimEditor", "Saved: {}", db.GetVirtualPath(m_ActiveAssetGUID));
+            if (!SaveActiveClip()) {
+                ENGINE_LOG_WARN("AnimEditor",
+                                "Save failed: no active clip or invalid asset path");
             }
         }
         ImGui::SameLine(); ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical); ImGui::SameLine();

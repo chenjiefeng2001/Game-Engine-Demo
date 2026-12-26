@@ -116,6 +116,14 @@ namespace Engine {
         int GetClipCount() const { return static_cast<int>(m_Clips.size()); }
         int GetCurrentClipIndex() const { return m_CurrentClipIndex; }
 
+        // ── 片段持久化（9.598，失败关闭）──
+        /** 保存当前活动片段到其 AssetDatabase 物理路径；无路径/写失败返回 false。 */
+        bool SaveActiveClip();
+        /** 将当前片段状态写入指定文件；无活动片段或非法数据返回 false。 */
+        bool SaveClipToFile(const std::string& path);
+        /** 从指定文件载入片段；格式/校验/非法 GUID 失败时保持当前面板状态不变。 */
+        bool LoadClipFromFile(const std::string& path);
+
         // ── 播放控制 ──
         void SetPlayhead(float time) { m_Playhead = time; }
         float GetPlayhead() const { return m_Playhead; }
