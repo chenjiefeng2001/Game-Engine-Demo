@@ -14,10 +14,14 @@
 #include "engine_agent/AgentPieControl.h"
 #include "engine_agent/AgentUvAdapter.h"
 #include "engine_agent/AgentMaterialGraphAdapter.h"
+#include "engine_agent/AgentAnimationAdapter.h"
+#include "engine_agent/AgentRigAdapter.h"
 #include "engine_agent/capi.h"
 #include "Engine/Editor/UndoSystem.h"
 #include "Engine/Scripting/LuaEngine.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstring>
 #include <chrono>
@@ -3357,6 +3361,406 @@ TEST(EngineAgentMaterialGraphAdapter, DagCompileAutoRepairAndPreview) {
     duplicateOutputs.nextLinkId = 1;
     EXPECT_FALSE(texGraph.SetGraph(duplicateOutputs));
     EXPECT_FALSE(texGraph.RemoveNode(9999));
+}
+
+TEST(EngineAgentAnimationAdapter,
+     AuthorSampleBlendRetimeReduceQuantizeAndFailClosed) {
+    namespace A = Engine::Animation;
+
+    AgentAnimationAdapter anim;
+    EXPECT_TRUE(anim.IsValid());
+    const uint32 posTrack =
+        anim.AddTrack("Position", Engine::AnimationPropertyType::Vec3);
+    ASSERT_NE(posTrack, 0u);
+    ASSERT_TRUE(anim.SetTrackTarget(posTrack, "Hero", "position"));
+    const uint32 rotTrack =
+        anim.AddTrack("Rotation", Engine::AnimationPropertyType::Vec3);
+    ASSERT_NE(rotTrack, 0u);
+    ASSERT_TRUE(anim.SetTrackTarget(rotTrack, "Hero", "rotation"));
+    EXPECT_EQ(anim.AddTrack("", Engine::AnimationPropertyType::Float), 0u);
+    EXPECT_EQ(anim.AddTrack(
+                  "BadType",
+                  static_cast<Engine::AnimationPropertyType>(99)),
+              0u);
+
+    const uint32 p0 = anim.AddKeyframe(posTrack, 0.0f, {0, 0, 0, 0});
+    const uint32 p1 = anim.AddKeyframe(posTrack, 1.0f, {2, 0, 0, 0});
+    const uint32 p2 = anim.AddKeyframe(posTrack, 2.0f, {4, 0, 0, 0});
+    ASSERT_NE(p0, 0u);
+    ASSERT_NE(p1, 0u);
+    ASSERT_NE(p2, 0u);
+    const uint32 r0 = anim.AddKeyframe(rotTrack, 0.0f, {0, 0, 0, 0});
+    const uint32 r1 = anim.AddKeyframe(rotTrack, 1.0f, {0, 1, 0, 0});
+    ASSERT_NE(r0, 0u);
+    ASSERT_NE(r1, 0u);
+    EXPECT_FLOAT_EQ(anim.Timeline().duration, 2.0f);
+
+    const size_t keysBeforeInvalid = anim.Timeline().tracks[0].keyframes.size();
+    EXPECT_EQ(anim.AddKeyframe(posTrack, -1.0f, {1, 0, 0, 0}), 0u);
+    EXPECT_EQ(anim.AddKeyframe(
+                  posTrack, std::numeric_limits<float>::quiet_NaN(),
+                  {1, 0, 0, 0}),
+              0u);
+    EXPECT_EQ(anim.AddKeyframe(
+                  posTrack, 0.0f,
+                  {std::numeric_limits<float>::infinity(), 0, 0, 0}),
+              0u);
+    EXPECT_EQ(anim.AddKeyframe(9999, 0.0f, {1, 0, 0, 0}), 0u);
+    EXPECT_EQ(anim.Timeline().tracks[0].keyframes.size(), keysBeforeInvalid);
+    EXPECT_EQ(anim.Timeline().tracks[0].keyframes.size(), 3u);
+
+    std::array<float32, 4> sample{};
+    ASSERT_TRUE(anim.SampleTrack(posTrack, 0.5f, sample));
+    EXPECT_FLOAT_EQ(sample[0], 1.0f);
+    ASSERT_TRUE(anim.SampleTrack(posTrack, 3.0f, sample));
+    EXPECT_FLOAT_EQ(sample[0], 4.0f);
+    ASSERT_TRUE(anim.SetLoopMode(Engine::AnimationLoopMode::Loop));
+    ASSERT_TRUE(anim.SampleTrack(posTrack, 2.5f, sample));
+    EXPECT_FLOAT_EQ(sample[0], 1.0f);
+    ASSERT_TRUE(anim.SetLoopMode(Engine::AnimationLoopMode::PingPong));
+    ASSERT_TRUE(anim.SampleTrack(posTrack, 2.5f, sample));
+    EXPECT_FLOAT_EQ(sample[0], 3.0f);
+    EXPECT_FALSE(anim.SetLoopMode(static_cast<Engine::AnimationLoopMode>(99)));
+    ASSERT_TRUE(anim.SetLoopMode(Engine::AnimationLoopMode::Once));
+
+    EditorAnimationPose pose;
+    ASSERT_TRUE(anim.SamplePose("Hero", 0.5f, pose));
+    EXPECT_TRUE(pose.hasPosition);
+    EXPECT_TRUE(pose.hasRotation);
+    EXPECT_FALSE(pose.hasScale);
+    EXPECT_FLOAT_EQ(pose.position.x, 1.0f);
+    EXPECT_FLOAT_EQ(pose.rotation.y, 0.5f);
+    const EditorAnimationPose beforeFailedPose = pose;
+    EXPECT_FALSE(anim.SamplePose("Missing", 0.5f, pose));
+    EXPECT_FLOAT_EQ(pose.position.x, beforeFailedPose.position.x);
+
+    ASSERT_TRUE(anim.SetTrackInterpolation(
+        rotTrack, Engine::AnimationInterpolation::Step));
+    ASSERT_TRUE(anim.SamplePose("Hero", 0.75f, pose));
+    EXPECT_FLOAT_EQ(pose.rotation.y, 0.0f);
+    ASSERT_TRUE(anim.SetTrackInterpolation(
+        rotTrack, Engine::AnimationInterpolation::Linear));
+    ASSERT_TRUE(anim.SamplePose("Hero", 0.75f, pose));
+    EXPECT_FLOAT_EQ(pose.rotation.y, 0.75f);
+    EXPECT_FALSE(anim.SetTrackInterpolation(
+        rotTrack, static_cast<Engine::AnimationInterpolation>(7)));
+
+    A::EditorAnimationTimeline layerTimeline;
+    layerTimeline.name = "Layer";
+    layerTimeline.duration = 2.0f;
+    const uint32 layerTrack = A::AddEditorAnimationTrack(
+        layerTimeline, "Position", Engine::AnimationPropertyType::Vec3);
+    ASSERT_NE(layerTrack, 0u);
+    A::EditorAnimationTrack* layerData =
+        A::FindEditorAnimationTrack(layerTimeline, layerTrack);
+    ASSERT_NE(layerData, nullptr);
+    layerData->targetPath = "Hero";
+    layerData->property = "position";
+    A::EditorAnimationKeyframe layerKey0;
+    layerKey0.id = 1;
+    layerKey0.time = 0.0f;
+    layerKey0.dimension = 3;
+    layerKey0.value = {0, 0, 0, 0};
+    A::EditorAnimationKeyframe layerKey1;
+    layerKey1.id = 2;
+    layerKey1.time = 1.0f;
+    layerKey1.dimension = 3;
+    layerKey1.value = {0, 4, 0, 0};
+    layerData->keyframes = {layerKey0, layerKey1};
+    layerTimeline.nextKeyframeId = 3;
+    ASSERT_TRUE(A::ValidateEditorAnimationTimeline(layerTimeline));
+
+    std::vector<EditorAnimationPoseLayer> layers;
+    layers.push_back({&anim.Timeline(), "Hero", 1.0f, false});
+    layers.push_back({&layerTimeline, "Hero", 1.0f, false});
+    EditorAnimationPose blended;
+    ASSERT_TRUE(AgentAnimationAdapter::BlendPoses(layers, 0.5f, blended));
+    EXPECT_TRUE(blended.hasPosition);
+    EXPECT_TRUE(blended.hasRotation);
+    EXPECT_FLOAT_EQ(blended.position.x, 0.5f);
+    EXPECT_FLOAT_EQ(blended.position.y, 1.0f);
+    std::vector<EditorAnimationPoseLayer> badLayers = layers;
+    badLayers.push_back(
+        {&layerTimeline, "Hero", std::numeric_limits<float>::quiet_NaN(),
+         false});
+    const EditorAnimationPose beforeBlend = blended;
+    EXPECT_FALSE(AgentAnimationAdapter::BlendPoses(badLayers, 0.5f, blended));
+    EXPECT_FLOAT_EQ(blended.position.x, beforeBlend.position.x);
+
+    ASSERT_TRUE(anim.Retime(2.0f, 0.0f));
+    EXPECT_FLOAT_EQ(anim.Timeline().duration, 4.0f);
+    ASSERT_EQ(anim.Timeline().tracks[0].keyframes.size(), 3u);
+    EXPECT_FLOAT_EQ(anim.Timeline().tracks[0].keyframes[1].time, 2.0f);
+    ASSERT_TRUE(anim.SampleTrack(posTrack, 2.0f, sample));
+    EXPECT_FLOAT_EQ(sample[0], 2.0f);
+    EXPECT_FALSE(anim.Retime(0.0f, 0.0f));
+    EXPECT_FALSE(anim.Retime(-1.0f, 0.0f));
+    EXPECT_FALSE(
+        anim.Retime(1.0f, std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(anim.Retime(1.0f, -1.0f));
+    EXPECT_FLOAT_EQ(anim.Timeline().duration, 4.0f);
+    ASSERT_EQ(anim.Timeline().tracks[0].keyframes.size(), 3u);
+    ASSERT_TRUE(anim.Retime(0.5f, 0.0f));
+    EXPECT_FLOAT_EQ(anim.Timeline().duration, 2.0f);
+    ASSERT_TRUE(anim.SampleTrack(posTrack, 1.0f, sample));
+    EXPECT_FLOAT_EQ(sample[0], 2.0f);
+
+    size_t remaining = 0;
+    ASSERT_TRUE(anim.ReduceTrackKeys(posTrack, 0.1f, &remaining));
+    EXPECT_EQ(remaining, 2u);
+    ASSERT_EQ(anim.Timeline().tracks[0].keyframes.size(), 2u);
+    ASSERT_TRUE(anim.SampleTrack(posTrack, 0.5f, sample));
+    EXPECT_FLOAT_EQ(sample[0], 1.0f);
+    const size_t keysAfterReduce = anim.Timeline().tracks[0].keyframes.size();
+    EXPECT_FALSE(anim.ReduceTrackKeys(posTrack, -0.1f, &remaining));
+    EXPECT_FALSE(anim.ReduceTrackKeys(9999, 0.1f, &remaining));
+    EXPECT_EQ(anim.Timeline().tracks[0].keyframes.size(), keysAfterReduce);
+
+    const uint32 qKey = anim.AddKeyframe(posTrack, 0.26f, {0.52f, 0, 0, 0});
+    ASSERT_NE(qKey, 0u);
+    ASSERT_TRUE(anim.QuantizeTrack(posTrack, 0.5f));
+    const EditorAnimationTrack* quantized =
+        A::FindEditorAnimationTrack(anim.Timeline(), posTrack);
+    ASSERT_NE(quantized, nullptr);
+    ASSERT_EQ(quantized->keyframes.size(), 3u);
+    EXPECT_FLOAT_EQ(quantized->keyframes[0].time, 0.0f);
+    EXPECT_FLOAT_EQ(quantized->keyframes[1].time, 0.5f);
+    EXPECT_FLOAT_EQ(quantized->keyframes[2].time, 2.0f);
+    EXPECT_FALSE(anim.QuantizeTrack(posTrack, 0.0f));
+    EXPECT_FALSE(anim.QuantizeTrack(9999, 0.5f));
+
+    EXPECT_TRUE(anim.RemoveKeyframe(posTrack, qKey));
+    EXPECT_FALSE(anim.RemoveKeyframe(posTrack, qKey));
+    EXPECT_FALSE(anim.RemoveKeyframe(9999, p0));
+    EXPECT_EQ(anim.Timeline().tracks[0].keyframes.size(), 2u);
+    EXPECT_TRUE(anim.RemoveTrack(rotTrack));
+    EXPECT_FALSE(anim.RemoveTrack(rotTrack));
+    EXPECT_TRUE(anim.RemoveTrack(posTrack));
+    EXPECT_TRUE(anim.Timeline().tracks.empty());
+    EXPECT_FALSE(anim.SampleTrack(posTrack, 0.0f, sample));
+
+    A::EditorAnimationTimeline invalidTimeline;
+    invalidTimeline.name.clear();
+    EXPECT_FALSE(anim.SetTimeline(invalidTimeline));
+    EXPECT_TRUE(anim.IsValid());
+    EXPECT_TRUE(anim.Timeline().tracks.empty());
+}
+
+TEST(EngineAgentRigAdapter,
+     HierarchySkinWeightsPoseDeformAndFailClosed) {
+    namespace R = Engine::Rig;
+    using Engine::Mat4;
+    using Engine::Vec3;
+
+    AgentRigAdapter rig;
+    EXPECT_FALSE(rig.HasRig());
+    R::EditorRigTransform rootBind;
+    rootBind.translation = Vec3(0, 0, 0);
+    rootBind.scale = Vec3(1, 1, 1);
+    const uint32 rootId = rig.AddBone("Root", 0, rootBind);
+    ASSERT_NE(rootId, 0u);
+    R::EditorRigTransform childBind;
+    childBind.translation = Vec3(2, 0, 0);
+    childBind.scale = Vec3(1, 1, 1);
+    const uint32 childId = rig.AddBone("Child", rootId, childBind);
+    ASSERT_NE(childId, 0u);
+    EXPECT_GT(childId, rootId);
+    EXPECT_EQ(rig.AddBone("Bad", 999, childBind), 0u);
+    EXPECT_EQ(rig.AddBone("", 0, rootBind), 0u);
+    EXPECT_FALSE(rig.RenameBone(childId, "Root"));
+    EXPECT_TRUE(rig.RenameBone(childId, "Arm"));
+    EXPECT_FALSE(rig.SetParent(rootId, childId));
+    EXPECT_TRUE(rig.SetParent(childId, 0));
+    EXPECT_TRUE(rig.SetParent(childId, rootId));
+    R::EditorRigTransform invalidPose;
+    invalidPose.scale.x = 0.0f;
+    EXPECT_FALSE(rig.SetBoneLocalPose(childId, invalidPose));
+
+    const Vec3 originalPositions[3] = {Vec3(0, 0, 0), Vec3(1, 0, 0),
+                                       Vec3(2, 0, 0)};
+    EXPECT_FALSE(rig.SetVertexPositions(
+        {Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0)}));
+    ASSERT_TRUE(rig.SetVertexPositions(
+        {originalPositions[0], originalPositions[1], originalPositions[2]}));
+    ASSERT_TRUE(rig.AutoBindFromBindPose(4));
+    EXPECT_TRUE(rig.IsValid());
+    ASSERT_EQ(rig.Skin().boneCount, 2u);
+    ASSERT_EQ(rig.Skin().vertexPositions.size(), 3u);
+    float32 childWeightAtTip = 0.0f;
+    for (int slot = 0; slot < 4; ++slot) {
+        if (rig.Skin().boneIndices[2][slot] == 1u)
+            childWeightAtTip += rig.Skin().weights[2][slot];
+    }
+    EXPECT_GT(childWeightAtTip, 0.99f);
+    for (size_t v = 0; v < 3u; ++v) {
+        float sum = 0.0f;
+        for (int slot = 0; slot < 4; ++slot)
+            sum += rig.Skin().weights[v][slot];
+        EXPECT_NEAR(sum, 1.0f, 1e-4f);
+    }
+    EXPECT_FALSE(rig.AutoBindFromBindPose(0));
+    EXPECT_FALSE(rig.AutoBindFromBindPose(5));
+
+    std::vector<SkinWeightIssue> issues;
+    ASSERT_TRUE(rig.DiagnoseWeights(issues));
+    EXPECT_TRUE(issues.empty());
+
+    std::vector<Mat4> world;
+    std::vector<Mat4> skinning;
+    ASSERT_TRUE(rig.EvaluatePose(world, skinning));
+    ASSERT_EQ(skinning.size(), 2u);
+    std::vector<Vec3> deformed;
+    ASSERT_TRUE(rig.DeformVertices(deformed));
+    ASSERT_EQ(deformed.size(), 3u);
+    for (size_t i = 0; i < 3u; ++i) {
+        EXPECT_NEAR(deformed[i].x, originalPositions[i].x, 1e-3f);
+        EXPECT_NEAR(deformed[i].y, originalPositions[i].y, 1e-3f);
+        EXPECT_NEAR(deformed[i].z, originalPositions[i].z, 1e-3f);
+    }
+
+    R::EditorRigTransform raised = childBind;
+    raised.translation = Vec3(5, 0, 0);
+    ASSERT_TRUE(rig.SetBoneLocalPose(childId, raised));
+    ASSERT_TRUE(rig.DeformVertices(deformed));
+    EXPECT_NEAR(deformed[0].x, 0.0f, 0.01f);
+    EXPECT_GT(deformed[2].x, 4.9f);
+    EXPECT_LT(deformed[2].x, 5.1f);
+    const R::EditorRigBone* raisedBone =
+        R::FindRigBone(rig.Rig(), childId);
+    ASSERT_NE(raisedBone, nullptr);
+    EXPECT_NEAR(raisedBone->localPose.translation.x, 5.0f, 1e-5f);
+    ASSERT_TRUE(rig.ResetPoseToBind());
+    ASSERT_TRUE(rig.DeformVertices(deformed));
+    EXPECT_NEAR(deformed[2].x, 2.0f, 1e-3f);
+
+    Engine::Skeleton skeleton;
+    ASSERT_TRUE(rig.BuildRuntimeSkeleton(skeleton));
+    EXPECT_EQ(skeleton.GetBoneCount(), 2u);
+    EXPECT_EQ(skeleton.GetSkinningMatrices().size(), 2u);
+
+    // 未归一化文档可通过 NormalizeWeights 修复，非法结构失败关闭。
+    R::EditorSkinWeightDocument raw;
+    raw.boneCount = 2;
+    raw.vertexPositions = {Vec3(0, 0, 0), Vec3(2, 0, 0)};
+    raw.boneIndices = {std::array<uint32, 4>{1, 0, 0, 0},
+                       std::array<uint32, 4>{1, 0, 0, 0}};
+    raw.weights = {std::array<float32, 4>{0.25f, 0.25f, 0.0f, 0.0f},
+                   std::array<float32, 4>{0.5f, 0.0f, 0.0f, 0.0f}};
+    ASSERT_TRUE(rig.SetSkin(raw));
+    EXPECT_FALSE(rig.IsValid());
+    size_t normalized = 0;
+    ASSERT_TRUE(rig.NormalizeWeights(&normalized));
+    EXPECT_EQ(normalized, 2u);
+    EXPECT_TRUE(rig.IsValid());
+    EXPECT_NEAR(rig.Skin().weights[0][0], 0.5f, 1e-6f);
+    EXPECT_NEAR(rig.Skin().weights[0][1], 0.5f, 1e-6f);
+    EXPECT_NEAR(rig.Skin().weights[1][0], 1.0f, 1e-6f);
+    EXPECT_FALSE(rig.NormalizeWeights(&normalized));
+    R::EditorSkinWeightDocument badRaw = raw;
+    badRaw.boneCount = 3;
+    EXPECT_FALSE(rig.SetSkin(badRaw));
+    badRaw = raw;
+    badRaw.weights[0][0] = -0.1f;
+    EXPECT_FALSE(rig.SetSkin(badRaw));
+    badRaw = raw;
+    badRaw.boneIndices.resize(1);
+    EXPECT_FALSE(rig.SetSkin(badRaw));
+    EXPECT_NEAR(rig.Skin().weights[0][0], 0.5f, 1e-6f);
+    EXPECT_FALSE(rig.SetRig(R::EditorRigHierarchy{}));
+
+    // 未加权顶点诊断。
+    R::EditorSkinWeightDocument unweighted;
+    unweighted.boneCount = 2;
+    unweighted.vertexPositions = {Vec3(0, 0, 0), Vec3(1, 0, 0)};
+    unweighted.boneIndices = {std::array<uint32, 4>{0, 0, 0, 0},
+                              std::array<uint32, 4>{0, 0, 0, 0}};
+    unweighted.weights = {std::array<float32, 4>{1.0f, 0.0f, 0.0f, 0.0f},
+                          std::array<float32, 4>{0.0f, 0.0f, 0.0f, 0.0f}};
+    ASSERT_TRUE(rig.SetSkin(unweighted));
+    EXPECT_TRUE(rig.IsValid());
+    issues.clear();
+    ASSERT_TRUE(rig.DiagnoseWeights(issues));
+    ASSERT_EQ(issues.size(), 1u);
+    EXPECT_EQ(issues[0].code, "unweighted_vertex");
+    EXPECT_EQ(issues[0].vertexIndex, 1u);
+
+    // 清理：丢弃小于阈值与超出影响数上限的权重并归一化。
+    R::EditorSkinWeightDocument cleanupDoc;
+    cleanupDoc.boneCount = 2;
+    cleanupDoc.vertexPositions = {Vec3(0, 0, 0)};
+    cleanupDoc.boneIndices = {std::array<uint32, 4>{0, 1, 0, 1}};
+    cleanupDoc.weights = {
+        std::array<float32, 4>{0.8f, 0.1f, 0.08f, 0.02f}};
+    ASSERT_TRUE(cleanupDoc.IsValid());
+    ASSERT_TRUE(rig.SetSkin(cleanupDoc));
+    ASSERT_TRUE(rig.CleanupWeights(0.05f, 2));
+    EXPECT_NEAR(rig.Skin().weights[0][0], 0.8f / 0.9f, 1e-5f);
+    EXPECT_NEAR(rig.Skin().weights[0][1], 0.1f / 0.9f, 1e-5f);
+    EXPECT_FLOAT_EQ(rig.Skin().weights[0][2], 0.0f);
+    EXPECT_FLOAT_EQ(rig.Skin().weights[0][3], 0.0f);
+    const auto cleanupWeights = rig.Skin().weights;
+    EXPECT_FALSE(rig.CleanupWeights(0.05f, 0));
+    EXPECT_FALSE(rig.CleanupWeights(0.05f, 5));
+    EXPECT_FALSE(rig.CleanupWeights(-0.1f, 2));
+    EXPECT_EQ(rig.Skin().weights, cleanupWeights);
+
+    // 平滑：邻接平均并保持归一化，非法三角/参数不改文档。
+    R::EditorSkinWeightDocument meshDoc;
+    meshDoc.boneCount = 2;
+    meshDoc.vertexPositions = {Vec3(0, 0, 0), Vec3(1, 0, 0), Vec3(0, 1, 0)};
+    meshDoc.boneIndices = {std::array<uint32, 4>{0, 0, 0, 0},
+                           std::array<uint32, 4>{1, 0, 0, 0},
+                           std::array<uint32, 4>{0, 1, 0, 0}};
+    meshDoc.weights = {std::array<float32, 4>{1.0f, 0.0f, 0.0f, 0.0f},
+                       std::array<float32, 4>{1.0f, 0.0f, 0.0f, 0.0f},
+                       std::array<float32, 4>{0.5f, 0.5f, 0.0f, 0.0f}};
+    ASSERT_TRUE(meshDoc.IsValid());
+    ASSERT_TRUE(rig.SetSkin(meshDoc));
+    ASSERT_TRUE(rig.SmoothWeights({0, 1, 2}, 1, 0.5f));
+    EXPECT_TRUE(rig.IsValid());
+    EXPECT_NEAR(rig.Skin().weights[0][0], 0.625f, 1e-4f);
+    EXPECT_NEAR(rig.Skin().weights[0][1], 0.375f, 1e-4f);
+    const auto smoothWeights = rig.Skin().weights;
+    EXPECT_FALSE(rig.SmoothWeights({0, 1, 9}, 1, 0.5f));
+    EXPECT_FALSE(rig.SmoothWeights({0, 1, 2}, 0, 0.5f));
+    EXPECT_FALSE(rig.SmoothWeights({0, 1, 2}, 1, 1.5f));
+    EXPECT_EQ(rig.Skin().weights, smoothWeights);
+
+    // 镜像：按几何轴镜像顶点权重，非法轴/容差失败关闭。
+    R::EditorSkinWeightDocument mirrorDoc;
+    mirrorDoc.boneCount = 2;
+    mirrorDoc.vertexPositions = {Vec3(-1, 0, 0), Vec3(1, 0, 0)};
+    mirrorDoc.boneIndices = {std::array<uint32, 4>{0, 0, 0, 0},
+                             std::array<uint32, 4>{1, 0, 0, 0}};
+    mirrorDoc.weights = {std::array<float32, 4>{1.0f, 0.0f, 0.0f, 0.0f},
+                         std::array<float32, 4>{1.0f, 0.0f, 0.0f, 0.0f}};
+    ASSERT_TRUE(mirrorDoc.IsValid());
+    ASSERT_TRUE(rig.SetSkin(mirrorDoc));
+    size_t mirrored = 0;
+    ASSERT_TRUE(rig.MirrorWeights(0, 0.01f, &mirrored));
+    EXPECT_EQ(mirrored, 2u);
+    EXPECT_EQ(rig.Skin().boneIndices[0][0], 1u);
+    EXPECT_EQ(rig.Skin().boneIndices[1][0], 0u);
+    const auto mirrorWeights = rig.Skin().weights;
+    EXPECT_FALSE(rig.MirrorWeights(3, 0.01f, &mirrored));
+    EXPECT_FALSE(rig.MirrorWeights(0, 0.0f, &mirrored));
+    EXPECT_EQ(rig.Skin().weights, mirrorWeights);
+
+    // 删除骨骼：权重合并到存活根骨骼并重映射索引，最后一个骨骼不可删除。
+    ASSERT_EQ(rig.Rig().bones.size(), 2u);
+    ASSERT_TRUE(rig.RemoveBone(childId));
+    EXPECT_EQ(rig.Rig().bones.size(), 1u);
+    EXPECT_EQ(rig.Skin().boneCount, 1u);
+    EXPECT_TRUE(rig.IsValid());
+    for (size_t v = 0; v < rig.Skin().vertexPositions.size(); ++v) {
+        for (int slot = 0; slot < 4; ++slot) {
+            if (rig.Skin().weights[v][static_cast<size_t>(slot)] > 0.0f)
+                EXPECT_LT(rig.Skin().boneIndices[v][static_cast<size_t>(slot)],
+                          1u);
+        }
+    }
+    EXPECT_FALSE(rig.RemoveBone(rootId));
+    EXPECT_FALSE(rig.RemoveBone(9999));
 }
 
 }  // namespace
