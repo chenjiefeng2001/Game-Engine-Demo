@@ -29,11 +29,22 @@ namespace Engine {
         bool IsVisible() const { return m_Visible; }
         void ToggleVisibility() { m_Visible = !m_Visible; }
 
-        void SetFrameTime(float ms) { m_CurrentFrameTime = ms; }
-        void SetDrawCalls(uint32 dc) { m_DrawCalls = dc; }
-        void SetVertexCount(uint32 vc) { m_VertexCount = vc; }
+        /** 模块页数量（CPU / GPU / Memory / Physics） */
+        static constexpr int kModuleCount = 4;
+
+        /** 选择模块页；越界索引 Fail-Closed 钳制到 [0, kModuleCount-1] */
+        void SelectModule(int index);
+        int GetSelectedModule() const { return m_SelectedModule; }
+
+        /** CPU 火焰图开关 */
+        void SetFlameGraphEnabled(bool enabled) { m_ShowFlameGraph = enabled; }
+        bool IsFlameGraphEnabled() const { return m_ShowFlameGraph; }
+        void ToggleFlameGraph() { m_ShowFlameGraph = !m_ShowFlameGraph; }
 
     private:
+        void DrawLiveFrameHeader(Debug::ProfilerCore& profiler);
+        void DrawModuleTabs();
+        void DrawFlameGraph(Debug::ProfilerCore& profiler);
         void DrawCPUTimeline(Debug::ProfilerCore& profiler);
         void DrawGPUTimeline(Debug::ProfilerCore& profiler);
         void DrawTimelineGraph(
@@ -45,9 +56,6 @@ namespace Engine {
         void DrawAggregatedStats(const Debug::ProfilerCore::AggregatedStats& stats);
 
         bool m_Visible = true;
-        float m_CurrentFrameTime = 0.0f;
-        uint32 m_DrawCalls = 0;
-        uint32 m_VertexCount = 0;
         int m_SelectedModule = 0;
         bool m_ShowFlameGraph = true;
     };
