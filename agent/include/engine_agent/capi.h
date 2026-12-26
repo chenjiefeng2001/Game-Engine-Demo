@@ -31,7 +31,7 @@
 #endif
 
 #define ENGINE_AGENT_ABI_VERSION_MAJOR 1
-#define ENGINE_AGENT_ABI_VERSION_MINOR 5
+#define ENGINE_AGENT_ABI_VERSION_MINOR 6
 #define ENGINE_AGENT_ABI_VERSION \
     ((ENGINE_AGENT_ABI_VERSION_MAJOR << 16) | ENGINE_AGENT_ABI_VERSION_MINOR)
 
@@ -54,7 +54,8 @@ enum {
     ENGINE_AGENT_ERR_PREEMPTED = -7,
     ENGINE_AGENT_ERR_PATH_REJECTED = -8,
     ENGINE_AGENT_ERR_NOT_SUPPORTED = -9,
-    ENGINE_AGENT_ERR_RUNTIME_EXCEPTION = -10
+    ENGINE_AGENT_ERR_RUNTIME_EXCEPTION = -10,
+    ENGINE_AGENT_ERR_REPLAY_MISMATCH = -11
 };
 
 /* 权限域位掩码（9.441 起强制执行，9.440 固化 ABI 常量与校验）。 */
@@ -386,3 +387,14 @@ ENGINE_AGENT_API int32_t EngineAgent_GetDiffPassTimingInfo(
 ENGINE_AGENT_API int32_t EngineAgent_RecordPassTiming(
     EngineAgentSessionHandle session, const char* pass_name, int32_t is_gpu,
     double milliseconds);
+
+/* ── Agent Trace 录制与确定性回放（9.446） ─────────────────────── */
+
+ENGINE_AGENT_API int32_t EngineAgent_GetTraceCount(
+    EngineAgentSessionHandle session);
+/** 导出 JSONL Trace；缓冲区不足/空指针失败关闭（返回 INVALID_ARGUMENT）。 */
+ENGINE_AGENT_API int32_t EngineAgent_ExportTraceJsonl(
+    EngineAgentSessionHandle session, char* out, int32_t cap);
+/** 离线重放 JSONL Trace 中的确定性步进记录并校验每个 state_hash。 */
+ENGINE_AGENT_API int32_t EngineAgent_ReplayStepperTraceJsonl(
+    const char* jsonl, uint64_t* out_final_hash);

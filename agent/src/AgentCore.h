@@ -11,6 +11,7 @@
 #include "engine_agent/AgentDeterministicStep.h"
 #include "engine_agent/AgentBranchSandbox.h"
 #include "engine_agent/AgentDiffSummary.h"
+#include "engine_agent/AgentTrace.h"
 #include "Engine/Core/Content/ProjectPaths.h"
 
 #include <cstdint>
@@ -101,6 +102,8 @@ public:
         return m_Branch;
     }
 
+    const std::vector<AgentTraceRecord>& Trace() const { return m_Trace; }
+
     const AgentDiffSummary& Diff() const { return m_Branch.Working().diff; }
     void ClearDiffSummary() { m_Branch.Working().diff = AgentDiffSummary{}; }
     int32_t RecordPassTiming(const char* passName, bool gpu,
@@ -132,6 +135,8 @@ private:
 
     std::deque<AgentAuditRecord> m_Audit;
     uint64_t m_NextAuditSequence = 1;
+    std::vector<AgentTraceRecord> m_Trace;
+    uint64_t m_NextTraceSequence = 1;
     AgentErrorRecord m_LastError;
 };
 
