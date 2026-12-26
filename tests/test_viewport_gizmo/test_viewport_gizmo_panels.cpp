@@ -1,6 +1,8 @@
 #include "test_viewport_gizmo_common.h"
 #include "Engine/Editor/ShaderGraph/ShaderNodes.h"
 #include "Engine/Editor/VFXGraph/VFXCompiler.h"
+#include "Engine/Editor/VFXGraph/VFXGraphPanel.h"
+#include "Engine/Editor/VFXGraph/VFXGraphTools.h"
 #include "Engine/SceneHierarchyPanel.h"
 #include "Engine/Editor/AssetBrowserPanel.h"
 #include "Engine/Editor/AssetDatabase.h"
@@ -2804,6 +2806,161 @@ TEST(ShaderGraphLayoutTools, FiltersCatalogWithFuzzyAndAliasSearch) {
     EXPECT_TRUE(SG::FilterShaderGraphNodeCatalog(catalog, "zzzz").empty());
     EXPECT_GT(SG::ScoreShaderNodeSearch(catalog[0], "pbr"), 0);
     EXPECT_LT(SG::ScoreShaderNodeSearch(catalog[0], "nothing"), 0);
+}
+
+TEST(VFXGraphTools, FiltersCatalogAndAssignsBlocksToContexts) {
+    namespace VFX = Engine::VFX;
+    VFX::RegisterAllVFXBlocks();
+    const auto& catalog = VFX::GetVFXBlockFactoryList();
+    EXPECT_EQ(VFX::FilterVFXBlockCatalog(catalog, "   ").size(),
+              catalog.size());
+    const auto topName = [&](const std::string& query) {
+        const auto matches = VFX::FilterVFXBlockCatalog(catalog, query);
+        if (matches.empty()) return std::string();
+        return std::string(catalog[matches.front()].name);
+    };
+    EXPECT_EQ(topName("gravity"), "Gravity");
+    EXPECT_EQ(topName("gravi"), "Gravity");
+    EXPECT_EQ(topName("spawn rate"), "Spawn Rate");
+    EXPECT_EQ(topName("texture"), "Sample Texture");
+    EXPECT_EQ(topName("init"), "Init Life");
+    EXPECT_TRUE(VFX::FilterVFXBlockCatalog(catalog, "zzzz").empty());
+    bool texAliasHasTexture = false;
+    for (int index : VFX::FilterVFXBlockCatalog(catalog, "tex")) {
+        if (std::string(catalog[index].name) == "Sample Texture")
+            texAliasHasTexture = true;
+    }
+    EXPECT_TRUE(texAliasHasTexture);
+    const auto spawnMatches = VFX::FilterVFXBlockCatalog(catalog, "spawn");
+    bool hasSpawnBurst = false;
+    bool hasSpawnDistance = false;
+    for (int index : spawnMatches) {
+        const std::string name = catalog[index].name;
+        if (name == "Spawn Burst") hasSpawnBurst = true;
+        if (name == "Spawn Distance") hasSpawnDistance = true;
+    }
+    EXPECT_TRUE(hasSpawnBurst);
+    EXPECT_TRUE(hasSpawnDistance);
+    EXPECT_GT(VFX::ScoreVFXBlockSearch(catalog[0], "spawn"), 0);
+    EXPECT_LT(VFX::ScoreVFXBlockSearch(catalog[0], "zzzz"), 0);
+
+    VFX::VFXGraph graph;
+    graph.GetOrCreateContext(VFX::ContextType::Spawn);
+    graph.GetOrCreateContext(VFX::ContextType::Update);
+    VFX::ContextType found = VFX::ContextType::System;
+    ASSERT_TRUE(VFX::FindVFXContextAtPoint(graph, 60.0f, 60.0f, found));
+    EXPECT_EQ(found, VFX::ContextType::Spawn);
+    ASSERT_TRUE(VFX::FindVFXContextAtPoint(graph, 60.0f, 410.0f, found));
+    EXPECT_EQ(found, VFX::ContextType::Update);
+    EXPECT_FALSE(VFX::FindVFXContextAtPoint(graph, 1000.0f, 1000.0f, found));
+    EXPECT_FALSE(VFX::FindVFXContextAtPoint(
+        graph, std::numeric_limits<float>::quiet_NaN(), 0.0f, found));
+
+    const uint32 gravityId =
+        graph.AddBlock(std::make_unique<VFX::GravityBlock>(0));
+    VFX::ContextType assigned = VFX::ContextType::System;
+    ASSERT_TRUE(VFX::AssignVFXBlockToContext(
+        graph, gravityId,
+        VFX::BlockCategoryToContext(VFX::BlockCategory::Update_Gravity),
+        false, 0.0f, 0.0f, &assigned));
+    EXPECT_EQ(assigned, VFX::ContextType::Update);
+    const auto contains = [&](VFX::ContextType type, uint32 id) {
+        const auto* ctx = graph.GetContext(type);
+        return ctx && std::find(ctx->blockIds.begin(), ctx->blockIds.end(),
+                                id) != ctx->blockIds.end();
+    };
+    EXPECT_TRUE(contains(VFX::ContextType::Update, gravityId));
+    EXPECT_FALSE(contains(VFX::ContextType::Spawn, gravityId));
+
+    // Dropping inside a visible context overrides the category fallback and
+    // removes the block from its previous context.
+    const uint32 burstId =
+        graph.AddBlock(std::make_unique<VFX::SpawnBurstBlock>(0));
+    ASSERT_TRUE(VFX::AssignVFXBlockToContext(
+        graph, burstId,
+        VFX::BlockCategoryToContext(VFX::BlockCategory::Spawn_Burst), true,
+        60.0f, 410.0f, &assigned));
+    EXPECT_EQ(assigned, VFX::ContextType::Update);
+    EXPECT_TRUE(contains(VFX::ContextType::Update, burstId));
+    EXPECT_FALSE(contains(VFX::ContextType::Spawn, burstId));
+    ASSERT_TRUE(VFX::AssignVFXBlockToContext(
+        graph, gravityId, VFX::ContextType::Update, true, 60.0f, 60.0f,
+        &assigned));
+    EXPECT_EQ(assigned, VFX::ContextType::Spawn);
+    EXPECT_TRUE(contains(VFX::ContextType::Spawn, gravityId));
+    EXPECT_FALSE(contains(VFX::ContextType::Update, gravityId));
+
+    // Hidden contexts are ignored and fall back to the category context.
+    graph.GetContext(VFX::ContextType::Update)->visible = false;
+    const uint32 rateId =
+        graph.AddBlock(std::make_unique<VFX::SpawnRateBlock>(0));
+    ASSERT_TRUE(VFX::AssignVFXBlockToContext(
+        graph, rateId,
+        VFX::BlockCategoryToContext(VFX::BlockCategory::Spawn_Rate), true,
+        60.0f, 410.0f, &assigned));
+    EXPECT_EQ(assigned, VFX::ContextType::Spawn);
+    EXPECT_TRUE(contains(VFX::ContextType::Spawn, rateId));
+
+    // Unknown blocks and non-finite points fail closed.
+    const size_t spawnCount = graph.GetContext(VFX::ContextType::Spawn)->blockIds.size();
+    EXPECT_FALSE(VFX::AssignVFXBlockToContext(
+        graph, 99999u, VFX::ContextType::Spawn, false, 0.0f, 0.0f, &assigned));
+    EXPECT_EQ(graph.GetContext(VFX::ContextType::Spawn)->blockIds.size(),
+              spawnCount);
+    EXPECT_FALSE(VFX::AssignVFXBlockToContext(
+        graph, gravityId, VFX::ContextType::Update, true,
+        std::numeric_limits<float>::infinity(), 0.0f, &assigned));
+    EXPECT_TRUE(contains(VFX::ContextType::Spawn, gravityId));
+}
+
+TEST(VFXGraphPanel, GeneratesCodeRunsPreviewAndResetsOnGraphChange) {
+    namespace VFX = Engine::VFX;
+    VFX::VFXGraphPanel panel;
+    std::string code;
+    EXPECT_FALSE(panel.GenerateVFXCode(code));
+    EXPECT_TRUE(code.empty());
+    ASSERT_FALSE(panel.GetEditorState().compileErrors.empty());
+
+    VFX::VFXGraph graph;
+    graph.CreateDefaultTemplate();
+    const uint32 gravityId =
+        graph.AddBlock(std::make_unique<VFX::GravityBlock>(0));
+    graph.GetOrCreateContext(VFX::ContextType::Update).blockIds.push_back(
+        gravityId);
+    panel.SetGraph(&graph);
+    EXPECT_EQ(panel.GetGraph(), &graph);
+    ASSERT_TRUE(panel.GenerateVFXCode(code));
+    EXPECT_NE(code.find("VFXMainCS"), std::string::npos);
+    EXPECT_EQ(panel.GetEditorState().generatedCode, code);
+    EXPECT_TRUE(panel.GetEditorState().showCodePreview);
+    EXPECT_TRUE(panel.GetEditorState().compileErrors.empty());
+    EXPECT_EQ(panel.GetEditorState().instructionCount, 1u);
+
+    panel.PlayPreview();
+    EXPECT_TRUE(panel.GetEditorState().previewPlaying);
+    EXPECT_FALSE(panel.GetEditorState().previewPaused);
+    panel.UpdatePreview(0.1f);
+    const uint32 alive = panel.GetEditorState().previewParticleCount;
+    EXPECT_GT(alive, 0u);
+    panel.PausePreview();
+    EXPECT_TRUE(panel.GetEditorState().previewPaused);
+    panel.UpdatePreview(0.1f);
+    EXPECT_EQ(panel.GetEditorState().previewParticleCount, alive);
+    panel.PausePreview();
+    EXPECT_FALSE(panel.GetEditorState().previewPaused);
+    panel.UpdatePreview(0.1f);
+    EXPECT_TRUE(panel.GetEditorState().previewPlaying);
+    panel.StopPreview();
+    EXPECT_FALSE(panel.GetEditorState().previewPlaying);
+    EXPECT_EQ(panel.GetEditorState().previewParticleCount, 0u);
+
+    panel.PlayPreview();
+    panel.UpdatePreview(0.1f);
+    panel.SetGraph(nullptr);
+    EXPECT_EQ(panel.GetGraph(), nullptr);
+    EXPECT_FALSE(panel.GetEditorState().previewPlaying);
+    EXPECT_FALSE(panel.GetEditorState().showCodePreview);
+    EXPECT_TRUE(panel.GetEditorState().generatedCode.empty());
 }
 
 } // namespace

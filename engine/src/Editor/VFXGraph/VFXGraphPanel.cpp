@@ -13,6 +13,7 @@
  */
 
 #include "Engine/Editor/VFXGraph/VFXGraphPanel.h"
+#include "Engine/Editor/VFXGraph/VFXGraphTools.h"
 #include "Engine/Editor/VFXGraph/VFXNodeFactory.h"
 #include "Engine/Editor/VFXGraph/VFXCompiler.h"
 #include "Engine/Editor/VFXGraph/VFXUndoManager.h"
@@ -20,6 +21,7 @@
 #include "Engine/Platform/FileDialog.h"
 #include <imgui_internal.h>
 #include <algorithm>
+#include <cstring>
 #include <sstream>
 
 namespace Engine {
@@ -80,6 +82,21 @@ namespace VFX {
         RegisterAllVFXBlocks();
     }
 
+    void VFXGraphPanel::SetGraph(VFXGraph* graph) {
+        if (m_Graph == graph) return;
+        StopPreview();
+        m_PreviewInstance.reset();
+        m_PreviewGraphSource = nullptr;
+        m_Graph = graph;
+        m_State.selectedBlockId = 0;
+        m_State.selectedLinkId = 0;
+        m_State.multiSelectedBlockIds.clear();
+        m_State.isDraggingLink = false;
+        m_State.compileErrors.clear();
+        m_State.generatedCode.clear();
+        m_State.showCodePreview = false;
+    }
+
     // ============================================================
     // OnImGui — 主入口
     // ============================================================
@@ -87,6 +104,7 @@ namespace VFX {
     void VFXGraphPanel::OnImGui() {
         ImGui::Begin(m_Title.c_str(), nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
+        UpdatePreview(ImGui::GetIO().DeltaTime);
         DrawToolbar();
 
         // 编译错误栏
@@ -123,6 +141,9 @@ namespace VFX {
         if (m_State.showParticleStats) {
             DrawParticleStats();
         }
+        if (m_State.showCodePreview) {
+            DrawCodePreview();
+        }
 
         ImGui::End();
     }
@@ -158,29 +179,13 @@ namespace VFX {
         ImGui::SameLine();
         ImGui::TextDisabled(" | ");
         ImGui::SameLine();
-        if (ImGui::Button(ICON_FA_PLAY " Play")) {
-            if (m_Graph) {
-                // 触发预览播放
-            }
-        }
+        if (ImGui::Button(ICON_FA_PLAY " Play")) PlayPreview();
         ImGui::SameLine();
-        if (ImGui::Button(ICON_FA_STOP " Stop")) {
-            if (m_Graph) {
-                // 停止预览
-            }
-        }
+        if (ImGui::Button(ICON_FA_STOP " Stop")) StopPreview();
         ImGui::SameLine();
         if (ImGui::Button(ICON_FA_CODE " Compile")) {
-            m_State.compileErrors.clear();
-            if (m_Graph) {
-                auto result = VFXCompiler::Compile(m_Graph);
-                m_State.compileErrors = result.errors;
-                m_State.instructionCount = result.instructionCount;
-                m_State.generatedCode = result.hlslCode;
-                if (result.success) {
-                    m_State.showCodePreview = true;
-                }
-            }
+            std::string code;
+            GenerateVFXCode(code);
         }
         ImGui::SameLine();
         ImGui::TextDisabled(" | ");
@@ -188,7 +193,13 @@ namespace VFX {
         auto& undoMgr = VFXUndoManager::Get();
         if (undoMgr.CanUndo()) {
             if (ImGui::Button(ICON_FA_UNDO " Undo")) {
-                undoMgr.Undo(m_Graph);
+                if (undoMgr.Undo(m_Graph)) {
+                    m_State.selectedBlockId = 0;
+                    m_State.selectedLinkId = 0;
+                    m_State.multiSelectedBlockIds.clear();
+                    m_State.isDraggingLink = false;
+                    StopPreview();
+                }
             }
         } else {
             ImGui::TextDisabled(ICON_FA_UNDO " Undo");
@@ -196,7 +207,13 @@ namespace VFX {
         ImGui::SameLine();
         if (undoMgr.CanRedo()) {
             if (ImGui::Button(ICON_FA_REDO " Redo")) {
-                undoMgr.Redo(m_Graph);
+                if (undoMgr.Redo(m_Graph)) {
+                    m_State.selectedBlockId = 0;
+                    m_State.selectedLinkId = 0;
+                    m_State.multiSelectedBlockIds.clear();
+                    m_State.isDraggingLink = false;
+                    StopPreview();
+                }
             }
         } else {
             ImGui::TextDisabled(ICON_FA_REDO " Redo");
@@ -229,7 +246,7 @@ namespace VFX {
             ImGui::TableSetColumnIndex(0);
             if (ImGui::BeginTabBar("LeftTabs")) {
                 if (ImGui::BeginTabItem("Blocks")) {
-                    DrawBlockSearchPanel();
+                    DrawBlockListPanel();
                     ImGui::EndTabItem();
                 }
                 if (ImGui::BeginTabItem("Blackboard")) {
@@ -257,40 +274,51 @@ namespace VFX {
 
     void VFXGraphPanel::DrawBlockSearchPanel() {
         ImGui::TextDisabled("Search Blocks:");
-        ImGui::InputText("##blocksearch", m_SearchBuf, sizeof(m_SearchBuf));
+        ImGui::InputTextWithHint("##blocksearch", "e.g. gravity, spawn, init...",
+                                 m_SearchBuf, sizeof(m_SearchBuf));
         ImGui::Separator();
 
-        std::string searchStr = m_SearchBuf;
-        std::transform(searchStr.begin(), searchStr.end(), searchStr.begin(), ::tolower);
-
         auto& factoryList = GetVFXBlockFactoryList();
+        m_FilteredBlockIndices = FilterVFXBlockCatalog(factoryList, m_SearchBuf);
+        if (m_FilteredBlockIndices.empty()) {
+            ImGui::TextDisabled("No blocks match.");
+            return;
+        }
 
         std::string currentGroup;
-        for (int i = 0; i < (int)factoryList.size(); ++i) {
-            auto& entry = factoryList[i];
-
-            if (!searchStr.empty()) {
-                std::string lowerName = entry.name;
-                std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(), ::tolower);
-                if (lowerName.find(searchStr) == std::string::npos) continue;
-            }
-
-            std::string groupName = entry.group;
+        for (int factoryIndex : m_FilteredBlockIndices) {
+            if (factoryIndex < 0 ||
+                factoryIndex >= static_cast<int>(factoryList.size()))
+                continue;
+            auto& entry = factoryList[factoryIndex];
+            const std::string groupName = entry.group ? entry.group : "";
             if (groupName != currentGroup) {
                 currentGroup = groupName;
-                ImGui::TextColored(ImVec4(0.6f, 0.8f, 1.0f, 1.0f), "── %s ──", groupName.c_str());
+                ImGui::TextColored(ImVec4(0.6f, 0.8f, 1.0f, 1.0f),
+                                   "── %s ──", groupName.c_str());
             }
-
-            ImGui::PushID(i);
-            ImGui::Selectable(entry.name, false, ImGuiSelectableFlags_AllowOverlap);
-
-            if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
-                ImGui::SetDragDropPayload("VFX_BLOCK_CREATE_PAYLOAD", &i, sizeof(int));
+            ImGui::PushID(factoryIndex);
+            ImGui::Selectable(entry.name, false,
+                              ImGuiSelectableFlags_AllowOverlap);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s\nGroup: %s\nContext: %s", entry.name,
+                                  groupName.c_str(),
+                                  ContextTypeName(BlockCategoryToContext(
+                                      entry.category)));
+            }
+            if (ImGui::BeginDragDropSource(
+                    ImGuiDragDropFlags_SourceAllowNullID)) {
+                ImGui::SetDragDropPayload("VFX_BLOCK_CREATE_PAYLOAD",
+                                          &factoryIndex, sizeof(int));
                 ImGui::Text(ICON_FA_CUBE " Create %s", entry.name);
                 ImGui::EndDragDropSource();
             }
             ImGui::PopID();
         }
+    }
+
+    void VFXGraphPanel::DrawBlockListPanel() {
+        DrawBlockSearchPanel();
     }
 
     // ============================================================
@@ -358,38 +386,8 @@ namespace VFX {
         bool canvasClicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
         ImGuiID canvasId = ImGui::GetID("VFXCanvas");
 
-        // DND 目标：支持从左侧/黑板直接拖拽到画布空白处
-        if (m_Graph && ImGui::BeginDragDropTarget()) {
-            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("VFX_BLOCK_CREATE_PAYLOAD")) {
-                int factoryIdx = *(const int*)payload->Data;
-                auto& factoryList = GetVFXBlockFactoryList();
-                if (factoryIdx >= 0 && factoryIdx < (int)factoryList.size()) {
-                    uint32 newId = m_Graph->AddBlock(factoryList[factoryIdx].factory(0));
-                    auto* newBlock = m_Graph->GetBlock(newId);
-                    if (newBlock) {
-                        ImVec2 dropPos = ScreenToWorld(ImGui::GetMousePos().x, ImGui::GetMousePos().y);
-                        newBlock->SetPosition(dropPos.x, dropPos.y);
-                        ContextType ctxType = BlockCategoryToContext(factoryList[factoryIdx].category);
-                        m_Graph->GetOrCreateContext(ctxType).blockIds.push_back(newId);
-                    }
-                }
-            }
-            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("VFX_BLACKBOARD_PROP")) {
-                int propIdx = *(const int*)payload->Data;
-                auto& props = m_Graph->GetProperties();
-                if (propIdx >= 0 && propIdx < (int)props.size()) {
-                    auto& targetProp = props[propIdx];
-                    uint32 newId = m_Graph->AddBlock(std::make_unique<VFXPropertyNode>(0, targetProp.name, targetProp.type));
-                    auto* newBlock = m_Graph->GetBlock(newId);
-                    if (newBlock) {
-                        ImVec2 dropPos = ScreenToWorld(ImGui::GetMousePos().x, ImGui::GetMousePos().y);
-                        newBlock->SetPosition(dropPos.x, dropPos.y);
-                        m_Graph->GetOrCreateContext(ContextType::System).blockIds.push_back(newId);
-                    }
-                }
-            }
-            ImGui::EndDragDropTarget();
-        }
+        // DND target: left catalog / blackboard drops onto canvas or context.
+        if (m_Graph) HandleDragDropToContext();
 
         // 点击画布空白处取消所有选中（不按Ctrl的情况下）
         if (canvasClicked && !io.KeyCtrl && GImGui->HoveredId == canvasId) {
@@ -614,28 +612,8 @@ namespace VFX {
             drawList->AddText(ImVec2(textX, r0.y + (headerH - titleSize.y) * 0.5f), titleColor, block->GetName().c_str());
         }
 
-        auto drawPins = [&](const std::vector<VFXPin>& pins, float px, bool isInput) {
-            for (size_t i = 0; i < pins.size(); ++i) {
-                float py = pos.y + pinStartY + i * pinSpacing;
-                ImU32 pinColor = GetPinColor(pins[i].type, pins[i].isConnected);
-                float pinRadius = (showDetail ? 5.0f : 6.5f) * scale;
-
-                if (pins[i].isConnected) {
-                    drawList->AddCircleFilled(ImVec2(px, py), pinRadius, pinColor);
-                } else {
-                    drawList->AddCircleFilled(ImVec2(px, py), pinRadius, ColorFromInt(30, 30, 30, 255));
-                    drawList->AddCircle(ImVec2(px, py), pinRadius, pinColor, 0, 1.5f * scale);
-                }
-
-                if (showDetail) {
-                    ImVec2 textSize = ImGui::CalcTextSize(pins[i].name.c_str());
-                    if (isInput) drawList->AddText(ImVec2(px + 12 * scale, py - textSize.y * 0.5f), ColorFromInt(200, 200, 200), pins[i].name.c_str());
-                    else drawList->AddText(ImVec2(px - textSize.x - 12 * scale, py - textSize.y * 0.5f), ColorFromInt(200, 200, 200), pins[i].name.c_str());
-                }
-            }
-        };
-        drawPins(block->GetInputPins(), pos.x, true);
-        drawPins(block->GetOutputPins(), pos.x + nodeW, false);
+        DrawBlockPins(block, true);
+        DrawBlockPins(block, false);
 
         // 连线起点判定
         bool mouseInCanvasLocal = ImGui::IsMouseHoveringRect(m_CanvasScreenPos, ImVec2(m_CanvasScreenPos.x + m_CanvasSize.x, m_CanvasScreenPos.y + m_CanvasSize.y));
@@ -665,6 +643,7 @@ namespace VFX {
         ImGui::PushID(block->GetId());
         float interactH = block->IsCollapsed() ? headerH : nodeH;
         ImGui::InvisibleButton("block_body", ImVec2(nodeW, interactH));
+        if (ImGui::IsItemHovered()) m_State.hoveredBlockId = block->GetId();
 
         if (!m_State.isDraggingLink) {
             if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -702,7 +681,17 @@ namespace VFX {
         }
 
         if (ImGui::BeginPopupContextItem("BlockCtxMenu")) {
-            if (ImGui::MenuItem("Enable/Disable")) block->SetEnabled(!block->IsEnabled());
+            if (ImGui::MenuItem("Enable/Disable")) {
+                if (m_Graph)
+                    VFXUndoManager::Get().SnapshotBefore(
+                        m_Graph, VFXUndoCommand::EditProperty,
+                        "Toggle Block");
+                block->SetEnabled(!block->IsEnabled());
+                if (m_Graph) {
+                    m_Graph->MarkDirty();
+                    VFXUndoManager::Get().SnapshotAfter(m_Graph);
+                }
+            }
             if (ImGui::MenuItem("Delete Block")) { if (m_Graph) m_PendingDeleteBlockIds.push_back(block->GetId()); m_State.selectedBlockId = 0; }
             ImGui::EndPopup();
         }
@@ -784,7 +773,10 @@ namespace VFX {
         }
 
         if (linkToDelete != 0 && m_Graph) {
+            VFXUndoManager::Get().SnapshotBefore(
+                m_Graph, VFXUndoCommand::RemoveLink, "Remove Link");
             m_Graph->RemoveLink(linkToDelete);
+            VFXUndoManager::Get().SnapshotAfter(m_Graph);
             m_State.selectedLinkId = 0;
         }
     }
@@ -830,7 +822,10 @@ namespace VFX {
                 uint32 inBlockID = (targetDir == PinDirection::Input) ? targetBlockId : m_State.draggingFromBlockId;
                 uint32 outPinID = (m_State.draggingFromDir == PinDirection::Output) ? srcPin->id : targetPinId;
                 uint32 inPinID = (targetDir == PinDirection::Input) ? targetPinId : srcPin->id;
+                VFXUndoManager::Get().SnapshotBefore(
+                    m_Graph, VFXUndoCommand::AddLink, "Connect Blocks");
                 m_Graph->ReplaceLink(outBlockID, outPinID, inBlockID, inPinID);
+                VFXUndoManager::Get().SnapshotAfter(m_Graph);
             }
             m_State.isDraggingLink = false;
         }
@@ -939,10 +934,14 @@ namespace VFX {
                 for (auto& config : ctxConfigs) {
                     if (ImGui::MenuItem(config.label)) {
                         if (m_Graph) {
+                            VFXUndoManager::Get().SnapshotBefore(
+                                m_Graph, VFXUndoCommand::EditProperty,
+                                "Add Context");
                             VFXContext& newCtx = m_Graph->CreateNewContext(config.type);
                             ImVec2 wp = ScreenToWorld(m_State.createMenuPosX, m_State.createMenuPosY);
                             newCtx.posX = wp.x;
                             newCtx.posY = wp.y;
+                            VFXUndoManager::Get().SnapshotAfter(m_Graph);
                         }
                     }
                 }
@@ -963,15 +962,25 @@ namespace VFX {
                     }
                     if (ImGui::MenuItem(entry.name)) {
                         if (m_Graph) {
+                            VFXUndoManager::Get().SnapshotBefore(
+                                m_Graph, VFXUndoCommand::AddBlock,
+                                "Add Block");
                             uint32 newId = m_Graph->AddBlock(entry.factory(0));
                             auto* newBlock = m_Graph->GetBlock(newId);
                             if (newBlock) {
-                                float localX = (m_State.createMenuPosX - m_CanvasScreenPos.x) / m_CanvasScale - m_CanvasOrigin.x;
-                                float localY = (m_State.createMenuPosY - m_CanvasScreenPos.y) / m_CanvasScale - m_CanvasOrigin.y;
-                                newBlock->SetPosition(localX, localY);
-                                ContextType ctxType = BlockCategoryToContext(entry.category);
-                                m_Graph->GetOrCreateContext(ctxType).blockIds.push_back(newId);
+                                const ImVec2 wp = ScreenToWorld(
+                                    m_State.createMenuPosX,
+                                    m_State.createMenuPosY);
+                                newBlock->SetPosition(wp.x, wp.y);
+                                AssignVFXBlockToContext(
+                                    *m_Graph, newId,
+                                    BlockCategoryToContext(entry.category),
+                                    false, 0.0f, 0.0f);
+                                m_State.selectedBlockId = newId;
+                                m_State.multiSelectedBlockIds.clear();
+                                m_State.multiSelectedBlockIds.push_back(newId);
                             }
+                            VFXUndoManager::Get().SnapshotAfter(m_Graph, newId);
                         }
                         ImGui::CloseCurrentPopup();
                     }
@@ -1004,6 +1013,8 @@ namespace VFX {
 
     void VFXGraphPanel::ProcessPendingDeletions() {
         if (!m_Graph || m_PendingDeleteBlockIds.empty()) return;
+        VFXUndoManager::Get().SnapshotBefore(
+            m_Graph, VFXUndoCommand::RemoveBlock, "Delete Block");
         for (uint32 id : m_PendingDeleteBlockIds) {
             m_Graph->RemoveBlock(id);
             // 清除对被删除 Block 的引用
@@ -1013,6 +1024,7 @@ namespace VFX {
                 std::remove(m_State.multiSelectedBlockIds.begin(), m_State.multiSelectedBlockIds.end(), id),
                 m_State.multiSelectedBlockIds.end());
         }
+        VFXUndoManager::Get().SnapshotAfter(m_Graph);
         m_PendingDeleteBlockIds.clear();
     }
 
@@ -1141,19 +1153,64 @@ namespace VFX {
     void VFXGraphPanel::DrawPreviewPanel() {
         ImGui::Begin("VFX Preview", &m_State.showPreview, ImGuiWindowFlags_NoScrollbar);
         ImVec2 previewSize = ImGui::GetContentRegionAvail();
+        previewSize.y = (std::max)(previewSize.y - 30.0f, 60.0f);
         ImVec2 screenPos = ImGui::GetCursorScreenPos();
         ImDrawList* drawList = ImGui::GetWindowDrawList();
-        drawList->AddRectFilled(screenPos, ImVec2(screenPos.x + previewSize.x, screenPos.y + previewSize.y), ColorFromInt(10, 10, 10));
+        const ImVec2 previewEnd(screenPos.x + previewSize.x,
+                                screenPos.y + previewSize.y);
+        drawList->AddRectFilled(screenPos, previewEnd, ColorFromInt(10, 10, 12));
+        drawList->AddRect(screenPos, previewEnd, ColorFromInt(60, 60, 72));
+        if (m_PreviewInstance && m_State.previewParticleCount > 0) {
+            const ParticleData* particles = m_PreviewInstance->GetParticleBuffer();
+            const uint32 capacity = m_PreviewInstance->GetMaxCapacity();
+            const uint32 count =
+                (std::min)(m_State.previewParticleCount, capacity);
+            if (particles && count > 0) {
+                const ImVec2 center(screenPos.x + previewSize.x * 0.5f,
+                                    screenPos.y + previewSize.y * 0.72f);
+                const float scale =
+                    (std::min)(previewSize.x, previewSize.y) * 0.12f;
+                const uint32 step = (std::max)(1u, count / 512u);
+                for (uint32 i = 0; i < count; i += step) {
+                    const ParticleData& p = particles[i];
+                    if (!p.alive) continue;
+                    const float x = center.x + p.position[0] * scale;
+                    const float y = center.y - p.position[1] * scale;
+                    if (x < screenPos.x || x > previewEnd.x ||
+                        y < screenPos.y || y > previewEnd.y)
+                        continue;
+                    const float ageRatio =
+                        p.lifetime > 0.0f
+                            ? std::clamp(p.age / p.lifetime, 0.0f, 1.0f)
+                            : 0.0f;
+                    const ImU32 color = ColorFromInt(
+                        static_cast<int>(255 * (1.0f - ageRatio) + 80 * ageRatio),
+                        static_cast<int>(180 + 20 * ageRatio),
+                        static_cast<int>(80 + 160 * ageRatio),
+                        static_cast<int>(255 * (1.0f - ageRatio * 0.6f)));
+                    const float radius =
+                        std::clamp(std::isfinite(p.size) ? p.size : 1.0f,
+                                   0.5f, 4.0f) * 1.4f;
+                    drawList->AddCircleFilled(ImVec2(x, y), radius, color);
+                }
+            }
+        }
         ImGui::Dummy(previewSize);
-        ImGui::SetCursorScreenPos(ImVec2(screenPos.x, screenPos.y + previewSize.y - 30));
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-        if (ImGui::Button(ICON_FA_PLAY " Play")) {} ImGui::SameLine();
-        if (ImGui::Button(ICON_FA_PAUSE " Pause")) {} ImGui::SameLine();
-        if (ImGui::Button(ICON_FA_STOP " Stop")) {} ImGui::SameLine();
-        float textWidth = ImGui::CalcTextSize("Particles: 0/65536").x;
-        ImGui::SameLine(previewSize.x - textWidth - 10);
-        ImGui::TextDisabled("Particles: 0/%u", m_Graph ? m_Graph->GetParticleCapacity() : 0);
-        ImGui::PopStyleColor();
+        ImGui::SetCursorScreenPos(
+            ImVec2(screenPos.x, screenPos.y + previewSize.y + 4.0f));
+        if (ImGui::Button(ICON_FA_PLAY " Play")) PlayPreview();
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_PAUSE " Pause")) PausePreview();
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_STOP " Stop")) StopPreview();
+        ImGui::SameLine();
+        const char* status = m_State.previewPaused ? "Paused"
+                             : m_State.previewPlaying ? "Playing"
+                                                      : "Stopped";
+        ImGui::TextDisabled("Particles: %u/%u (%s)",
+                            m_State.previewParticleCount,
+                            m_Graph ? m_Graph->GetParticleCapacity() : 0u,
+                            status);
         ImGui::End();
     }
 
@@ -1167,6 +1224,11 @@ namespace VFX {
             ImGui::Text("Contexts:         %u", (uint32)m_Graph->GetContexts().size());
             ImGui::Text("Particle Cap:     %u", capacity);
             ImGui::Text("Instruction Est:  %u", m_State.instructionCount);
+            const char* status = m_State.previewPaused ? "Paused"
+                                 : m_State.previewPlaying ? "Playing"
+                                                          : "Stopped";
+            ImGui::Text("Preview:          %u (%s)",
+                        m_State.previewParticleCount, status);
             ImGui::Spacing(); ImGui::Separator(); ImGui::Text("Memory Estimates");
             uint64 particleMem = (uint64)capacity * 48; // Estimate
             if (particleMem < 1024) ImGui::Text("Particle Buffer:  %llu B", (unsigned long long)particleMem);
@@ -1174,6 +1236,196 @@ namespace VFX {
             else ImGui::Text("Particle Buffer:  %.1f MB", particleMem / (1024.0 * 1024.0));
         }
         ImGui::End();
+    }
+
+    // ============================================================
+    // 9.570 audit completion: block pins, context DND, compile, preview
+    // ============================================================
+
+    void VFXGraphPanel::DrawBlockPins(VFXBlock* block, bool isInput) {
+        if (!block) return;
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        const float scale = m_CanvasScale;
+        const bool showDetail = scale > 0.6f;
+        const ImVec2 pos = WorldToScreen(block->GetPosX(), block->GetPosY());
+        const float nodeW = block->GetSizeX() * scale;
+        const float pinStartY = 28.0f * scale + 8.0f * scale;
+        const float pinSpacing = 22.0f * scale;
+        const float px = pos.x + (isInput ? 0.0f : nodeW);
+        const auto& pins = isInput ? block->GetInputPins()
+                                   : block->GetOutputPins();
+        for (size_t i = 0; i < pins.size(); ++i) {
+            const float py = pos.y + pinStartY + i * pinSpacing;
+            const ImU32 pinColor = GetPinColor(pins[i].type, pins[i].isConnected);
+            const float pinRadius = (showDetail ? 5.0f : 6.5f) * scale;
+            if (pins[i].isConnected) {
+                drawList->AddCircleFilled(ImVec2(px, py), pinRadius, pinColor);
+            } else {
+                drawList->AddCircleFilled(ImVec2(px, py), pinRadius,
+                                          ColorFromInt(30, 30, 30, 255));
+                drawList->AddCircle(ImVec2(px, py), pinRadius, pinColor, 0,
+                                    1.5f * scale);
+            }
+            if (showDetail) {
+                const ImVec2 textSize =
+                    ImGui::CalcTextSize(pins[i].name.c_str());
+                if (isInput)
+                    drawList->AddText(
+                        ImVec2(px + 12 * scale, py - textSize.y * 0.5f),
+                        ColorFromInt(200, 200, 200), pins[i].name.c_str());
+                else
+                    drawList->AddText(
+                        ImVec2(px - textSize.x - 12 * scale,
+                               py - textSize.y * 0.5f),
+                        ColorFromInt(200, 200, 200), pins[i].name.c_str());
+            }
+        }
+    }
+
+    void VFXGraphPanel::HandleDragDropToContext() {
+        if (!m_Graph) return;
+        if (!ImGui::BeginDragDropTarget()) return;
+        const ImVec2 world =
+            ScreenToWorld(ImGui::GetMousePos().x, ImGui::GetMousePos().y);
+        if (const ImGuiPayload* payload =
+                ImGui::AcceptDragDropPayload("VFX_BLOCK_CREATE_PAYLOAD")) {
+            const int factoryIdx = *static_cast<const int*>(payload->Data);
+            auto& factoryList = GetVFXBlockFactoryList();
+            if (factoryIdx >= 0 &&
+                factoryIdx < static_cast<int>(factoryList.size())) {
+                const VFXBlockFactoryEntry& entry = factoryList[factoryIdx];
+                VFXUndoManager::Get().SnapshotBefore(
+                    m_Graph, VFXUndoCommand::AddBlock, "Add Block");
+                const uint32 newId = m_Graph->AddBlock(entry.factory(0));
+                if (auto* block = m_Graph->GetBlock(newId)) {
+                    block->SetPosition(world.x, world.y);
+                    AssignVFXBlockToContext(
+                        *m_Graph, newId,
+                        BlockCategoryToContext(entry.category), true,
+                        world.x, world.y);
+                    m_State.selectedBlockId = newId;
+                    m_State.selectedLinkId = 0;
+                    m_State.multiSelectedBlockIds.clear();
+                    m_State.multiSelectedBlockIds.push_back(newId);
+                }
+                VFXUndoManager::Get().SnapshotAfter(m_Graph, newId);
+            }
+        }
+        if (const ImGuiPayload* payload =
+                ImGui::AcceptDragDropPayload("VFX_BLACKBOARD_PROP")) {
+            const int propIdx = *static_cast<const int*>(payload->Data);
+            auto& props = m_Graph->GetProperties();
+            if (propIdx >= 0 && propIdx < static_cast<int>(props.size())) {
+                const VFXBlackboardProperty property = props[propIdx];
+                VFXUndoManager::Get().SnapshotBefore(
+                    m_Graph, VFXUndoCommand::AddBlock, "Add Property Node");
+                const uint32 newId = m_Graph->AddBlock(
+                    std::make_unique<VFXPropertyNode>(0, property.name,
+                                                      property.type));
+                if (auto* block = m_Graph->GetBlock(newId)) {
+                    block->SetPosition(world.x, world.y);
+                    AssignVFXBlockToContext(
+                        *m_Graph, newId, ContextType::System, true,
+                        world.x, world.y);
+                    m_State.selectedBlockId = newId;
+                    m_State.selectedLinkId = 0;
+                    m_State.multiSelectedBlockIds.clear();
+                    m_State.multiSelectedBlockIds.push_back(newId);
+                }
+                VFXUndoManager::Get().SnapshotAfter(m_Graph, newId);
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
+
+    bool VFXGraphPanel::GenerateVFXCode(std::string& outCode) {
+        outCode.clear();
+        m_State.compileErrors.clear();
+        m_State.instructionCount = 0;
+        m_State.generatedCode.clear();
+        m_State.showCodePreview = false;
+        if (!m_Graph) {
+            VFXCompileError error;
+            error.severity = VFXCompileError::Error;
+            error.message = "VFXGraph is null.";
+            m_State.compileErrors.push_back(std::move(error));
+            return false;
+        }
+        const VFXCompileResult result = VFXCompiler::Compile(m_Graph);
+        m_State.compileErrors = result.errors;
+        m_State.instructionCount = result.instructionCount;
+        m_State.generatedCode = result.hlslCode;
+        m_State.showCodePreview = result.success;
+        outCode = result.hlslCode;
+        return result.success;
+    }
+
+    void VFXGraphPanel::DrawCodePreview() {
+        if (!ImGui::Begin("VFX Generated Code", &m_State.showCodePreview)) {
+            ImGui::End();
+            return;
+        }
+        ImGui::Text(ICON_FA_CODE " Generated HLSL");
+        ImGui::Separator();
+        static char codePreviewBuf[65536] = {};
+        std::strncpy(codePreviewBuf, m_State.generatedCode.c_str(),
+                     sizeof(codePreviewBuf) - 1);
+        codePreviewBuf[sizeof(codePreviewBuf) - 1] = '\0';
+        ImGui::InputTextMultiline("##vfxcode", codePreviewBuf,
+                                  sizeof(codePreviewBuf), ImVec2(-1, -1),
+                                  ImGuiInputTextFlags_ReadOnly);
+        ImGui::End();
+    }
+
+    void VFXGraphPanel::EnsurePreviewInstance() {
+        if (!m_Graph) return;
+        if (!m_PreviewInstance || m_PreviewGraphSource != m_Graph) {
+            m_PreviewInstance = std::make_unique<VFXInstance>();
+            m_PreviewInstance->SetGraph(
+                std::shared_ptr<VFXGraph>(m_Graph, [](VFXGraph*) {}));
+            m_PreviewGraphSource = m_Graph;
+        }
+    }
+
+    void VFXGraphPanel::PlayPreview() {
+        if (!m_Graph) {
+            m_State.previewPlaying = false;
+            m_State.previewPaused = false;
+            m_State.previewParticleCount = 0;
+            return;
+        }
+        EnsurePreviewInstance();
+        if (!m_PreviewInstance) return;
+        if (m_PreviewInstance->IsPaused()) m_PreviewInstance->Pause();
+        m_PreviewInstance->Play();
+        m_State.previewPlaying = true;
+        m_State.previewPaused = false;
+        m_State.previewParticleCount = m_PreviewInstance->GetParticleCount();
+    }
+
+    void VFXGraphPanel::PausePreview() {
+        if (!m_PreviewInstance || !m_State.previewPlaying) return;
+        m_PreviewInstance->Pause();
+        m_State.previewPaused = m_PreviewInstance->IsPaused();
+    }
+
+    void VFXGraphPanel::StopPreview() {
+        if (m_PreviewInstance) m_PreviewInstance->Stop();
+        m_State.previewPlaying = false;
+        m_State.previewPaused = false;
+        m_State.previewParticleCount = 0;
+    }
+
+    void VFXGraphPanel::UpdatePreview(float32 dt) {
+        if (!m_Graph) return;
+        EnsurePreviewInstance();
+        if (m_PreviewInstance && m_State.previewPlaying &&
+            !m_State.previewPaused && std::isfinite(dt) && dt > 0.0f) {
+            m_PreviewInstance->OnUpdate((std::min)(dt, 0.1f));
+        }
+        if (m_PreviewInstance)
+            m_State.previewParticleCount =
+                m_PreviewInstance->GetParticleCount();
     }
 
 }} // namespace Engine::VFX
