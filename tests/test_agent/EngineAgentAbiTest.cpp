@@ -10,11 +10,14 @@
 #include "engine_agent/AgentSpatialOracle.h"
 #include "engine_agent/AgentHealthOracle.h"
 #include "engine_agent/AgentFrameObservation.h"
+#include "engine_agent/AgentBatchTools.h"
 #include "engine_agent/capi.h"
 #include "Engine/Editor/UndoSystem.h"
 
 #include <cstddef>
 #include <cstring>
+#include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <limits>
 #include <stdexcept>
@@ -147,10 +150,24 @@ static_assert(offsetof(EngineAgentPassTimingInfo, struct_size) == 0);
 static_assert(offsetof(EngineAgentPassTimingInfo, is_gpu) == 4);
 static_assert(offsetof(EngineAgentPassTimingInfo, milliseconds) == 8);
 static_assert(offsetof(EngineAgentPassTimingInfo, pass_name) == 16);
+static_assert(sizeof(EngineAgentTransform) == 36, "frozen ABI layout");
+static_assert(offsetof(EngineAgentTransform, position) == 0);
+static_assert(offsetof(EngineAgentTransform, rotation) == 12);
+static_assert(offsetof(EngineAgentTransform, scale) == 24);
+static_assert(sizeof(EngineAgentBatchCreateDesc) == 100, "frozen ABI layout");
+static_assert(offsetof(EngineAgentBatchCreateDesc, name) == 0);
+static_assert(offsetof(EngineAgentBatchCreateDesc, transform) == 64);
+static_assert(sizeof(EngineAgentBatchTransformItem) == 48, "frozen ABI layout");
+static_assert(offsetof(EngineAgentBatchTransformItem, handle) == 0);
+static_assert(offsetof(EngineAgentBatchTransformItem, transform) == 8);
+static_assert(sizeof(EngineAgentBatchPropertyItem) == 200, "frozen ABI layout");
+static_assert(offsetof(EngineAgentBatchPropertyItem, handle) == 0);
+static_assert(offsetof(EngineAgentBatchPropertyItem, key) == 8);
+static_assert(offsetof(EngineAgentBatchPropertyItem, value) == 72);
 
 TEST(EngineAgentAbi, VersionLayoutAndCreateDescFailClosed) {
     EXPECT_EQ(EngineAgent_GetAbiVersion(), ENGINE_AGENT_ABI_VERSION);
-    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 6);
+    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 7);
     EXPECT_EQ(engine_agent_c_abi_error_info_size(), 336);
     EXPECT_EQ(engine_agent_c_abi_create_desc_size(), 80);
     EXPECT_EQ(engine_agent_c_abi_entity_handle_size(), 8);
@@ -2369,6 +2386,301 @@ TEST(EngineAgentFrameObservation, Stress1000ObserveActStepIsStable) {
     const auto differentSeed = run(4321u);
     EXPECT_NE(first.second, differentSeed.second);
     EXPECT_LE(sizeof(AgentFrameObservation), 2048u);
+}
+
+TEST(EngineAgentBatchTools, TransformValidationAndScatterLayout) {
+    using Engine::Vec3;
+    AgentBatchTransform valid;
+    EXPECT_TRUE(IsValidAgentBatchTransform(valid));
+    AgentBatchTransform invalid = valid;
+    invalid.scale.x = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(IsValidAgentBatchTransform(invalid));
+    invalid = valid;
+    invalid.rotation.z = std::numeric_limits<float>::infinity();
+    EXPECT_FALSE(IsValidAgentBatchTransform(invalid));
+    invalid = valid;
+    invalid.position.y = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(IsValidAgentBatchTransform(invalid));
+
+    const Vec3 origin(1.0f, 2.0f, 3.0f);
+    const Vec3 spacing(2.0f, 4.0f, 6.0f);
+    const Vec3 p0 = ComputeAgentScatterPosition(0, origin, spacing, 10);
+    const Vec3 p9 = ComputeAgentScatterPosition(9, origin, spacing, 10);
+    const Vec3 p10 = ComputeAgentScatterPosition(10, origin, spacing, 10);
+    EXPECT_FLOAT_EQ(p0.x, 1.0f);
+    EXPECT_FLOAT_EQ(p0.y, 2.0f);
+    EXPECT_FLOAT_EQ(p0.z, 3.0f);
+    EXPECT_FLOAT_EQ(p9.x, 19.0f);
+    EXPECT_FLOAT_EQ(p9.z, 3.0f);
+    EXPECT_FLOAT_EQ(p10.x, 1.0f);
+    EXPECT_FLOAT_EQ(p10.z, 9.0f);
+    EXPECT_FLOAT_EQ(ComputeAgentScatterPosition(5, origin, spacing, 0).x,
+                    origin.x);
+}
+
+TEST(EngineAgentCapi, BatchPrimitivesAtomicBudgetAnd1000Entities) {
+    EngineAgentCreateDesc desc{};
+    ASSERT_EQ(EngineAgent_InitCreateDesc(&desc), ENGINE_AGENT_OK);
+    EngineAgentSessionHandle session = EngineAgent_Create(&desc);
+    ASSERT_NE(session, nullptr);
+
+    const uint32_t count = 1000;
+    std::vector<EngineAgentBatchCreateDesc> createDescs(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        EngineAgentBatchCreateDesc& d = createDescs[i];
+        std::memset(&d, 0, sizeof(d));
+        std::snprintf(d.name, sizeof(d.name), "Batch_%u", i);
+        d.transform.position[0] = static_cast<float>(i);
+        d.transform.position[1] = static_cast<float>(i) * 2.0f;
+        d.transform.position[2] = static_cast<float>(i) * 3.0f;
+        d.transform.scale[0] = 1.0f;
+        d.transform.scale[1] = 1.0f;
+        d.transform.scale[2] = 1.0f;
+    }
+    std::vector<EngineAgentEntityHandle> handles(count);
+    const auto createStart = std::chrono::steady_clock::now();
+    ASSERT_EQ(EngineAgent_BatchCreateEntities(
+                  session, createDescs.data(), count, handles.data()),
+              ENGINE_AGENT_OK);
+    const double createMs =
+        std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - createStart)
+            .count();
+    EXPECT_LT(createMs, 250.0);
+    EXPECT_EQ(EngineAgent_GetEntityCount(session), static_cast<int32_t>(count));
+    for (uint32_t i = 0; i < count; ++i) {
+        ASSERT_NE(handles[i].value, 0u);
+        EXPECT_EQ(EngineAgent_IsEntityHandleValid(session, handles[i]), 1);
+    }
+    EngineAgentTransform outTransform{};
+    ASSERT_EQ(EngineAgent_GetEntityTransform(session, handles[500],
+                                             &outTransform),
+              ENGINE_AGENT_OK);
+    EXPECT_FLOAT_EQ(outTransform.position[0], 500.0f);
+    EXPECT_FLOAT_EQ(outTransform.position[1], 1000.0f);
+    EXPECT_FLOAT_EQ(outTransform.position[2], 1500.0f);
+    EXPECT_FLOAT_EQ(outTransform.scale[0], 1.0f);
+    EXPECT_EQ(EngineAgent_GetEntityTransform(session, handles[0], nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_BatchCreateEntities(session, nullptr, 1,
+                                              handles.data()),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_BatchCreateEntities(session, createDescs.data(), 0,
+                                              handles.data()),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_BatchCreateEntities(session, createDescs.data(), 1,
+                                              nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    // Batch transforms: 1000 updates atomic + finite validation.
+    std::vector<EngineAgentBatchTransformItem> updates(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        EngineAgentBatchTransformItem& u = updates[i];
+        std::memset(&u, 0, sizeof(u));
+        u.handle = handles[count - 1 - i].value;
+        u.transform.position[0] = 10.0f + static_cast<float>(i);
+        u.transform.position[1] = 20.0f;
+        u.transform.position[2] = 30.0f;
+        u.transform.rotation[1] = 45.0f;
+        u.transform.scale[0] = 2.0f;
+        u.transform.scale[1] = 2.0f;
+        u.transform.scale[2] = 2.0f;
+    }
+    const auto transformStart = std::chrono::steady_clock::now();
+    ASSERT_EQ(EngineAgent_BatchSetTransforms(session, updates.data(), count),
+              ENGINE_AGENT_OK);
+    const double transformMs =
+        std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - transformStart)
+            .count();
+    EXPECT_LT(transformMs, 250.0);
+    ASSERT_EQ(EngineAgent_GetEntityTransform(session, handles[0],
+                                             &outTransform),
+              ENGINE_AGENT_OK);
+    EXPECT_FLOAT_EQ(outTransform.position[0], 1009.0f);
+    EXPECT_FLOAT_EQ(outTransform.rotation[1], 45.0f);
+    EXPECT_FLOAT_EQ(outTransform.scale[2], 2.0f);
+
+    std::vector<EngineAgentBatchTransformItem> badUpdates = updates;
+    badUpdates[999].transform.position[0] =
+        std::numeric_limits<float>::quiet_NaN();
+    EXPECT_EQ(EngineAgent_BatchSetTransforms(session, badUpdates.data(),
+                                             count),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_GetEntityTransform(session, handles[0],
+                                             &outTransform),
+              ENGINE_AGENT_OK);
+    EXPECT_FLOAT_EQ(outTransform.position[0], 1009.0f);
+    std::vector<EngineAgentBatchTransformItem> dupUpdates = {
+        updates[0], updates[0]};
+    dupUpdates[0].transform.position[0] = 999.0f;
+    EXPECT_EQ(EngineAgent_BatchSetTransforms(session, dupUpdates.data(), 2),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    ASSERT_EQ(EngineAgent_GetEntityTransform(session, handles[0],
+                                             &outTransform),
+              ENGINE_AGENT_OK);
+    EXPECT_FLOAT_EQ(outTransform.position[0], 1009.0f);
+
+    // Batch properties + duplicate pair rejection.
+    std::vector<EngineAgentBatchPropertyItem> props(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        EngineAgentBatchPropertyItem& p = props[i];
+        std::memset(&p, 0, sizeof(p));
+        p.handle = handles[i].value;
+        std::snprintf(p.key, sizeof(p.key), "mass");
+        std::snprintf(p.value, sizeof(p.value), "1.5");
+    }
+    ASSERT_EQ(EngineAgent_BatchSetProperties(session, props.data(), count),
+              ENGINE_AGENT_OK);
+    char propOut[128]{};
+    ASSERT_EQ(EngineAgent_GetEntityProperty(session, handles[500], "mass",
+                                            propOut, sizeof(propOut)),
+              ENGINE_AGENT_OK);
+    EXPECT_STREQ(propOut, "1.5");
+    EXPECT_EQ(EngineAgent_GetEntityProperty(session, handles[500], "missing",
+                                            propOut, sizeof(propOut)),
+              ENGINE_AGENT_ERR_NOT_FOUND);
+    EXPECT_EQ(EngineAgent_GetEntityProperty(session, handles[500], nullptr,
+                                            propOut, sizeof(propOut)),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_GetEntityProperty(session, handles[500], "mass",
+                                            nullptr, sizeof(propOut)),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EngineAgentBatchPropertyItem dupProps[2] = {props[0], props[0]};
+    std::snprintf(dupProps[0].value, sizeof(dupProps[0].value), "9.0");
+    EXPECT_EQ(EngineAgent_BatchSetProperties(session, dupProps, 2),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_GetEntityProperty(session, handles[0], "mass",
+                                            propOut, sizeof(propOut)),
+              ENGINE_AGENT_OK);
+    EXPECT_STREQ(propOut, "1.5");
+
+    // Align / Scatter + permission/preemption guards.
+    std::vector<uint64_t> rawHandles(count);
+    for (uint32_t i = 0; i < count; ++i)
+        rawHandles[i] = handles[i].value;
+    ASSERT_EQ(EngineAgent_BatchAlignEntities(session, rawHandles.data(),
+                                             count, 1, 5.0f),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetEntityTransform(session, handles[777],
+                                             &outTransform),
+              ENGINE_AGENT_OK);
+    EXPECT_FLOAT_EQ(outTransform.position[1], 5.0f);
+    EXPECT_EQ(EngineAgent_BatchAlignEntities(session, rawHandles.data(),
+                                             count, 3, 1.0f),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_GetEntityTransform(session, handles[777],
+                                             &outTransform),
+              ENGINE_AGENT_OK);
+    EXPECT_FLOAT_EQ(outTransform.position[1], 5.0f);
+    const float origin[3] = {0.0f, 0.0f, 0.0f};
+    const float spacing[3] = {2.0f, 0.0f, 3.0f};
+    ASSERT_EQ(EngineAgent_BatchScatterEntities(
+                  session, rawHandles.data(), count, origin, spacing, 10),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetEntityTransform(session, handles[0],
+                                             &outTransform),
+              ENGINE_AGENT_OK);
+    EXPECT_FLOAT_EQ(outTransform.position[0], 0.0f);
+    EXPECT_FLOAT_EQ(outTransform.position[2], 0.0f);
+    ASSERT_EQ(EngineAgent_GetEntityTransform(session, handles[9],
+                                             &outTransform),
+              ENGINE_AGENT_OK);
+    EXPECT_FLOAT_EQ(outTransform.position[0], 18.0f);
+    ASSERT_EQ(EngineAgent_GetEntityTransform(session, handles[10],
+                                             &outTransform),
+              ENGINE_AGENT_OK);
+    EXPECT_FLOAT_EQ(outTransform.position[0], 0.0f);
+    EXPECT_FLOAT_EQ(outTransform.position[2], 3.0f);
+    ASSERT_EQ(EngineAgent_GetEntityTransform(session, handles[999],
+                                             &outTransform),
+              ENGINE_AGENT_OK);
+    EXPECT_FLOAT_EQ(outTransform.position[0], 18.0f);
+    EXPECT_FLOAT_EQ(outTransform.position[2], 297.0f);
+    EXPECT_EQ(EngineAgent_BatchScatterEntities(
+                  session, rawHandles.data(), count, origin, spacing, 0),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    const float nanOrigin[3] = {
+        std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f};
+    EXPECT_EQ(EngineAgent_BatchScatterEntities(
+                  session, rawHandles.data(), count, nanOrigin, spacing, 10),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_NotifyHumanInput(session), ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_BatchSetTransforms(session, updates.data(), 1),
+              ENGINE_AGENT_ERR_PREEMPTED);
+    EXPECT_EQ(EngineAgent_BatchAlignEntities(session, rawHandles.data(), 1, 0,
+                                             1.0f),
+              ENGINE_AGENT_ERR_PREEMPTED);
+    ASSERT_EQ(EngineAgent_ClearPreemption(session), ENGINE_AGENT_OK);
+
+    // Branch rollback/commit covers transforms + properties.
+    ASSERT_EQ(EngineAgent_ForkBranch(session), ENGINE_AGENT_OK);
+    EngineAgentBatchTransformItem oneUpdate =
+        updates[0];
+    oneUpdate.handle = handles[0].value;
+    oneUpdate.transform.position[0] = 88.0f;
+    ASSERT_EQ(EngineAgent_BatchSetTransforms(session, &oneUpdate, 1),
+              ENGINE_AGENT_OK);
+    EngineAgentBatchPropertyItem oneProp = props[0];
+    std::snprintf(oneProp.value, sizeof(oneProp.value), "7.0");
+    ASSERT_EQ(EngineAgent_BatchSetProperties(session, &oneProp, 1),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_RollbackBranch(session), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetEntityTransform(session, handles[0],
+                                             &outTransform),
+              ENGINE_AGENT_OK);
+    EXPECT_FLOAT_EQ(outTransform.position[0], 0.0f);
+    ASSERT_EQ(EngineAgent_GetEntityProperty(session, handles[0], "mass",
+                                            propOut, sizeof(propOut)),
+              ENGINE_AGENT_OK);
+    EXPECT_STREQ(propOut, "1.5");
+
+    // Budget-atomic batch create on a 4-entity transaction budget.
+    EngineAgentCreateDesc budgetDesc{};
+    ASSERT_EQ(EngineAgent_InitCreateDesc(&budgetDesc), ENGINE_AGENT_OK);
+    budgetDesc.max_entities_per_transaction = 4;
+    EngineAgentSessionHandle budgetSession =
+        EngineAgent_Create(&budgetDesc);
+    ASSERT_NE(budgetSession, nullptr);
+    ASSERT_EQ(EngineAgent_BeginTransaction(budgetSession), ENGINE_AGENT_OK);
+    std::vector<EngineAgentBatchCreateDesc> five(5);
+    std::vector<EngineAgentEntityHandle> fiveOut(5);
+    for (uint32_t i = 0; i < 5; ++i) {
+        std::memset(&five[i], 0, sizeof(five[i]));
+        std::snprintf(five[i].name, sizeof(five[i].name), "B%u", i);
+        five[i].transform.scale[0] = 1.0f;
+        five[i].transform.scale[1] = 1.0f;
+        five[i].transform.scale[2] = 1.0f;
+    }
+    EXPECT_EQ(EngineAgent_BatchCreateEntities(
+                  budgetSession, five.data(), 5, fiveOut.data()),
+              ENGINE_AGENT_ERR_BUDGET_EXCEEDED);
+    EXPECT_EQ(EngineAgent_GetEntityCount(budgetSession), 0);
+    EngineAgentBudgetInfo budgetInfo{};
+    ASSERT_EQ(EngineAgent_GetBudgetInfo(budgetSession, &budgetInfo),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(budgetInfo.modified_entities, 0u);
+    ASSERT_EQ(EngineAgent_BatchCreateEntities(
+                  budgetSession, five.data(), 4, fiveOut.data()),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_GetEntityCount(budgetSession), 4);
+    ASSERT_EQ(EngineAgent_GetBudgetInfo(budgetSession, &budgetInfo),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(budgetInfo.modified_entities, 4u);
+    EngineAgent_Destroy(budgetSession);
+
+    EngineAgent_Destroy(session);
+    EXPECT_EQ(EngineAgent_GetEntityTransform(session, handles[0],
+                                             &outTransform),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_GetEntityProperty(session, handles[0], "mass",
+                                            propOut, sizeof(propOut)),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_BatchSetTransforms(session, updates.data(), 1),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_BatchAlignEntities(session, rawHandles.data(), 1, 0,
+                                             1.0f),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
 }
 
 }  // namespace

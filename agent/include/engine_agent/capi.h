@@ -31,7 +31,7 @@
 #endif
 
 #define ENGINE_AGENT_ABI_VERSION_MAJOR 1
-#define ENGINE_AGENT_ABI_VERSION_MINOR 6
+#define ENGINE_AGENT_ABI_VERSION_MINOR 7
 #define ENGINE_AGENT_ABI_VERSION \
     ((ENGINE_AGENT_ABI_VERSION_MAJOR << 16) | ENGINE_AGENT_ABI_VERSION_MINOR)
 
@@ -233,6 +233,28 @@ typedef struct EngineAgentPassTimingInfo {
     char pass_name[ENGINE_AGENT_SCHEMA_NAME_CAP];
 } EngineAgentPassTimingInfo;
 
+typedef struct EngineAgentTransform {
+    float position[3];
+    float rotation[3];
+    float scale[3];
+} EngineAgentTransform;
+
+typedef struct EngineAgentBatchCreateDesc {
+    char name[ENGINE_AGENT_SCHEMA_NAME_CAP];
+    EngineAgentTransform transform;
+} EngineAgentBatchCreateDesc;
+
+typedef struct EngineAgentBatchTransformItem {
+    uint64_t handle;
+    EngineAgentTransform transform;
+} EngineAgentBatchTransformItem;
+
+typedef struct EngineAgentBatchPropertyItem {
+    uint64_t handle;
+    char key[ENGINE_AGENT_SCHEMA_NAME_CAP];
+    char value[ENGINE_AGENT_PRECONDITION_CAP];
+} EngineAgentBatchPropertyItem;
+
 /* ── 生命周期与自省 ────────────────────────────────────────────── */
 
 ENGINE_AGENT_API int32_t EngineAgent_GetAbiVersion(void);
@@ -398,3 +420,28 @@ ENGINE_AGENT_API int32_t EngineAgent_ExportTraceJsonl(
 /** 离线重放 JSONL Trace 中的确定性步进记录并校验每个 state_hash。 */
 ENGINE_AGENT_API int32_t EngineAgent_ReplayStepperTraceJsonl(
     const char* jsonl, uint64_t* out_final_hash);
+
+/* ── 向量化批量原语（9.451） ──────────────────────────────────── */
+
+ENGINE_AGENT_API int32_t EngineAgent_BatchCreateEntities(
+    EngineAgentSessionHandle session,
+    const EngineAgentBatchCreateDesc* items, uint32_t count,
+    EngineAgentEntityHandle* out_handles);
+ENGINE_AGENT_API int32_t EngineAgent_BatchSetTransforms(
+    EngineAgentSessionHandle session,
+    const EngineAgentBatchTransformItem* items, uint32_t count);
+ENGINE_AGENT_API int32_t EngineAgent_BatchSetProperties(
+    EngineAgentSessionHandle session,
+    const EngineAgentBatchPropertyItem* items, uint32_t count);
+ENGINE_AGENT_API int32_t EngineAgent_BatchAlignEntities(
+    EngineAgentSessionHandle session, const uint64_t* handles, uint32_t count,
+    int32_t axis, float target_value);
+ENGINE_AGENT_API int32_t EngineAgent_BatchScatterEntities(
+    EngineAgentSessionHandle session, const uint64_t* handles, uint32_t count,
+    const float origin[3], const float spacing[3], int32_t columns);
+ENGINE_AGENT_API int32_t EngineAgent_GetEntityTransform(
+    EngineAgentSessionHandle session, EngineAgentEntityHandle entity,
+    EngineAgentTransform* out);
+ENGINE_AGENT_API int32_t EngineAgent_GetEntityProperty(
+    EngineAgentSessionHandle session, EngineAgentEntityHandle entity,
+    const char* key, char* out, int32_t cap);
