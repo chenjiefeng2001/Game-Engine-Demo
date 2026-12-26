@@ -6,6 +6,8 @@
 #include "Engine/SceneHierarchyPanel.h"
 #include "Engine/Editor/AssetBrowserPanel.h"
 #include "Engine/Editor/AssetDatabase.h"
+#include "Engine/Editor/ContentBrowserPanel.h"
+#include "Engine/Editor/EditorContentBrowserTools.h"
 #include "Engine/Editor/DependencyTracker.h"
 #include "Engine/Editor/EditorCamera.h"
 #include "Engine/Editor/EditorSceneManager.h"
@@ -3929,6 +3931,82 @@ TEST(SceneHierarchyPanel, LocksBlockMutationsAcrossSubtrees) {
     EXPECT_TRUE(panel.DeleteObject(otherRoot.get()));
     EXPECT_EQ(scene.GetObjects().size(), 1u);
     EXPECT_FALSE(panel.DeleteObject(nullptr));
+}
+
+TEST(EditorContentBrowserTools, ClassifiesScansAndFiltersResourceDirectories) {
+    using namespace Engine;
+    EXPECT_EQ(ClassifyEditorResourcePath("hero.PNG"),
+              EditorResourceCategory::Texture);
+    EXPECT_EQ(ClassifyEditorResourcePath("sky.dds"),
+              EditorResourceCategory::Texture);
+    EXPECT_EQ(ClassifyEditorResourcePath("shader.FRAG"),
+              EditorResourceCategory::Shader);
+    EXPECT_EQ(ClassifyEditorResourcePath("step.wav"),
+              EditorResourceCategory::Audio);
+    EXPECT_EQ(ClassifyEditorResourcePath("mesh.glb"),
+              EditorResourceCategory::Model);
+    EXPECT_EQ(ClassifyEditorResourcePath("metal.mat"),
+              EditorResourceCategory::Material);
+    EXPECT_EQ(ClassifyEditorResourcePath("notes.txt"),
+              EditorResourceCategory::Unknown);
+    EXPECT_TRUE(IsEditorResourceExtension("a.mat"));
+    EXPECT_FALSE(IsEditorResourceExtension("a.txt"));
+    EXPECT_STREQ(EditorResourceCategoryName(EditorResourceCategory::Model),
+                 "Model");
+    EXPECT_STREQ(
+        EditorResourceCategoryDirectory(EditorResourceCategory::Audio),
+        "assets/audio");
+    EXPECT_STREQ(EditorResourceCategoryDirectory(EditorResourceCategory::Unknown),
+                 "");
+
+    std::error_code ec;
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path(ec) /
+        ("content_browser_tools_" + GUID::Generate().ToString());
+    ASSERT_FALSE(ec);
+    std::filesystem::create_directories(root, ec);
+    ASSERT_FALSE(ec);
+    {
+        std::ofstream(root / "hero.PNG", std::ios::binary) << "png";
+        std::ofstream(root / "sky.dds", std::ios::binary) << "dds";
+        std::ofstream(root / ".hidden.png", std::ios::binary) << "x";
+        std::ofstream(root / "notes.txt", std::ios::binary) << "txt";
+        std::ofstream(root / "metal.mat", std::ios::binary) << "mat";
+        std::filesystem::create_directories(root / "sub", ec);
+        ASSERT_FALSE(ec);
+        std::ofstream(root / "sub" / "nested.png", std::ios::binary) << "x";
+    }
+    const auto textures = ScanEditorResourceDirectory(
+        root.string(), EditorResourceCategory::Texture);
+    ASSERT_EQ(textures.size(), 2u);
+    EXPECT_EQ(std::filesystem::path(textures[0]).filename().string(),
+              "hero.PNG");
+    EXPECT_EQ(std::filesystem::path(textures[1]).filename().string(),
+              "sky.dds");
+    const auto materials = ScanEditorResourceDirectory(
+        root.string(), EditorResourceCategory::Material);
+    ASSERT_EQ(materials.size(), 1u);
+    EXPECT_EQ(std::filesystem::path(materials[0]).filename().string(),
+              "metal.mat");
+    EXPECT_TRUE(ScanEditorResourceDirectory(
+                    root.string(), EditorResourceCategory::Audio)
+                    .empty());
+    EXPECT_TRUE(ScanEditorResourceDirectory(
+                    (root / "missing").string(),
+                    EditorResourceCategory::Texture)
+                    .empty());
+    EXPECT_TRUE(ScanEditorResourceDirectory(
+                    root.string(), EditorResourceCategory::Unknown)
+                    .empty());
+
+    const auto filtered = FilterEditorResourcePaths(textures, "  HER ");
+    ASSERT_EQ(filtered.size(), 1u);
+    EXPECT_EQ(std::filesystem::path(filtered[0]).filename().string(),
+              "hero.PNG");
+    EXPECT_EQ(FilterEditorResourcePaths(textures, "").size(), 2u);
+    EXPECT_TRUE(FilterEditorResourcePaths(textures, "zzz").empty());
+    std::filesystem::remove_all(root, ec);
+    EXPECT_FALSE(ec);
 }
 
 } // namespace
