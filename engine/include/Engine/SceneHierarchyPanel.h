@@ -61,6 +61,19 @@ namespace Engine {
         /// </summary>
         void SetUndoStack(UndoStack* stack) { m_UndoStack = stack; }
 
+        /// Returns the primary selection plus unique multi-selection entries
+        /// that belong to the bound scene. Primary is always listed first.
+        std::vector<GameObject*> GetSelectedObjects() const;
+
+        /// Ctrl-click style toggle for a non-primary object. Primary selection
+        /// is left untouched; foreign/null objects are ignored.
+        void ToggleObjectSelection(GameObject* obj);
+
+        /// Outliner color tag (0 = none, 1..8 palette). Requires obj to belong
+        /// to the bound scene and a valid tag; invalid input fails closed.
+        bool SetObjectColorTag(GameObject* obj, uint32 colorTag);
+        uint32 GetObjectColorTag(const GameObject* obj) const;
+
         /// <summary>
         /// Duplicates @p obj and its full subtree through
         /// Scene::DuplicateEntity (preserving transform, supported contract
@@ -114,6 +127,7 @@ namespace Engine {
         bool Reparent(GameObject* child, GameObject* parent, int index);
         bool IsObjectOrAncestorLocked(const GameObject* obj) const;
         bool IsSubtreeLocked(const GameObject* obj) const;
+        bool IsObjectInScene(const GameObject* obj) const;
         std::shared_ptr<GameObject> KeepAlive(GameObject* obj) const;
 
         const char* GetEntityIcon(GameObject* obj) const;
@@ -132,8 +146,8 @@ namespace Engine {
         char m_RenameBuffer[256] = "";
         bool m_RenameFocusPending = false;
 
-        // ── 事件订阅句柄 ──
-        size_t m_SelectionEventId = 0;
+        // ── 事件订阅句柄（RAII：重复 Init 或析构时自动取消）──
+        SubscriptionHandle m_SelectionSubscription;
 
         Scene* m_Scene = nullptr;
         GameObject* m_Selected = nullptr;

@@ -12,6 +12,7 @@
 #include "Engine/Editor/EditorStatusBarTools.h"
 #include "Engine/Editor/EditorInspectorTools.h"
 #include "Engine/Editor/EditorConsoleTools.h"
+#include "Engine/Editor/EditorHierarchyTools.h"
 #include "Engine/ConsolePanel.h"
 #include "Engine/InspectorPanel.h"
 #include "Engine/Editor/ProfilerPanel.h"
@@ -4603,6 +4604,110 @@ TEST(ConsolePanel, TracksInputFocusVisibilityAndToggle) {
     panel.ToggleVisibility();
     EXPECT_TRUE(panel.IsVisible());
     EXPECT_TRUE(panel.IsCapturingInput());
+}
+
+TEST(EditorHierarchyTools, ColorTagPaletteValidation) {
+    using namespace Engine;
+    EXPECT_TRUE(IsValidEditorHierarchyColorTag(0));
+    EXPECT_TRUE(IsValidEditorHierarchyColorTag(kEditorHierarchyColorTagCount));
+    EXPECT_FALSE(IsValidEditorHierarchyColorTag(
+        kEditorHierarchyColorTagCount + 1));
+
+    EXPECT_STREQ(EditorHierarchyColorTagName(0), "None");
+    EXPECT_STREQ(EditorHierarchyColorTagName(1), "Red");
+    EXPECT_STREQ(EditorHierarchyColorTagName(8), "Pink");
+    EXPECT_STREQ(EditorHierarchyColorTagName(99), "None");
+
+    const EditorHierarchyColor none = EditorHierarchyColorTagColor(0);
+    EXPECT_EQ(none.a, 0u);
+    const EditorHierarchyColor invalid = EditorHierarchyColorTagColor(99);
+    EXPECT_EQ(invalid.a, 0u);
+    for (uint32 tag = 1; tag <= kEditorHierarchyColorTagCount; ++tag) {
+        const EditorHierarchyColor color =
+            EditorHierarchyColorTagColor(tag);
+        EXPECT_EQ(color.a, 255u);
+        EXPECT_NE(color.r, 0u);
+    }
+    EXPECT_EQ(EditorHierarchyColorTagColor(1).r, 224u);
+    EXPECT_EQ(EditorHierarchyColorTagColor(1).g, 79u);
+    EXPECT_EQ(EditorHierarchyColorTagColor(1).b, 79u);
+}
+
+TEST(SceneHierarchyPanel, ColorTagsUniqueSelectionAndInitSubscriptionLifetime) {
+    using namespace Engine;
+    Scene scene;
+    auto root = std::make_shared<GameObject>("Root");
+    auto child = std::make_shared<GameObject>("Child");
+    root->AddChild(child);
+    scene.AddObject(root);
+    Scene foreignScene;
+    auto foreign = std::make_shared<GameObject>("Foreign");
+    foreignScene.AddObject(foreign);
+
+    SceneHierarchyPanel panel(&scene);
+    EXPECT_FALSE(panel.SetObjectColorTag(nullptr, 1));
+    EXPECT_FALSE(panel.SetObjectColorTag(foreign.get(), 1));
+    EXPECT_FALSE(panel.SetObjectColorTag(root.get(), 9));
+    EXPECT_EQ(panel.GetObjectColorTag(nullptr), 0u);
+    EXPECT_EQ(panel.GetObjectColorTag(foreign.get()), 0u);
+    EXPECT_EQ(panel.GetObjectColorTag(root.get()), 0u);
+
+    EXPECT_TRUE(panel.SetObjectColorTag(root.get(), 1));
+    EXPECT_EQ(panel.GetObjectColorTag(root.get()), 1u);
+    EXPECT_TRUE(panel.SetObjectColorTag(root.get(), 8));
+    EXPECT_EQ(panel.GetObjectColorTag(root.get()), 8u);
+    EXPECT_TRUE(panel.SetObjectColorTag(root.get(), 0));
+    EXPECT_EQ(panel.GetObjectColorTag(root.get()), 0u);
+    EXPECT_TRUE(panel.SetObjectColorTag(child.get(), 5));
+    EXPECT_EQ(panel.GetObjectColorTag(child.get()), 5u);
+
+    panel.SetScene(&scene);
+    EXPECT_EQ(panel.GetObjectColorTag(child.get()), 0u);
+    panel.SetSelected(root.get());
+    ASSERT_EQ(panel.GetSelectedObjects().size(), 1u);
+    panel.ToggleObjectSelection(root.get());
+    EXPECT_EQ(panel.GetSelectedObjects().size(), 1u);
+    panel.ToggleObjectSelection(child.get());
+    panel.ToggleObjectSelection(foreign.get());
+    panel.ToggleObjectSelection(nullptr);
+    const auto selected = panel.GetSelectedObjects();
+    ASSERT_EQ(selected.size(), 2u);
+    EXPECT_EQ(selected[0], root.get());
+    EXPECT_EQ(selected[1], child.get());
+    panel.ToggleObjectSelection(child.get());
+    EXPECT_EQ(panel.GetSelectedObjects().size(), 1u);
+
+    EXPECT_TRUE(panel.SetObjectColorTag(child.get(), 4));
+    EXPECT_TRUE(panel.DeleteObject(child.get()));
+    EXPECT_EQ(panel.GetObjectColorTag(child.get()), 0u);
+
+    int selectionCalls = 0;
+    GameObject* lastSelected = nullptr;
+    panel.SetSelectionCallback([&](GameObject* obj) {
+        ++selectionCalls;
+        lastSelected = obj;
+    });
+    panel.Init();
+    panel.Init();
+    EventBus::Publish(EntitySelectedEvent{ root.get() });
+    EXPECT_EQ(selectionCalls, 1);
+    EXPECT_EQ(lastSelected, root.get());
+    EXPECT_EQ(panel.GetSelected(), root.get());
+
+    int temporaryCalls = 0;
+    {
+        SceneHierarchyPanel temporary(&scene);
+        temporary.SetSelectionCallback([&](GameObject*) {
+            ++temporaryCalls;
+        });
+        temporary.Init();
+        EventBus::Publish(EntitySelectedEvent{ root.get() });
+        EXPECT_EQ(temporaryCalls, 1);
+    }
+    const int callsAfterDestroy = temporaryCalls;
+    EventBus::Publish(EntitySelectedEvent{ root.get() });
+    EXPECT_EQ(temporaryCalls, callsAfterDestroy);
+    EXPECT_EQ(selectionCalls, 3);
 }
 
 } // namespace
