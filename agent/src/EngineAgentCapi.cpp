@@ -17,6 +17,7 @@ using engine_agent::AgentActionBudget;
 using engine_agent::AgentActionDescriptor;
 using engine_agent::AgentAuditRecord;
 using engine_agent::AgentComponentSchema;
+using engine_agent::AgentDiffSummary;
 using engine_agent::AgentSchemaField;
 using engine_agent::AgentSession;
 
@@ -702,4 +703,143 @@ ENGINE_AGENT_API int32_t EngineAgent_GetBranchInfo(
     } catch (...) {
         return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
     }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_ClearDiffSummary(
+    EngineAgentSessionHandle handle) {
+    AgentSession* session = FindSession(handle);
+    return GuardWithAudit(session, "clear_diff_summary",
+                          [](AgentSession* s) -> int32_t {
+                              s->ClearDiffSummary();
+                              return ENGINE_AGENT_OK;
+                          });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_GetDiffInfo(
+    EngineAgentSessionHandle handle, EngineAgentDiffInfo* out) {
+    if (!out) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        const AgentDiffSummary& diff = session->Diff();
+        std::memset(out, 0, sizeof(*out));
+        out->struct_size = static_cast<uint32_t>(sizeof(*out));
+        out->entity_count = static_cast<uint32_t>(diff.entities.size());
+        out->property_count = static_cast<uint32_t>(diff.properties.size());
+        out->log_count = static_cast<uint32_t>(diff.logs.size());
+        out->pass_count = static_cast<uint32_t>(diff.passes.size());
+        out->reserved = 0;
+        out->cpu_total_ms = diff.CpuTotalMs();
+        out->gpu_total_ms = diff.GpuTotalMs();
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_GetDiffEntityInfo(
+    EngineAgentSessionHandle handle, int32_t index,
+    EngineAgentEntityDiffInfo* out) {
+    if (!out) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        const AgentDiffSummary& diff = session->Diff();
+        if (index < 0 || static_cast<size_t>(index) >= diff.entities.size())
+            return ENGINE_AGENT_ERR_NOT_FOUND;
+        const auto& entry = diff.entities[static_cast<size_t>(index)];
+        std::memset(out, 0, sizeof(*out));
+        out->struct_size = static_cast<uint32_t>(sizeof(*out));
+        out->kind = static_cast<uint8_t>(entry.kind);
+        out->handle = entry.handle;
+        CopyFixedString(out->name, entry.name);
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_GetDiffPropertyInfo(
+    EngineAgentSessionHandle handle, int32_t index,
+    EngineAgentPropertyDiffInfo* out) {
+    if (!out) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        const AgentDiffSummary& diff = session->Diff();
+        if (index < 0 ||
+            static_cast<size_t>(index) >= diff.properties.size())
+            return ENGINE_AGENT_ERR_NOT_FOUND;
+        const auto& entry = diff.properties[static_cast<size_t>(index)];
+        std::memset(out, 0, sizeof(*out));
+        out->struct_size = static_cast<uint32_t>(sizeof(*out));
+        out->reserved = 0;
+        out->handle = entry.handle;
+        CopyFixedString(out->entity_name, entry.entityName);
+        CopyFixedString(out->property, entry.property);
+        CopyFixedString(out->before_value, entry.before);
+        CopyFixedString(out->after_value, entry.after);
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_GetDiffLogInfo(
+    EngineAgentSessionHandle handle, int32_t index,
+    EngineAgentLogDiffInfo* out) {
+    if (!out) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        const AgentDiffSummary& diff = session->Diff();
+        if (index < 0 || static_cast<size_t>(index) >= diff.logs.size())
+            return ENGINE_AGENT_ERR_NOT_FOUND;
+        const auto& entry = diff.logs[static_cast<size_t>(index)];
+        std::memset(out, 0, sizeof(*out));
+        out->struct_size = static_cast<uint32_t>(sizeof(*out));
+        out->level = entry.level;
+        out->sequence = entry.sequence;
+        CopyFixedString(out->category, entry.category);
+        CopyFixedString(out->message, entry.message);
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_GetDiffPassTimingInfo(
+    EngineAgentSessionHandle handle, int32_t index,
+    EngineAgentPassTimingInfo* out) {
+    if (!out) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        const AgentDiffSummary& diff = session->Diff();
+        if (index < 0 || static_cast<size_t>(index) >= diff.passes.size())
+            return ENGINE_AGENT_ERR_NOT_FOUND;
+        const auto& entry = diff.passes[static_cast<size_t>(index)];
+        std::memset(out, 0, sizeof(*out));
+        out->struct_size = static_cast<uint32_t>(sizeof(*out));
+        out->is_gpu = entry.kind == engine_agent::AgentPassKind::Gpu ? 1u : 0u;
+        out->milliseconds = entry.milliseconds;
+        CopyFixedString(out->pass_name, entry.passName);
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_RecordPassTiming(
+    EngineAgentSessionHandle handle, const char* pass_name, int32_t is_gpu,
+    double milliseconds) {
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    return GuardWithAudit(session, "record_pass_timing",
+                          [pass_name, is_gpu, milliseconds](AgentSession* s) -> int32_t {
+                              if (is_gpu != 0 && is_gpu != 1)
+                                  return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+                              return s->RecordPassTiming(
+                                  pass_name, is_gpu == 1, milliseconds);
+                          });
 }

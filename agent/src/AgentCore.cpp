@@ -1,5 +1,7 @@
 #include "AgentCore.h"
 
+#include "Engine/Core/Log.h"
+#include "Engine/Core/LogRing.h"
 #include "Engine/Editor/UndoSystem.h"
 
 #include <memory>
@@ -183,8 +185,52 @@ int32_t AgentSession::StepFrames(uint32_t frames) {
         return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
     if (!stepper.AdvanceFrames(frames))
         return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    CaptureLogRingWarnings();
     m_Branch.NoteModification();
     return ENGINE_AGENT_OK;
+}
+
+int32_t AgentSession::RecordPassTiming(const char* passName, bool gpu,
+                                       double milliseconds) {
+    if (!HasAgentPermission(m_PermissionMask,
+                            ENGINE_AGENT_PERMISSION_RUNTIME_PLAY)) {
+        return ENGINE_AGENT_ERR_PERMISSION_DENIED;
+    }
+    if (m_Preemption.IsPreempted()) return ENGINE_AGENT_ERR_PREEMPTED;
+    if (!passName || passName[0] == '\0')
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentDiffSummary& diff = m_Branch.Working().diff;
+    if (!AddAgentPassTiming(diff, passName,
+                            gpu ? AgentPassKind::Gpu : AgentPassKind::Cpu,
+                            milliseconds)) {
+        return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    }
+    return ENGINE_AGENT_OK;
+}
+
+void AgentSession::CaptureLogRingWarnings() {
+    std::shared_ptr<Engine::LogRing> ring = Engine::Log::GetLogRing();
+    if (!ring) return;
+    AgentBranchableState& state = m_Branch.Working();
+    Engine::EngineLogRecord records[Engine::kLogPollBatch];
+    for (int batch = 0; batch < 4; ++batch) {
+        Engine::LogRing::PollStats stats{};
+        const size_t count = ring->Poll(state.lastLogSequence, records,
+                                        Engine::kLogPollBatch, stats);
+        if (count == 0) break;
+        for (size_t i = 0; i < count; ++i) {
+            const Engine::EngineLogRecord& record = records[i];
+            if (record.sequence > state.lastLogSequence)
+                state.lastLogSequence = record.sequence;
+            if (!IsAgentLogSeverityCaptured(record.level)) continue;
+            const std::string category(record.category,
+                                       record.categoryLength);
+            const std::string message(record.message, record.messageLength);
+            (void)AddAgentLogDiff(state.diff, record.level, record.sequence,
+                                  category, message);
+        }
+        if (count < Engine::kLogPollBatch) break;
+    }
 }
 
 int32_t AgentSession::ForkBranch() {
@@ -255,6 +301,8 @@ int32_t AgentSession::CreateEntity(const char* name, uint64_t& outRaw) {
         state.entityNames.erase(raw);
         return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
     }
+    (void)AddAgentEntityDiff(state.diff, raw, state.entityNames[raw],
+                             AgentEntityChangeKind::Created);
     m_Branch.NoteModification();
     outRaw = raw;
     return ENGINE_AGENT_OK;
@@ -273,11 +321,16 @@ int32_t AgentSession::DestroyEntity(uint64_t raw) {
     const bool budgeted = m_Budget.IsTransactionActive();
     if (budgeted && !m_Budget.CanModifyEntities(1))
         return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    const auto nameIt = state.entityNames.find(raw);
+    const std::string destroyedName =
+        nameIt != state.entityNames.end() ? nameIt->second : std::string();
     if (!state.entityHandles.Release(raw)) {
         return ENGINE_AGENT_ERR_INVALID_HANDLE;
     }
     state.entityNames.erase(raw);
     if (budgeted) (void)m_Budget.RecordModifiedEntities(1);
+    (void)AddAgentEntityDiff(state.diff, raw, destroyedName,
+                             AgentEntityChangeKind::Destroyed);
     m_Branch.NoteModification();
     return ENGINE_AGENT_OK;
 }

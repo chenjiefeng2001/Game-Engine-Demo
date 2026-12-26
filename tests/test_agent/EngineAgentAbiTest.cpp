@@ -5,6 +5,7 @@
 #include "engine_agent/AgentSchema.h"
 #include "engine_agent/AgentDeterministicStep.h"
 #include "engine_agent/AgentBranchSandbox.h"
+#include "engine_agent/AgentDiffSummary.h"
 #include "engine_agent/capi.h"
 #include "Engine/Editor/UndoSystem.h"
 
@@ -110,10 +111,42 @@ static_assert(offsetof(EngineAgentBranchInfo, depth) == 4);
 static_assert(offsetof(EngineAgentBranchInfo, max_depth) == 8);
 static_assert(offsetof(EngineAgentBranchInfo, reserved) == 12);
 static_assert(offsetof(EngineAgentBranchInfo, modifications) == 16);
+static_assert(sizeof(EngineAgentDiffInfo) == 40, "frozen ABI layout");
+static_assert(offsetof(EngineAgentDiffInfo, struct_size) == 0);
+static_assert(offsetof(EngineAgentDiffInfo, entity_count) == 4);
+static_assert(offsetof(EngineAgentDiffInfo, property_count) == 8);
+static_assert(offsetof(EngineAgentDiffInfo, log_count) == 12);
+static_assert(offsetof(EngineAgentDiffInfo, pass_count) == 16);
+static_assert(offsetof(EngineAgentDiffInfo, reserved) == 20);
+static_assert(offsetof(EngineAgentDiffInfo, cpu_total_ms) == 24);
+static_assert(offsetof(EngineAgentDiffInfo, gpu_total_ms) == 32);
+static_assert(sizeof(EngineAgentEntityDiffInfo) == 80, "frozen ABI layout");
+static_assert(offsetof(EngineAgentEntityDiffInfo, struct_size) == 0);
+static_assert(offsetof(EngineAgentEntityDiffInfo, kind) == 4);
+static_assert(offsetof(EngineAgentEntityDiffInfo, handle) == 8);
+static_assert(offsetof(EngineAgentEntityDiffInfo, name) == 16);
+static_assert(sizeof(EngineAgentPropertyDiffInfo) == 400, "frozen ABI layout");
+static_assert(offsetof(EngineAgentPropertyDiffInfo, struct_size) == 0);
+static_assert(offsetof(EngineAgentPropertyDiffInfo, handle) == 8);
+static_assert(offsetof(EngineAgentPropertyDiffInfo, entity_name) == 16);
+static_assert(offsetof(EngineAgentPropertyDiffInfo, property) == 80);
+static_assert(offsetof(EngineAgentPropertyDiffInfo, before_value) == 144);
+static_assert(offsetof(EngineAgentPropertyDiffInfo, after_value) == 272);
+static_assert(sizeof(EngineAgentLogDiffInfo) == 336, "frozen ABI layout");
+static_assert(offsetof(EngineAgentLogDiffInfo, struct_size) == 0);
+static_assert(offsetof(EngineAgentLogDiffInfo, level) == 4);
+static_assert(offsetof(EngineAgentLogDiffInfo, sequence) == 8);
+static_assert(offsetof(EngineAgentLogDiffInfo, category) == 16);
+static_assert(offsetof(EngineAgentLogDiffInfo, message) == 80);
+static_assert(sizeof(EngineAgentPassTimingInfo) == 80, "frozen ABI layout");
+static_assert(offsetof(EngineAgentPassTimingInfo, struct_size) == 0);
+static_assert(offsetof(EngineAgentPassTimingInfo, is_gpu) == 4);
+static_assert(offsetof(EngineAgentPassTimingInfo, milliseconds) == 8);
+static_assert(offsetof(EngineAgentPassTimingInfo, pass_name) == 16);
 
 TEST(EngineAgentAbi, VersionLayoutAndCreateDescFailClosed) {
     EXPECT_EQ(EngineAgent_GetAbiVersion(), ENGINE_AGENT_ABI_VERSION);
-    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 4);
+    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 5);
     EXPECT_EQ(engine_agent_c_abi_error_info_size(), 336);
     EXPECT_EQ(engine_agent_c_abi_create_desc_size(), 80);
     EXPECT_EQ(engine_agent_c_abi_entity_handle_size(), 8);
@@ -1265,6 +1298,224 @@ TEST(EngineAgentCapi, BranchSandboxCommitSingleUndoAndRollback) {
     // 会话销毁后撤销栈中的命令为安全空操作。
     ASSERT_TRUE(Engine::UndoManager::Get().GetGlobalStack().Undo());
     ASSERT_TRUE(Engine::UndoManager::Get().GetGlobalStack().Redo());
+    Engine::UndoManager::Get().GetGlobalStack().Clear();
+}
+
+TEST(EngineAgentDiffSummary, AccumulatesAndRejectsInvalidEntries) {
+    AgentDiffSummary summary;
+    EXPECT_TRUE(summary.Empty());
+    EXPECT_EQ(summary.ChangeCount(), 0u);
+    EXPECT_DOUBLE_EQ(summary.CpuTotalMs(), 0.0);
+    EXPECT_DOUBLE_EQ(summary.GpuTotalMs(), 0.0);
+
+    EXPECT_FALSE(AddAgentEntityDiff(summary, 0, "x",
+                                    AgentEntityChangeKind::Created));
+    EXPECT_FALSE(AddAgentEntityDiff(summary, 1, std::string(64, 'n'),
+                                    AgentEntityChangeKind::Created));
+    EXPECT_FALSE(AddAgentEntityDiff(
+        summary, 1, "x", static_cast<AgentEntityChangeKind>(99)));
+    EXPECT_TRUE(AddAgentEntityDiff(summary, 1, "Alpha",
+                                   AgentEntityChangeKind::Created));
+    EXPECT_TRUE(AddAgentEntityDiff(summary, 1, "Alpha",
+                                   AgentEntityChangeKind::Destroyed));
+    EXPECT_EQ(summary.entities.size(), 2u);
+    EXPECT_FALSE(summary.Empty());
+
+    EXPECT_FALSE(AddAgentPropertyDiff(summary, 0, "Alpha", "position", "a",
+                                      "b"));
+    EXPECT_FALSE(AddAgentPropertyDiff(summary, 1, "Alpha", "", "a", "b"));
+    EXPECT_FALSE(AddAgentPropertyDiff(summary, 1, "Alpha", "position", "a",
+                                      "a"));
+    EXPECT_FALSE(AddAgentPropertyDiff(summary, 1, "Alpha",
+                                      std::string(64, 'p'), "a", "b"));
+    EXPECT_FALSE(AddAgentPropertyDiff(summary, 1, "Alpha", "position",
+                                      std::string(128, 'a'), "b"));
+    EXPECT_TRUE(AddAgentPropertyDiff(summary, 1, "Alpha", "position", "0",
+                                     "1"));
+    ASSERT_EQ(summary.properties.size(), 1u);
+    EXPECT_EQ(summary.properties[0].property, "position");
+
+    EXPECT_FALSE(AddAgentLogDiff(summary, 2, 1, "Cat", "info ignored"));
+    EXPECT_FALSE(AddAgentLogDiff(summary, 6, 1, "Cat", "level out of range"));
+    EXPECT_FALSE(AddAgentLogDiff(summary, 3, 1, "Cat", ""));
+    EXPECT_FALSE(AddAgentLogDiff(summary, 3, 1, std::string(64, 'c'), "msg"));
+    EXPECT_TRUE(AddAgentLogDiff(summary, 3, 7, "Editor", "warning message"));
+    EXPECT_TRUE(AddAgentLogDiff(summary, 4, 8, "Editor", "error message"));
+    ASSERT_EQ(summary.logs.size(), 2u);
+    EXPECT_EQ(summary.logs[0].level, 3u);
+    EXPECT_EQ(summary.logs[1].sequence, 8u);
+
+    EXPECT_FALSE(AddAgentPassTiming(summary, "", AgentPassKind::Cpu, 1.0));
+    EXPECT_FALSE(AddAgentPassTiming(summary, std::string(64, 'p'),
+                                    AgentPassKind::Cpu, 1.0));
+    EXPECT_FALSE(AddAgentPassTiming(
+        summary, "Tick", AgentPassKind::Cpu,
+        std::numeric_limits<double>::quiet_NaN()));
+    EXPECT_FALSE(AddAgentPassTiming(summary, "Tick", AgentPassKind::Cpu, -1.0));
+    EXPECT_TRUE(AddAgentPassTiming(summary, "Simulation", AgentPassKind::Cpu,
+                                   2.5));
+    EXPECT_TRUE(AddAgentPassTiming(summary, "MainPass", AgentPassKind::Gpu,
+                                   4.25));
+    EXPECT_DOUBLE_EQ(summary.CpuTotalMs(), 2.5);
+    EXPECT_DOUBLE_EQ(summary.GpuTotalMs(), 4.25);
+    EXPECT_EQ(summary.ChangeCount(), 7u);
+}
+
+TEST(EngineAgentCapi, DiffSummaryTracksMutationsPassTimingAndBranchRollback) {
+    Engine::UndoManager::Get().GetGlobalStack().Clear();
+    EngineAgentCreateDesc desc{};
+    ASSERT_EQ(EngineAgent_InitCreateDesc(&desc), ENGINE_AGENT_OK);
+    desc.permission_mask |= ENGINE_AGENT_PERMISSION_RUNTIME_PLAY;
+    EngineAgentSessionHandle session = EngineAgent_Create(&desc);
+    ASSERT_NE(session, nullptr);
+
+    EngineAgentDiffInfo info{};
+    ASSERT_EQ(EngineAgent_GetDiffInfo(session, &info), ENGINE_AGENT_OK);
+    EXPECT_EQ(info.struct_size, sizeof(EngineAgentDiffInfo));
+    EXPECT_EQ(info.entity_count, 0u);
+    EXPECT_EQ(info.property_count, 0u);
+    EXPECT_EQ(info.log_count, 0u);
+    EXPECT_EQ(info.pass_count, 0u);
+    EXPECT_DOUBLE_EQ(info.cpu_total_ms, 0.0);
+    EXPECT_DOUBLE_EQ(info.gpu_total_ms, 0.0);
+    EXPECT_EQ(EngineAgent_GetDiffInfo(session, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    const EngineAgentEntityHandle alpha =
+        EngineAgent_CreateEntity(session, "Alpha");
+    ASSERT_NE(alpha.value, 0u);
+    ASSERT_EQ(EngineAgent_GetDiffInfo(session, &info), ENGINE_AGENT_OK);
+    EXPECT_EQ(info.entity_count, 1u);
+    EngineAgentEntityDiffInfo entityDiff{};
+    ASSERT_EQ(EngineAgent_GetDiffEntityInfo(session, 0, &entityDiff),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(entityDiff.struct_size, sizeof(EngineAgentEntityDiffInfo));
+    EXPECT_EQ(entityDiff.kind,
+              static_cast<uint8_t>(AgentEntityChangeKind::Created));
+    EXPECT_EQ(entityDiff.handle, alpha.value);
+    EXPECT_STREQ(entityDiff.name, "Alpha");
+    EXPECT_EQ(EngineAgent_GetDiffEntityInfo(session, 1, &entityDiff),
+              ENGINE_AGENT_ERR_NOT_FOUND);
+    EXPECT_EQ(EngineAgent_GetDiffEntityInfo(session, -1, &entityDiff),
+              ENGINE_AGENT_ERR_NOT_FOUND);
+    EXPECT_EQ(EngineAgent_GetDiffEntityInfo(session, 0, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_GetDiffPropertyInfo(session, 0, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_GetDiffLogInfo(session, 0, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_GetDiffPassTimingInfo(session, 0, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    ASSERT_EQ(EngineAgent_ClearDiffSummary(session), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetDiffInfo(session, &info), ENGINE_AGENT_OK);
+    EXPECT_EQ(info.entity_count, 0u);
+
+    ASSERT_EQ(EngineAgent_DestroyEntity(session, alpha), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetDiffInfo(session, &info), ENGINE_AGENT_OK);
+    EXPECT_EQ(info.entity_count, 1u);
+    ASSERT_EQ(EngineAgent_GetDiffEntityInfo(session, 0, &entityDiff),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(entityDiff.kind,
+              static_cast<uint8_t>(AgentEntityChangeKind::Destroyed));
+    EXPECT_EQ(entityDiff.handle, alpha.value);
+    EXPECT_STREQ(entityDiff.name, "Alpha");
+    ASSERT_EQ(EngineAgent_ClearDiffSummary(session), ENGINE_AGENT_OK);
+
+    // Pass timing：CPU/GPU 分开累计，非法参数失败关闭。
+    EXPECT_EQ(EngineAgent_RecordPassTiming(session, "Sim", 0, 2.5),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_RecordPassTiming(session, "Main", 1, 3.75),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_RecordPassTiming(session, nullptr, 0, 1.0),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_RecordPassTiming(session, "", 0, 1.0),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_RecordPassTiming(session, "Bad", 2, 1.0),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_RecordPassTiming(
+                  session, "Bad", 0,
+                  std::numeric_limits<double>::quiet_NaN()),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_RecordPassTiming(session, "Bad", 0, -1.0),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_GetDiffInfo(session, &info), ENGINE_AGENT_OK);
+    EXPECT_EQ(info.pass_count, 2u);
+    EXPECT_DOUBLE_EQ(info.cpu_total_ms, 2.5);
+    EXPECT_DOUBLE_EQ(info.gpu_total_ms, 3.75);
+    EngineAgentPassTimingInfo passInfo{};
+    ASSERT_EQ(EngineAgent_GetDiffPassTimingInfo(session, 0, &passInfo),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(passInfo.struct_size, sizeof(EngineAgentPassTimingInfo));
+    EXPECT_EQ(passInfo.is_gpu, 0u);
+    EXPECT_STREQ(passInfo.pass_name, "Sim");
+    EXPECT_DOUBLE_EQ(passInfo.milliseconds, 2.5);
+    ASSERT_EQ(EngineAgent_GetDiffPassTimingInfo(session, 1, &passInfo),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(passInfo.is_gpu, 1u);
+    EXPECT_STREQ(passInfo.pass_name, "Main");
+    EXPECT_DOUBLE_EQ(passInfo.milliseconds, 3.75);
+    EXPECT_EQ(EngineAgent_GetDiffPassTimingInfo(session, 2, &passInfo),
+              ENGINE_AGENT_ERR_NOT_FOUND);
+    ASSERT_EQ(EngineAgent_ClearDiffSummary(session), ENGINE_AGENT_OK);
+
+    // 分支回滚恢复 Diff 快照；分支提交保留 Diff 且 Undo/Redo 一起往返。
+    ASSERT_EQ(EngineAgent_ForkBranch(session), ENGINE_AGENT_OK);
+    const EngineAgentEntityHandle beta =
+        EngineAgent_CreateEntity(session, "Beta");
+    ASSERT_NE(beta.value, 0u);
+    ASSERT_EQ(EngineAgent_RecordPassTiming(session, "Tick", 0, 0.5),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetDiffInfo(session, &info), ENGINE_AGENT_OK);
+    EXPECT_EQ(info.entity_count, 1u);
+    EXPECT_EQ(info.pass_count, 1u);
+    ASSERT_EQ(EngineAgent_RollbackBranch(session), ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_IsEntityHandleValid(session, beta), 0);
+    ASSERT_EQ(EngineAgent_GetDiffInfo(session, &info), ENGINE_AGENT_OK);
+    EXPECT_EQ(info.entity_count, 0u);
+    EXPECT_EQ(info.pass_count, 0u);
+
+    ASSERT_EQ(EngineAgent_ForkBranch(session), ENGINE_AGENT_OK);
+    const EngineAgentEntityHandle gamma =
+        EngineAgent_CreateEntity(session, "Gamma");
+    ASSERT_NE(gamma.value, 0u);
+    ASSERT_EQ(EngineAgent_RecordPassTiming(session, "Sim", 0, 1.25),
+              ENGINE_AGENT_OK);
+    const size_t undoBefore = Engine::UndoManager::Get()
+                                  .GetGlobalStack()
+                                  .GetUndoCount();
+    ASSERT_EQ(EngineAgent_CommitBranch(session), ENGINE_AGENT_OK);
+    EXPECT_EQ(Engine::UndoManager::Get().GetGlobalStack().GetUndoCount(),
+              undoBefore + 1);
+    ASSERT_EQ(EngineAgent_GetDiffInfo(session, &info), ENGINE_AGENT_OK);
+    EXPECT_EQ(info.entity_count, 1u);
+    EXPECT_EQ(info.pass_count, 1u);
+    EXPECT_DOUBLE_EQ(info.cpu_total_ms, 1.25);
+    EXPECT_EQ(EngineAgent_IsEntityHandleValid(session, gamma), 1);
+
+    ASSERT_TRUE(Engine::UndoManager::Get().GetGlobalStack().Undo());
+    EXPECT_EQ(EngineAgent_IsEntityHandleValid(session, gamma), 0);
+    ASSERT_EQ(EngineAgent_GetDiffInfo(session, &info), ENGINE_AGENT_OK);
+    EXPECT_EQ(info.entity_count, 0u);
+    EXPECT_EQ(info.pass_count, 0u);
+    ASSERT_TRUE(Engine::UndoManager::Get().GetGlobalStack().Redo());
+    EXPECT_EQ(EngineAgent_IsEntityHandleValid(session, gamma), 1);
+    ASSERT_EQ(EngineAgent_GetDiffInfo(session, &info), ENGINE_AGENT_OK);
+    EXPECT_EQ(info.entity_count, 1u);
+    EXPECT_EQ(info.pass_count, 1u);
+    EXPECT_DOUBLE_EQ(info.cpu_total_ms, 1.25);
+
+    EngineAgent_Destroy(session);
+    EXPECT_EQ(EngineAgent_GetDiffInfo(session, &info),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_ClearDiffSummary(session),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_RecordPassTiming(session, "Sim", 0, 1.0),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_GetDiffEntityInfo(session, 0, &entityDiff),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_GetDiffPassTimingInfo(session, 0, &passInfo),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
     Engine::UndoManager::Get().GetGlobalStack().Clear();
 }
 

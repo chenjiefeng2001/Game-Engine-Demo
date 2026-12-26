@@ -31,7 +31,7 @@
 #endif
 
 #define ENGINE_AGENT_ABI_VERSION_MAJOR 1
-#define ENGINE_AGENT_ABI_VERSION_MINOR 4
+#define ENGINE_AGENT_ABI_VERSION_MINOR 5
 #define ENGINE_AGENT_ABI_VERSION \
     ((ENGINE_AGENT_ABI_VERSION_MAJOR << 16) | ENGINE_AGENT_ABI_VERSION_MINOR)
 
@@ -188,6 +188,50 @@ typedef struct EngineAgentBranchInfo {
     uint64_t modifications;
 } EngineAgentBranchInfo;
 
+typedef struct EngineAgentDiffInfo {
+    uint32_t struct_size;
+    uint32_t entity_count;
+    uint32_t property_count;
+    uint32_t log_count;
+    uint32_t pass_count;
+    uint32_t reserved;
+    double cpu_total_ms;
+    double gpu_total_ms;
+} EngineAgentDiffInfo;
+
+typedef struct EngineAgentEntityDiffInfo {
+    uint32_t struct_size;
+    uint8_t kind;
+    uint8_t reserved[3];
+    uint64_t handle;
+    char name[ENGINE_AGENT_SCHEMA_NAME_CAP];
+} EngineAgentEntityDiffInfo;
+
+typedef struct EngineAgentPropertyDiffInfo {
+    uint32_t struct_size;
+    uint32_t reserved;
+    uint64_t handle;
+    char entity_name[ENGINE_AGENT_SCHEMA_NAME_CAP];
+    char property[ENGINE_AGENT_SCHEMA_NAME_CAP];
+    char before_value[ENGINE_AGENT_PRECONDITION_CAP];
+    char after_value[ENGINE_AGENT_PRECONDITION_CAP];
+} EngineAgentPropertyDiffInfo;
+
+typedef struct EngineAgentLogDiffInfo {
+    uint32_t struct_size;
+    uint32_t level;
+    uint64_t sequence;
+    char category[ENGINE_AGENT_SCHEMA_NAME_CAP];
+    char message[ENGINE_AGENT_DESCRIPTION_CAP];
+} EngineAgentLogDiffInfo;
+
+typedef struct EngineAgentPassTimingInfo {
+    uint32_t struct_size;
+    uint32_t is_gpu;
+    double milliseconds;
+    char pass_name[ENGINE_AGENT_SCHEMA_NAME_CAP];
+} EngineAgentPassTimingInfo;
+
 /* ── 生命周期与自省 ────────────────────────────────────────────── */
 
 ENGINE_AGENT_API int32_t EngineAgent_GetAbiVersion(void);
@@ -319,3 +363,26 @@ ENGINE_AGENT_API int32_t EngineAgent_RollbackBranch(
     EngineAgentSessionHandle session);
 ENGINE_AGENT_API int32_t EngineAgent_GetBranchInfo(
     EngineAgentSessionHandle session, EngineAgentBranchInfo* out);
+
+/* ── 变更 Diff / 诊断聚合（9.445） ─────────────────────────────── */
+
+ENGINE_AGENT_API int32_t EngineAgent_ClearDiffSummary(
+    EngineAgentSessionHandle session);
+ENGINE_AGENT_API int32_t EngineAgent_GetDiffInfo(
+    EngineAgentSessionHandle session, EngineAgentDiffInfo* out);
+ENGINE_AGENT_API int32_t EngineAgent_GetDiffEntityInfo(
+    EngineAgentSessionHandle session, int32_t index,
+    EngineAgentEntityDiffInfo* out);
+ENGINE_AGENT_API int32_t EngineAgent_GetDiffPropertyInfo(
+    EngineAgentSessionHandle session, int32_t index,
+    EngineAgentPropertyDiffInfo* out);
+ENGINE_AGENT_API int32_t EngineAgent_GetDiffLogInfo(
+    EngineAgentSessionHandle session, int32_t index,
+    EngineAgentLogDiffInfo* out);
+ENGINE_AGENT_API int32_t EngineAgent_GetDiffPassTimingInfo(
+    EngineAgentSessionHandle session, int32_t index,
+    EngineAgentPassTimingInfo* out);
+/** 记录 CPU/GPU pass 耗时（is_gpu 必须为 0 或 1；ms 有限且非负）。 */
+ENGINE_AGENT_API int32_t EngineAgent_RecordPassTiming(
+    EngineAgentSessionHandle session, const char* pass_name, int32_t is_gpu,
+    double milliseconds);

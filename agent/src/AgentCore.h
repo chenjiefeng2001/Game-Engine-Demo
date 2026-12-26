@@ -10,6 +10,7 @@
 #include "engine_agent/AgentSchema.h"
 #include "engine_agent/AgentDeterministicStep.h"
 #include "engine_agent/AgentBranchSandbox.h"
+#include "engine_agent/AgentDiffSummary.h"
 #include "Engine/Core/Content/ProjectPaths.h"
 
 #include <cstdint>
@@ -45,6 +46,8 @@ struct AgentBranchableState {
     std::unordered_map<uint64_t, std::string> entityNames;
     uint64_t nextEntitySerial = 1;
     AgentDeterministicStepController stepper;
+    AgentDiffSummary diff;
+    uint64_t lastLogSequence = 0;
 };
 
 class AgentSession {
@@ -97,6 +100,12 @@ public:
     const AgentSpeculativeBranchSandbox<AgentBranchableState>& Branch() const {
         return m_Branch;
     }
+
+    const AgentDiffSummary& Diff() const { return m_Branch.Working().diff; }
+    void ClearDiffSummary() { m_Branch.Working().diff = AgentDiffSummary{}; }
+    int32_t RecordPassTiming(const char* passName, bool gpu,
+                             double milliseconds);
+    void CaptureLogRingWarnings();
 
     int32_t CreateEntity(const char* name, uint64_t& outRaw);
     int32_t DestroyEntity(uint64_t raw);
