@@ -608,6 +608,274 @@ def test_spatial_and_health_oracle_bindings():
     assert excinfo.value.code == ea.ERR_INVALID_ARGUMENT
 
 
+def test_domain_adapter_bindings():
+    quad_positions = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+    quad_indices = [0, 1, 2, 2, 3, 0]
+
+    # UV adapter
+    uv = ea.UvAdapter(quad_positions, quad_indices)
+    assert uv.vertex_count == 4 and uv.triangle_count == 2
+    before = uv.analyze()
+    assert before["degenerate_faces"] == 2
+    with pytest.raises(ea.EngineAgentError):
+        uv.repair("planar_x", 0.01)  # XY plane collapses on X
+    after = uv.repair("planar_z", 0.01)
+    assert after["degenerate_faces"] == 0
+    assert after["overlapping_faces"] == 0
+    assert after["max_area_distortion"] <= 1.0
+    assert after["max_angle_distortion_degrees"] == 0.0
+    assert len(uv.uvs()) == 4
+    uv.pin([0, 3])
+    with pytest.raises(ea.EngineAgentError):
+        uv.unwrap("planar_z")
+    with pytest.raises(ea.EngineAgentError):
+        uv.pack(0.01)
+    uv.clear_pins()
+    uv.write_to_mesh(0)
+    exported = uv.export_mesh()
+    assert len(exported["positions"]) == 4
+    assert len(exported["indices"]) == 6
+    assert exported["uvs"][0] == pytest.approx(uv.uvs()[0])
+    with pytest.raises(ea.EngineAgentError):
+        uv.write_to_mesh(3)
+    with pytest.raises(ea.EngineAgentError):
+        uv.unwrap("unknown_projection")
+    with pytest.raises(ea.EngineAgentError):
+        ea.UvAdapter(quad_positions, [0, 1, 99])
+    assert uv.pack(0.01, True) is None
+
+    # Material graph adapter
+    material = ea.MaterialGraphAdapter()
+    empty_compile = material.compile()
+    assert empty_compile["ok"] is False
+    assert any(
+        issue["code"] == "compile.output.missing" and
+        issue["severity"] == 1
+        for issue in empty_compile["issues"]
+    )
+    repaired = material.auto_repair_compile()
+    assert repaired["ok"] is True and len(repaired["repaired_node_ids"]) == 1
+    assert material.node_count == 1
+    output_id = material.nodes()[0]["id"]
+    color_id = material.add_node("Color", -200, 0, "Tint")
+    with pytest.raises(ea.EngineAgentError):
+        material.add_node("NoSuchKind", 0, 0)
+    with pytest.raises(ea.EngineAgentError):
+        material.add_node("Output", 10, 10)
+    link_id = material.add_link(color_id, 0, output_id, 0)
+    assert material.link_count == 1
+    material.set_node_values(color_id, [0.0, 1.0, 0.0, 1.0])
+    compiled = material.compile()
+    assert compiled["ok"] is True and "MaterialGraphSurface" in compiled["glsl"]
+    preview = material.render_preview(32, 32)
+    assert preview["width"] == 32 and preview["height"] == 32
+    assert len(preview["rgba"]) == 32 * 32 * 4
+    with pytest.raises(ea.EngineAgentError):
+        material.set_node_values(color_id, [1, 2, 3])
+    with pytest.raises(ea.EngineAgentError):
+        material.set_node_values(color_id, [float("nan"), 0, 0, 1])
+    assert material.nodes()[1]["kind"] == "Color"
+    material.remove_link(link_id)
+    material.remove_node(color_id)
+    assert material.link_count == 0 and material.node_count == 1
+
+    # Animation adapter
+    anim = ea.AnimationAdapter()
+    pos_track = anim.add_track("Position", "vec3")
+    anim.set_track_target(pos_track, "Hero", "position")
+    anim.add_keyframe(pos_track, 0.0, [0, 0, 0])
+    anim.add_keyframe(pos_track, 1.0, [2, 0, 0])
+    anim.add_keyframe(pos_track, 2.0, [4, 0, 0])
+    assert anim.track_count == 1 and anim.duration == 2.0
+    assert anim.sample_track(pos_track, 0.5) == pytest.approx(
+        (1.0, 0.0, 0.0, 0.0)
+    )
+    pose = anim.sample_pose("Hero", 0.5)
+    assert pose["has_position"] and pose["position"] == pytest.approx(
+        (1.0, 0.0, 0.0)
+    )
+    assert not pose["has_rotation"]
+    with pytest.raises(ea.EngineAgentError):
+        anim.sample_pose("Missing", 0.5)
+    anim.set_track_interpolation(pos_track, "step")
+    assert anim.sample_pose("Hero", 0.75)["position"] == pytest.approx(
+        (0.0, 0.0, 0.0)
+    )
+    anim.set_track_interpolation(pos_track, "linear")
+    anim.retime(2.0, 0.0)
+    assert anim.duration == 4.0
+    assert anim.sample_track(pos_track, 2.0)[0] == pytest.approx(2.0)
+    remaining = anim.reduce_track_keys(pos_track, 0.1)
+    assert remaining == 2
+    anim.retime(0.5, 0.0)
+    assert anim.duration == 2.0
+    float_track = anim.add_track("Curve", "float")
+    anim.set_track_target(float_track, "Hero", "custom")
+    anim.add_keyframe(float_track, 0.0, [0.0])
+    anim.add_keyframe(float_track, 0.26, [26.0])
+    anim.add_keyframe(float_track, 2.0, [100.0])
+    anim.quantize_track(float_track, 0.5)
+    assert anim.sample_track(float_track, 0.5)[0] == pytest.approx(26.0)
+    anim.set_loop_mode("loop")
+    with pytest.raises(ea.EngineAgentError):
+        anim.add_keyframe(9999, 0.0, [0.0])
+    with pytest.raises(ea.EngineAgentError):
+        anim.add_keyframe(pos_track, -1.0, [0.0])
+    with pytest.raises(ea.EngineAgentError):
+        anim.add_keyframe(pos_track, 1.0, [float("inf"), 0.0])
+    with pytest.raises(ea.EngineAgentError):
+        anim.set_loop_mode("bounce")
+    anim.remove_keyframe(pos_track, 1)
+    with pytest.raises(ea.EngineAgentError):
+        anim.remove_keyframe(pos_track, 9999)
+    anim.remove_track(float_track)
+    assert anim.track_count == 1
+
+    # Rig adapter
+    rig = ea.RigAdapter()
+    root = rig.add_bone("Root", 0)
+    child = rig.add_bone("Child", root, (2, 0, 0))
+    assert rig.bone_count == 2
+    rig.rename_bone(child, "Arm")
+    with pytest.raises(ea.EngineAgentError):
+        rig.rename_bone(root, "Arm")
+    with pytest.raises(ea.EngineAgentError):
+        rig.set_parent(root, child)
+    with pytest.raises(ea.EngineAgentError):
+        rig.set_bone_local_pose(child, (0, 0, 0), (0, 0, 0), (0, 0, 0))
+    rig.set_vertex_positions([(-1, 0, 0), (1, 0, 0)])
+    rig.auto_bind(4)
+    assert rig.diagnose_weights() == []
+    snapshot = rig.skin_snapshot()
+    assert snapshot["vertex_count"] == 2 and snapshot["bone_count"] == 2
+    assert sum(snapshot["weights"][0]) == pytest.approx(1.0)
+    with pytest.raises(ea.EngineAgentError):
+        rig.normalize_weights()  # already normalized
+    bind_deformed = rig.deform_vertices()
+    assert bind_deformed[1] == pytest.approx((1.0, 0.0, 0.0))
+    rig.set_bone_local_pose(child, (5, 0, 0), (0, 0, 0), (1, 1, 1))
+    posed = rig.deform_vertices()
+    assert posed[1][0] > 2.0
+    assert posed[0][0] == pytest.approx(-0.25, abs=0.05)
+    pose_eval = rig.evaluate_pose()
+    assert len(pose_eval["skinning"]) == 2
+    assert len(pose_eval["skinning"][0]) == 16
+    rig.reset_pose_to_bind()
+    assert rig.deform_vertices()[1] == pytest.approx((1.0, 0.0, 0.0))
+    mirrored = rig.mirror_weights(0, 0.01)
+    assert mirrored == 2
+    with pytest.raises(ea.EngineAgentError):
+        rig.mirror_weights(4, 0.01)
+    rig.cleanup_weights(0.01, 2)
+    rig.smooth_weights([0, 1, 0], 1, 0.25)
+    skeleton = rig.build_runtime_skeleton()
+    assert skeleton["bone_count"] == 2 and skeleton["skinning_count"] == 2
+    with pytest.raises(ea.EngineAgentError):
+        rig.remove_bone(9999)
+
+    # Sculpt adapter
+    sculpt = ea.SculptAdapter(quad_positions, quad_indices, "Relief")
+    assert sculpt.is_valid and sculpt.triangle_count == 2
+    assert sculpt.diagnose() == []
+    sculpt.set_locked([0], True)
+    sculpt.brush("draw", (0, 0, 0), 1.5, 0.2, falloff=1.0)
+    vertices = sculpt.mesh()["vertices"]
+    assert vertices[0]["locked"] and vertices[0]["position"][1] == 0.0
+    assert vertices[1]["position"][1] > 0.0
+    sculpt.paint_mask((0, 0, 0), 2.0, 0.5)
+    sculpt.invert_mask()
+    assert sculpt.mesh()["vertices"][1]["mask"] == pytest.approx(0.5)
+    sculpt.blur_mask(1)
+    sculpt.grow_mask(1, 0.5)
+    sculpt.shrink_mask(1, 0.5)
+    sculpt.clear_mask()
+    sculpt.recompute_normals()
+    sculpt.smooth(1)
+    sculpt.subdivide(1)
+    assert sculpt.triangle_count == 8
+    with pytest.raises(ea.EngineAgentError):
+        sculpt.subdivide(4)
+    with pytest.raises(ea.EngineAgentError):
+        sculpt.brush("unknown", (0, 0, 0), 1.0, 0.1)
+    with pytest.raises(ea.EngineAgentError):
+        sculpt.symmetrize(5)
+    closed_vertices = [
+        (0.1, 0, 0), (0.2, 0, 0), (1, 0, 0), (0, 0, 1)
+    ]
+    closed = ea.SculptAdapter(closed_vertices, [0, 2, 3, 1, 2, 3])
+    closed.decimate(1.0)
+    assert closed.vertex_count == 3
+    half = ea.SculptAdapter([(1, 0, 0), (2, 0, 0), (1, 0, 1)], [0, 1, 2])
+    half.symmetrize(0, True, 1e-4)
+    assert half.triangle_count == 2 and half.vertex_count == 6
+    with pytest.raises(ea.EngineAgentError):
+        ea.SculptAdapter([(0, 0, 0), (1, 0, 0)], [0, 1, 9])
+
+    # Procedural mesh adapter
+    proc = ea.ProceduralMeshAdapter()
+    assert not proc.is_valid
+    proc.create_cube(2.0)
+    stats = proc.analyze()
+    assert stats["vertex_count"] == 24 and stats["triangle_count"] == 12
+    assert stats["surface_area"] == pytest.approx(24.0)
+    assert stats["signed_volume"] == pytest.approx(8.0)
+    assert stats["bounds_size"] == pytest.approx((2.0, 2.0, 2.0))
+    identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    translate = list(identity)
+    translate[12] = 5.0
+    proc.bake_transform(translate)
+    assert proc.center_to_origin() == pytest.approx((5.0, 0.0, 0.0))
+    assert proc.analyze()["bounds_min"] == pytest.approx((-1.0, -1.0, -1.0))
+    with pytest.raises(ea.EngineAgentError):
+        proc.bake_transform([1, 2, 3])
+    with pytest.raises(ea.EngineAgentError):
+        proc.create_plane(0.0, 1.0)
+    proc.create_plane(2.0, 2.0)
+    proc.proportional_translate([0], (0, 1, 0), 3.0, "linear")
+    positions = proc.mesh()["positions"]
+    assert positions[0][1] == pytest.approx(1.0)
+    assert positions[1][1] == pytest.approx(1.0 / 3.0, abs=1e-4)
+    proc.subdivide_faces([0])
+    assert proc.triangle_count == 5
+    with pytest.raises(ea.EngineAgentError):
+        proc.subdivide_faces([9999])
+    proc.create_plane(2.0, 2.0)
+    proc.extrude_faces([0], (0, 1, 0))
+    assert proc.triangle_count > 2
+    proc.create_plane(2.0, 2.0)
+    proc.extrude_faces_along_normals([0], 0.5)
+    assert proc.triangle_count > 2
+    proc.create_plane(2.0, 2.0)
+    proc.bevel_faces([0], 0.25, 0.1, 2)
+    assert proc.triangle_count > 2
+    proc.create_plane(2.0, 2.0)
+    proc.cleanup(weld_by_distance=False)
+    with pytest.raises(ea.EngineAgentError):
+        proc.cleanup(weld_threshold=0.0)
+    combined = ea.ProceduralMeshAdapter()
+    combined.set_mesh(
+        [(-1, 0, -1), (1, 0, -1), (1, 0, 1), (-1, 0, 1),
+         (10, 0, 0), (11, 0, 0), (10, 0, 1)],
+        [0, 1, 2, 2, 3, 0, 4, 5, 6],
+    )
+    parts = combined.split_components()
+    assert [part["vertex_count"] for part in parts] == [4, 3]
+    combined.remove_small_components(4)
+    assert combined.analyze()["vertex_count"] == 4
+    combined.set_mesh(
+        [(-1, 0, -1), (1, 0, -1), (1, 0, 1), (-1, 0, 1),
+         (10, 0, 0), (11, 0, 0), (10, 0, 1)],
+        [0, 1, 2, 2, 3, 0, 4, 5, 6],
+    )
+    combined.keep_largest_component()
+    assert combined.analyze()["vertex_count"] == 4
+    half_proc = ea.ProceduralMeshAdapter()
+    half_proc.set_mesh([(1, 0, 0), (2, 0, 0), (1, 0, 1)], [0, 1, 2])
+    half_proc.symmetrize(0, True, 1e-4)
+    assert half_proc.analyze()["vertex_count"] == 6
+    half_proc.recalculate_normals()
+
+
 def test_three_end_to_end_demos_run():
     scripts = [
         REPO_ROOT / "agent" / "python" / "examples" / "demo_scene_branch_trace.py",

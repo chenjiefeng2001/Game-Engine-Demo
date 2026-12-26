@@ -12,6 +12,8 @@
 #include "engine_agent/AgentFrameObservation.h"
 #include "engine_agent/capi.h"
 #include "dlpack/dlpack.h"
+#include "engine_agent_domains.hpp"
+#include "engine_agent_py_common.hpp"
 
 #include <algorithm>
 #include <array>
@@ -32,20 +34,7 @@ namespace {
 constexpr uint32_t kMaxBatchItems = 100000u;
 constexpr uint32_t kMaxPieInputEvents = 4096u;
 
-class EngineAgentError : public std::runtime_error {
-public:
-    EngineAgentError(int code, std::string message, uint64_t auditSequence = 0)
-        : std::runtime_error(std::move(message)),
-          m_Code(code),
-          m_AuditSequence(auditSequence) {}
-
-    int code() const noexcept { return m_Code; }
-    uint64_t auditSequence() const noexcept { return m_AuditSequence; }
-
-private:
-    int m_Code;
-    uint64_t m_AuditSequence;
-};
+using engine_agent_py::EngineAgentError;
 
 PyObject* g_EngineAgentErrorType = nullptr;
 
@@ -2518,4 +2507,6 @@ PYBIND11_MODULE(_engine_agent_py, m) {
         .def_property_readonly("observed_count",
                                &FrameObserver::observed_count)
         .def("reset", &FrameObserver::reset);
+
+    BindEngineAgentDomains(m);
 }
