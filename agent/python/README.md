@@ -1,6 +1,6 @@
 # EngineAgent Python Native SDK
 
-In-process pybind11 extension over the stable EngineAgent C ABI (`ABI v1.10`).
+In-process pybind11 extension over the stable EngineAgent C ABI (`ABI v1.11`).
 The extension links the native `EngineAgent` static core directly (no IPC/HTTP),
 and exposes:
 

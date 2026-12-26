@@ -4,6 +4,7 @@ add_library(EngineAgent STATIC
     src/AgentCore.cpp
     src/AgentCore.h
     src/EngineAgentCapi.cpp
+    src/EngineAgentDomainCapi.cpp
 )
 target_include_directories(EngineAgent PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(EngineAgent PUBLIC EngineCore)
@@ -15,6 +16,7 @@ add_library(EngineAgentNative SHARED
     src/AgentCore.cpp
     src/AgentCore.h
     src/EngineAgentCapi.cpp
+    src/EngineAgentDomainCapi.cpp
 )
 target_include_directories(EngineAgentNative PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(EngineAgentNative PRIVATE EngineCore)

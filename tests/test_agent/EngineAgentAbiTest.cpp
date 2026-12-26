@@ -290,16 +290,75 @@ static_assert(offsetof(EngineAgentFrameObservation, downsample) == 32);
 static_assert(offsetof(EngineAgentFrameObservation, complete) == 36);
 static_assert(offsetof(EngineAgentFrameObservation, frame_id) == 40);
 static_assert(offsetof(EngineAgentFrameObservation, channels) == 48);
+static_assert(sizeof(EngineAgentUvMetrics) == 20, "frozen ABI layout");
+static_assert(offsetof(EngineAgentUvMetrics, degenerate_faces) == 0);
+static_assert(offsetof(EngineAgentUvMetrics, overlapping_faces) == 4);
+static_assert(offsetof(EngineAgentUvMetrics, max_area_distortion) == 8);
+static_assert(offsetof(EngineAgentUvMetrics, max_angle_distortion_degrees) ==
+              12);
+static_assert(offsetof(EngineAgentUvMetrics, max_overlap_fraction) == 16);
+static_assert(sizeof(EngineAgentMaterialIssue) == 336,
+              "frozen ABI layout");
+static_assert(offsetof(EngineAgentMaterialIssue, severity) == 0);
+static_assert(offsetof(EngineAgentMaterialIssue, node_id) == 4);
+static_assert(offsetof(EngineAgentMaterialIssue, link_id) == 8);
+static_assert(offsetof(EngineAgentMaterialIssue, reserved) == 12);
+static_assert(offsetof(EngineAgentMaterialIssue, code) == 16);
+static_assert(offsetof(EngineAgentMaterialIssue, message) == 80);
+static_assert(sizeof(EngineAgentAnimationPose) == 52,
+              "frozen ABI layout");
+static_assert(offsetof(EngineAgentAnimationPose, position) == 0);
+static_assert(offsetof(EngineAgentAnimationPose, rotation) == 12);
+static_assert(offsetof(EngineAgentAnimationPose, scale) == 24);
+static_assert(offsetof(EngineAgentAnimationPose, has_position) == 36);
+static_assert(offsetof(EngineAgentAnimationPose, has_rotation) == 40);
+static_assert(offsetof(EngineAgentAnimationPose, has_scale) == 44);
+static_assert(offsetof(EngineAgentAnimationPose, reserved) == 48);
+static_assert(sizeof(EngineAgentSculptBrush) == 56,
+              "frozen ABI layout");
+static_assert(offsetof(EngineAgentSculptBrush, type) == 0);
+static_assert(offsetof(EngineAgentSculptBrush, radius) == 4);
+static_assert(offsetof(EngineAgentSculptBrush, strength) == 8);
+static_assert(offsetof(EngineAgentSculptBrush, falloff) == 12);
+static_assert(offsetof(EngineAgentSculptBrush, mirror_mask) == 16);
+static_assert(offsetof(EngineAgentSculptBrush, center) == 20);
+static_assert(offsetof(EngineAgentSculptBrush, grab_delta) == 32);
+static_assert(offsetof(EngineAgentSculptBrush, flatten_normal) == 44);
+static_assert(sizeof(EngineAgentSculptVertex) == 32,
+              "frozen ABI layout");
+static_assert(offsetof(EngineAgentSculptVertex, position) == 0);
+static_assert(offsetof(EngineAgentSculptVertex, normal) == 12);
+static_assert(offsetof(EngineAgentSculptVertex, mask) == 24);
+static_assert(offsetof(EngineAgentSculptVertex, locked) == 28);
+static_assert(sizeof(EngineAgentDomainMeshStats) == 56,
+              "frozen ABI layout");
+static_assert(offsetof(EngineAgentDomainMeshStats, struct_size) == 0);
+static_assert(offsetof(EngineAgentDomainMeshStats, vertex_count) == 4);
+static_assert(offsetof(EngineAgentDomainMeshStats, triangle_count) == 8);
+static_assert(offsetof(EngineAgentDomainMeshStats, reserved) == 12);
+static_assert(offsetof(EngineAgentDomainMeshStats, surface_area) == 16);
+static_assert(offsetof(EngineAgentDomainMeshStats, signed_volume) == 20);
+static_assert(offsetof(EngineAgentDomainMeshStats, bounds_min) == 24);
+static_assert(offsetof(EngineAgentDomainMeshStats, bounds_max) == 36);
+static_assert(offsetof(EngineAgentDomainMeshStats, is_closed_manifold) ==
+              48);
+static_assert(offsetof(EngineAgentDomainMeshStats, reserved2) == 52);
 static_assert(std::is_standard_layout_v<EngineAgentVec3>);
 static_assert(std::is_trivially_copyable_v<EngineAgentRaycastHit>);
 static_assert(std::is_trivially_copyable_v<EngineAgentHealthEntity>);
 static_assert(std::is_trivially_copyable_v<EngineAgentHealthIssueDesc>);
 static_assert(std::is_trivially_copyable_v<EngineAgentFrameSource>);
 static_assert(std::is_trivially_copyable_v<EngineAgentFrameObservation>);
+static_assert(std::is_trivially_copyable_v<EngineAgentUvMetrics>);
+static_assert(std::is_trivially_copyable_v<EngineAgentMaterialIssue>);
+static_assert(std::is_trivially_copyable_v<EngineAgentAnimationPose>);
+static_assert(std::is_trivially_copyable_v<EngineAgentSculptBrush>);
+static_assert(std::is_trivially_copyable_v<EngineAgentSculptVertex>);
+static_assert(std::is_trivially_copyable_v<EngineAgentDomainMeshStats>);
 
 TEST(EngineAgentAbi, VersionLayoutAndCreateDescFailClosed) {
     EXPECT_EQ(EngineAgent_GetAbiVersion(), ENGINE_AGENT_ABI_VERSION);
-    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 10);
+    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 11);
     EXPECT_EQ(engine_agent_c_abi_error_info_size(), 336);
     EXPECT_EQ(engine_agent_c_abi_create_desc_size(), 80);
     EXPECT_EQ(engine_agent_c_abi_entity_handle_size(), 8);
@@ -5526,6 +5585,732 @@ TEST(EngineAgentFrameObserverCAbi, ZeroCopyObservationAndFailClosed) {
               ENGINE_AGENT_ERR_INVALID_HANDLE);
     EXPECT_EQ(EngineAgent_ResetFrameObserver(
                   reinterpret_cast<EngineAgentFrameObserverHandle>(1)),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+}
+
+TEST(EngineAgentDomainCAbi, CoreAdaptersMatchCppAndFailClosed) {
+    const std::vector<EngineAgentVec3> quadPositions = {
+        {0.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 0.0f},
+        {1.0f, 1.0f, 0.0f},
+        {0.0f, 1.0f, 0.0f}};
+    const std::vector<uint32_t> quadIndices = {0, 1, 2, 2, 3, 0};
+    const std::vector<uint32_t> outOfRangeIndices = {0, 1, 9};
+
+    // ── UV adapter ────────────────────────────────────────────────────
+    EngineAgentUvHandle uv = EngineAgent_UvCreate(
+        quadPositions.data(), 4u, quadIndices.data(), 6u, nullptr);
+    ASSERT_NE(uv, nullptr);
+    EXPECT_EQ(EngineAgent_UvCreate(nullptr, 4u, quadIndices.data(), 6u,
+                                   nullptr),
+              nullptr);
+    EXPECT_EQ(EngineAgent_UvCreate(quadPositions.data(), 0u,
+                                   quadIndices.data(), 6u, nullptr),
+              nullptr);
+    EXPECT_EQ(EngineAgent_UvCreate(quadPositions.data(), 4u,
+                                   quadIndices.data(), 2u, nullptr),
+              nullptr);
+    EXPECT_EQ(EngineAgent_UvCreate(quadPositions.data(), 4u,
+                                   outOfRangeIndices.data(), 3u, nullptr),
+              nullptr);
+    const std::vector<float> nanUvs = {
+        0.0f, 0.0f, 0.0f, 0.0f,
+        std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f, 0.0f};
+    EXPECT_EQ(EngineAgent_UvCreate(quadPositions.data(), 4u,
+                                   quadIndices.data(), 6u, nanUvs.data()),
+              nullptr);
+    std::vector<EngineAgentVec3> nanPositions = quadPositions;
+    nanPositions[0].x = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_EQ(EngineAgent_UvCreate(nanPositions.data(), 4u,
+                                   quadIndices.data(), 6u, nullptr),
+              nullptr);
+
+    EngineAgentUvMetrics uvMetrics{};
+    ASSERT_EQ(EngineAgent_UvAnalyze(uv, &uvMetrics), ENGINE_AGENT_OK);
+    EXPECT_EQ(uvMetrics.degenerate_faces, 2u);
+    EXPECT_EQ(uvMetrics.overlapping_faces, 0u);
+    EXPECT_NEAR(uvMetrics.max_area_distortion, 2.0f, 1e-5f);
+    EXPECT_NEAR(uvMetrics.max_angle_distortion_degrees, 180.0f, 1e-4f);
+    EXPECT_NEAR(uvMetrics.max_overlap_fraction, 0.0f, 1e-6f);
+    EngineAgentUvMetrics untouchedUv{};
+    untouchedUv.degenerate_faces = 77u;
+    EXPECT_EQ(EngineAgent_UvRepair(uv, ENGINE_AGENT_UV_PROJECTION_PLANAR_X,
+                                   0.01f, 1.0f, 15.0f, 1e-4f, &untouchedUv),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(untouchedUv.degenerate_faces, 77u);
+    EXPECT_EQ(EngineAgent_UvRepair(uv, 99, 0.01f, 1.0f, 15.0f, 1e-4f,
+                                   &untouchedUv),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_UvRepair(uv, ENGINE_AGENT_UV_PROJECTION_PLANAR_Z,
+                                   0.01f,
+                                   std::numeric_limits<float>::quiet_NaN(),
+                                   15.0f, 1e-4f, &uvMetrics),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_UvRepair(uv, ENGINE_AGENT_UV_PROJECTION_PLANAR_Z,
+                                   0.01f, 1.0f, 15.0f, 1e-4f, &uvMetrics),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(uvMetrics.degenerate_faces, 0u);
+    EXPECT_EQ(uvMetrics.overlapping_faces, 0u);
+    EXPECT_LE(uvMetrics.max_area_distortion, 1.0f);
+    EXPECT_NEAR(uvMetrics.max_angle_distortion_degrees, 0.0f, 1e-4f);
+    uint32_t uvCount = 0;
+    ASSERT_EQ(EngineAgent_UvGetUvs(uv, nullptr, 0u, &uvCount),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(uvCount, 4u);
+    std::vector<float> uvFlat(8, -1.0f);
+    ASSERT_EQ(EngineAgent_UvGetUvs(uv, uvFlat.data(), 4u, &uvCount),
+              ENGINE_AGENT_OK);
+    EXPECT_GE(uvFlat[0], 0.0f);
+    EXPECT_LE(uvFlat[0], 1.0f);
+    EXPECT_GE(uvFlat[1], 0.0f);
+    EXPECT_LE(uvFlat[1], 1.0f);
+    uint32_t untouchedCount = 999u;
+    EXPECT_EQ(EngineAgent_UvGetUvs(uv, uvFlat.data(), 3u, &untouchedCount),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(untouchedCount, 999u);
+    EXPECT_EQ(EngineAgent_UvGetUvs(uv, uvFlat.data(), 4u, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_UvGetUvs(uv, nullptr, 4u, &untouchedCount),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_UvGetUvs(nullptr, nullptr, 0u, &uvCount),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_UvAnalyze(nullptr, &uvMetrics),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_UvAnalyze(uv, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EngineAgent_UvDestroy(uv);
+    EngineAgent_UvDestroy(uv);
+    EngineAgent_UvDestroy(nullptr);
+    EXPECT_EQ(EngineAgent_UvAnalyze(uv, &uvMetrics),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+
+    // ── Material graph adapter ────────────────────────────────────────
+    EngineAgentMaterialGraphHandle material =
+        EngineAgent_MaterialGraphCreate();
+    ASSERT_NE(material, nullptr);
+    int32_t compiled = 7;
+    char glsl[16384] = {};
+    EngineAgentMaterialIssue issues[16] = {};
+    uint32_t issueCount = 0;
+    ASSERT_EQ(EngineAgent_MaterialGraphCompile(
+                  material, &compiled, glsl, static_cast<int32_t>(sizeof(glsl)),
+                  issues, 16u, &issueCount),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(compiled, 0);
+    EXPECT_EQ(glsl[0], '\0');
+    ASSERT_GE(issueCount, 1u);
+    bool sawMissingOutput = false;
+    for (uint32_t i = 0; i < issueCount; ++i) {
+        if (std::strcmp(issues[i].code, "compile.output.missing") == 0) {
+            sawMissingOutput = true;
+            EXPECT_EQ(issues[i].severity, 1u);
+            EXPECT_NE(issues[i].message[0], '\0');
+        }
+    }
+    EXPECT_TRUE(sawMissingOutput);
+    issueCount = 0;
+
+    compiled = 7;
+    uint32_t untouchedIssues = 99u;
+    EXPECT_EQ(EngineAgent_MaterialGraphAutoRepairCompile(
+                  material, 8, &compiled, glsl, 2, issues, 16u,
+                  &untouchedIssues),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(compiled, 7);
+    EXPECT_EQ(untouchedIssues, 99u);
+    EXPECT_EQ(EngineAgent_MaterialGraphAutoRepairCompile(
+                  material, 0, &compiled, glsl,
+                  static_cast<int32_t>(sizeof(glsl)), issues, 16u,
+                  &untouchedIssues),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_MaterialGraphAutoRepairCompile(
+                  material, 65, &compiled, glsl,
+                  static_cast<int32_t>(sizeof(glsl)), issues, 16u,
+                  &untouchedIssues),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_MaterialGraphAutoRepairCompile(
+                  material, 8, &compiled, glsl,
+                  static_cast<int32_t>(sizeof(glsl)), issues, 16u,
+                  &issueCount),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(compiled, 1);
+    EXPECT_NE(std::strstr(glsl, "MaterialGraphSurface"), nullptr);
+
+    EngineAgent_MaterialGraphDestroy(material);
+    material = EngineAgent_MaterialGraphCreate();
+    ASSERT_NE(material, nullptr);
+    uint32_t outputId = 0;
+    uint32_t colorId = 0;
+    uint32_t untouchedNode = 55u;
+    EXPECT_EQ(EngineAgent_MaterialGraphAddNode(
+                  material, nullptr, "x", 0.0f, 0.0f, &untouchedNode),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(untouchedNode, 55u);
+    EXPECT_EQ(EngineAgent_MaterialGraphAddNode(
+                  material, "NoSuchKind", "x", 0.0f, 0.0f, &untouchedNode),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(untouchedNode, 55u);
+    ASSERT_EQ(EngineAgent_MaterialGraphAddNode(
+                  material, "Color", "Tint", -200.0f, 0.0f, &colorId),
+              ENGINE_AGENT_OK);
+    EXPECT_NE(colorId, 0u);
+    ASSERT_EQ(EngineAgent_MaterialGraphAddNode(
+                  material, "Output", "Main", 0.0f, 0.0f, &outputId),
+              ENGINE_AGENT_OK);
+    EXPECT_NE(outputId, 0u);
+    EXPECT_EQ(EngineAgent_MaterialGraphAddNode(
+                  material, "Output", "Dup", 0.0f, 0.0f, &untouchedNode),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(untouchedNode, 55u);
+
+    uint32_t linkId = 0;
+    uint32_t untouchedLink = 66u;
+    EXPECT_EQ(EngineAgent_MaterialGraphAddLink(
+                  material, colorId, 0u, 999u, 0u, &untouchedLink),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(untouchedLink, 66u);
+    ASSERT_EQ(EngineAgent_MaterialGraphAddLink(material, colorId, 0u,
+                                               outputId, 0u, &linkId),
+              ENGINE_AGENT_OK);
+    EXPECT_NE(linkId, 0u);
+    const float materialValues[4] = {0.0f, 1.0f, 0.0f, 1.0f};
+    ASSERT_EQ(EngineAgent_MaterialGraphSetNodeValues(material, colorId,
+                                                     materialValues),
+              ENGINE_AGENT_OK);
+    const float nanValues[4] = {
+        std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f, 1.0f};
+    EXPECT_EQ(EngineAgent_MaterialGraphSetNodeValues(material, colorId,
+                                                     nanValues),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_MaterialGraphSetNodeValues(material, 999u,
+                                                     materialValues),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_MaterialGraphSetNodeValues(material, colorId,
+                                                     nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    compiled = 7;
+    issueCount = 99u;
+    EXPECT_EQ(EngineAgent_MaterialGraphCompile(
+                  material, &compiled, glsl, 16, issues, 16u, &issueCount),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(compiled, 7);
+    EXPECT_EQ(issueCount, 99u);
+    ASSERT_EQ(EngineAgent_MaterialGraphCompile(
+                  material, &compiled, glsl,
+                  static_cast<int32_t>(sizeof(glsl)), issues, 16u,
+                  &issueCount),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(compiled, 1);
+    EXPECT_EQ(issueCount, 0u);
+    EXPECT_NE(std::strstr(glsl, "MaterialGraphSurface"), nullptr);
+    EXPECT_EQ(EngineAgent_MaterialGraphCompile(
+                  material, nullptr, glsl, static_cast<int32_t>(sizeof(glsl)),
+                  issues, 16u, &issueCount),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    uint32_t textureId = 0;
+    ASSERT_EQ(EngineAgent_MaterialGraphAddNode(
+                  material, "TextureSample", "Tex", -400.0f, 0.0f,
+                  &textureId),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_MaterialGraphSetTexturePath(
+                  material, textureId, "textures/grid.png"),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_MaterialGraphSetTexturePath(material, textureId, ""),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_MaterialGraphSetTexturePath(material, 999u,
+                                                      "textures/grid.png"),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_MaterialGraphSetTexturePath(material, textureId,
+                                                      nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_MaterialGraphCompile(nullptr, &compiled, glsl,
+                                               static_cast<int32_t>(
+                                                   sizeof(glsl)),
+                                               issues, 16u, &issueCount),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EngineAgent_MaterialGraphDestroy(material);
+    EngineAgent_MaterialGraphDestroy(material);
+    EXPECT_EQ(EngineAgent_MaterialGraphCompile(material, &compiled, glsl,
+                                               static_cast<int32_t>(
+                                                   sizeof(glsl)),
+                                               issues, 16u, &issueCount),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+
+    // ── Animation adapter ─────────────────────────────────────────────
+    EngineAgentAnimationHandle animation = EngineAgent_AnimationCreate();
+    ASSERT_NE(animation, nullptr);
+    uint32_t trackId = 0;
+    uint32_t untouchedTrack = 77u;
+    EXPECT_EQ(EngineAgent_AnimationAddTrack(animation, nullptr,
+                                            ENGINE_AGENT_ANIMATION_PROPERTY_FLOAT,
+                                            "Hero", "x", &untouchedTrack),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(untouchedTrack, 77u);
+    EXPECT_EQ(EngineAgent_AnimationAddTrack(animation, "Bad", 9, "Hero", "x",
+                                            &untouchedTrack),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(untouchedTrack, 77u);
+    ASSERT_EQ(EngineAgent_AnimationAddTrack(
+                  animation, "Position",
+                  ENGINE_AGENT_ANIMATION_PROPERTY_VEC3, "Hero", "position",
+                  &trackId),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(trackId, 1u);
+    uint32_t keyframeId = 0;
+    const float keyZero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    const float keyTwo[4] = {2.0f, 0.0f, 0.0f, 0.0f};
+    ASSERT_EQ(EngineAgent_AnimationAddKeyframe(animation, trackId, 0.0f,
+                                               keyZero, &keyframeId),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_AnimationAddKeyframe(animation, trackId, 1.0f,
+                                               keyTwo, &keyframeId),
+              ENGINE_AGENT_OK);
+    uint32_t untouchedKey = 88u;
+    EXPECT_EQ(EngineAgent_AnimationAddKeyframe(animation, 999u, 0.0f, keyZero,
+                                               &untouchedKey),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(untouchedKey, 88u);
+    EXPECT_EQ(EngineAgent_AnimationAddKeyframe(animation, trackId, -1.0f,
+                                               keyZero, &untouchedKey),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    const float nanKey[4] = {std::numeric_limits<float>::quiet_NaN(), 0.0f,
+                             0.0f, 0.0f};
+    EXPECT_EQ(EngineAgent_AnimationAddKeyframe(animation, trackId, 1.0f,
+                                               nanKey, &untouchedKey),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_AnimationAddKeyframe(animation, trackId, 1.0f,
+                                               nullptr, &untouchedKey),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EngineAgentAnimationPose pose{};
+    ASSERT_EQ(EngineAgent_AnimationSamplePose(animation, "Hero", 0.5f, &pose),
+              ENGINE_AGENT_OK);
+    EXPECT_NEAR(pose.position.x, 1.0f, 1e-5f);
+    EXPECT_NEAR(pose.position.y, 0.0f, 1e-6f);
+    EXPECT_EQ(pose.has_position, 1u);
+    EXPECT_EQ(pose.has_rotation, 0u);
+    EXPECT_EQ(pose.has_scale, 0u);
+    ASSERT_EQ(EngineAgent_AnimationSamplePose(animation, "Hero", 1.0f, &pose),
+              ENGINE_AGENT_OK);
+    EXPECT_NEAR(pose.position.x, 2.0f, 1e-5f);
+    EngineAgentAnimationPose untouchedPose{};
+    untouchedPose.position = {7.0f, 8.0f, 9.0f};
+    untouchedPose.has_position = 42u;
+    EXPECT_EQ(EngineAgent_AnimationSamplePose(animation, "Missing", 0.5f,
+                                              &untouchedPose),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_FLOAT_EQ(untouchedPose.position.x, 7.0f);
+    EXPECT_EQ(untouchedPose.has_position, 42u);
+    EXPECT_EQ(EngineAgent_AnimationSamplePose(animation, nullptr, 0.5f, &pose),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_AnimationSamplePose(animation, "Hero", 0.5f,
+                                              nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_AnimationRetime(animation, 0.0f, 0.0f),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_AnimationRetime(
+                  animation, std::numeric_limits<float>::quiet_NaN(), 0.0f),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_AnimationRetime(animation, 2.0f, 0.0f),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_AnimationSamplePose(animation, "Hero", 1.0f, &pose),
+              ENGINE_AGENT_OK);
+    EXPECT_NEAR(pose.position.x, 1.0f, 1e-5f);
+    ASSERT_EQ(EngineAgent_AnimationSamplePose(animation, "Hero", 2.0f, &pose),
+              ENGINE_AGENT_OK);
+    EXPECT_NEAR(pose.position.x, 2.0f, 1e-5f);
+    EngineAgent_AnimationDestroy(animation);
+    EngineAgent_AnimationDestroy(animation);
+    EXPECT_EQ(EngineAgent_AnimationSamplePose(animation, "Hero", 1.0f, &pose),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_AnimationRetime(nullptr, 1.0f, 0.0f),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+
+    // ── Rig adapter ───────────────────────────────────────────────────
+    EngineAgentRigHandle rig = EngineAgent_RigCreate();
+    ASSERT_NE(rig, nullptr);
+    uint32_t rootBone = 0;
+    uint32_t childBone = 0;
+    uint32_t untouchedBone = 99u;
+    EXPECT_EQ(EngineAgent_RigAddBone(rig, nullptr, 0u, nullptr, nullptr,
+                                     nullptr, &untouchedBone),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_RigAddBone(rig, "Orphan", 999u, nullptr, nullptr,
+                                     nullptr, &untouchedBone),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(untouchedBone, 99u);
+    ASSERT_EQ(EngineAgent_RigAddBone(rig, "Root", 0u, nullptr, nullptr,
+                                     nullptr, &rootBone),
+              ENGINE_AGENT_OK);
+    const EngineAgentVec3 childTranslation{2.0f, 0.0f, 0.0f};
+    ASSERT_EQ(EngineAgent_RigAddBone(rig, "Child", rootBone, &childTranslation,
+                                     nullptr, nullptr, &childBone),
+              ENGINE_AGENT_OK);
+    const std::vector<EngineAgentVec3> rigVertices = {
+        {-1.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}};
+    EXPECT_EQ(EngineAgent_RigSetVertexPositions(rig, nullptr, 2u),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    std::vector<EngineAgentVec3> nanRigVertices = rigVertices;
+    nanRigVertices[0].y = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_EQ(EngineAgent_RigSetVertexPositions(rig, nanRigVertices.data(),
+                                                2u),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_RigSetVertexPositions(rig, rigVertices.data(), 2u),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_RigAutoBind(rig, 0u),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_RigAutoBind(rig, 5u),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_RigAutoBind(rig, 4u), ENGINE_AGENT_OK);
+    uint32_t rigCount = 0;
+    ASSERT_EQ(EngineAgent_RigDeformVertices(rig, nullptr, 0u, &rigCount),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(rigCount, 2u);
+    std::vector<EngineAgentVec3> deformed(2);
+    ASSERT_EQ(EngineAgent_RigDeformVertices(rig, deformed.data(), 2u,
+                                            &rigCount),
+              ENGINE_AGENT_OK);
+    EXPECT_NEAR(deformed[0].x, -1.0f, 1e-5f);
+    EXPECT_NEAR(deformed[1].x, 1.0f, 1e-5f);
+    uint32_t untouchedRigCount = 123u;
+    EXPECT_EQ(EngineAgent_RigDeformVertices(rig, deformed.data(), 1u,
+                                            &untouchedRigCount),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(untouchedRigCount, 123u);
+    EXPECT_EQ(EngineAgent_RigDeformVertices(rig, deformed.data(), 2u, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    const EngineAgentVec3 posedTranslation{5.0f, 0.0f, 0.0f};
+    const EngineAgentVec3 zeroScale{0.0f, 0.0f, 0.0f};
+    EXPECT_EQ(EngineAgent_RigSetBoneLocalPose(rig, 999u, &posedTranslation,
+                                              nullptr, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_RigSetBoneLocalPose(rig, childBone,
+                                              &posedTranslation, nullptr,
+                                              &zeroScale),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_RigSetBoneLocalPose(rig, childBone,
+                                              &posedTranslation, nullptr,
+                                              nullptr),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_RigDeformVertices(rig, deformed.data(), 2u,
+                                            &rigCount),
+              ENGINE_AGENT_OK);
+    EXPECT_GT(deformed[1].x, 2.0f);
+    EXPECT_NEAR(deformed[0].x, -0.25f, 0.05f);
+    ASSERT_EQ(EngineAgent_RigResetPoseToBind(rig), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_RigDeformVertices(rig, deformed.data(), 2u,
+                                            &rigCount),
+              ENGINE_AGENT_OK);
+    EXPECT_NEAR(deformed[1].x, 1.0f, 1e-5f);
+    EngineAgentMaterialGraphHandle wrongType =
+        EngineAgent_MaterialGraphCreate();
+    ASSERT_NE(wrongType, nullptr);
+    EXPECT_EQ(EngineAgent_RigResetPoseToBind(
+                  reinterpret_cast<EngineAgentRigHandle>(wrongType)),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_MaterialGraphAddNode(
+                  reinterpret_cast<EngineAgentMaterialGraphHandle>(rig),
+                  "Color", "x", 0.0f, 0.0f, &untouchedBone),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EngineAgent_MaterialGraphDestroy(wrongType);
+    EngineAgent_RigDestroy(rig);
+    EngineAgent_RigDestroy(rig);
+    EXPECT_EQ(EngineAgent_RigDeformVertices(rig, deformed.data(), 2u,
+                                            &rigCount),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_RigResetPoseToBind(rig),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+
+    // ── Sculpt adapter ────────────────────────────────────────────────
+    EngineAgentSculptHandle sculpt = EngineAgent_SculptCreateFromMesh(
+        quadPositions.data(), nullptr, 4u, quadIndices.data(), 6u, "Relief");
+    ASSERT_NE(sculpt, nullptr);
+    EXPECT_EQ(EngineAgent_SculptCreateFromMesh(
+                  quadPositions.data(), nullptr, 4u, outOfRangeIndices.data(),
+                  3u, "Bad"),
+              nullptr);
+    EXPECT_EQ(EngineAgent_SculptCreateFromMesh(
+                  quadPositions.data(), nullptr, 0u, quadIndices.data(), 6u,
+                  "Bad"),
+              nullptr);
+    uint32_t sculptVertices = 0;
+    uint32_t sculptTriangles = 0;
+    ASSERT_EQ(EngineAgent_SculptGetCounts(sculpt, &sculptVertices,
+                                          &sculptTriangles),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(sculptVertices, 4u);
+    EXPECT_EQ(sculptTriangles, 2u);
+    const uint32_t lockedIndex = 0u;
+    const uint32_t badLockedIndex = 99u;
+    EXPECT_EQ(EngineAgent_SculptSetLocked(sculpt, &badLockedIndex, 1u, 1),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_SculptSetLocked(sculpt, nullptr, 1u, 1),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_SculptSetLocked(sculpt, &lockedIndex, 1u, 1),
+              ENGINE_AGENT_OK);
+    EngineAgentSculptBrush brush{};
+    brush.type = ENGINE_AGENT_SCULPT_BRUSH_DRAW;
+    brush.radius = 1.5f;
+    brush.strength = 0.2f;
+    brush.falloff = 1.0f;
+    brush.center = {0.0f, 0.0f, 0.0f};
+    brush.flatten_normal = {0.0f, 1.0f, 0.0f};
+    ASSERT_EQ(EngineAgent_SculptApplyBrush(sculpt, &brush), ENGINE_AGENT_OK);
+    EngineAgentSculptBrush badBrush = brush;
+    badBrush.type = 99;
+    EXPECT_EQ(EngineAgent_SculptApplyBrush(sculpt, &badBrush),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    badBrush = brush;
+    badBrush.center.x = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_EQ(EngineAgent_SculptApplyBrush(sculpt, &badBrush),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    badBrush = brush;
+    badBrush.radius = 0.0f;
+    EXPECT_EQ(EngineAgent_SculptApplyBrush(sculpt, &badBrush),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_SculptApplyBrush(sculpt, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    const EngineAgentVec3 maskCenter{0.0f, 0.0f, 0.0f};
+    ASSERT_EQ(EngineAgent_SculptPaintMask(sculpt, &maskCenter, 2.0f, 0.5f),
+              ENGINE_AGENT_OK);
+    const EngineAgentVec3 nanCenter{
+        std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f};
+    EXPECT_EQ(EngineAgent_SculptPaintMask(sculpt, &nanCenter, 2.0f, 0.5f),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_SculptPaintMask(sculpt, &maskCenter, 0.0f, 0.5f),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_SculptPaintMask(sculpt, &maskCenter, 2.0f,
+                                          std::numeric_limits<float>::quiet_NaN()),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    uint32_t sculptVertexCount = 0;
+    ASSERT_EQ(EngineAgent_SculptExportVertices(sculpt, nullptr, 0u,
+                                               &sculptVertexCount),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(sculptVertexCount, 4u);
+    std::vector<EngineAgentSculptVertex> sculptVertexData(4);
+    ASSERT_EQ(EngineAgent_SculptExportVertices(sculpt, sculptVertexData.data(),
+                                               4u, &sculptVertexCount),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(sculptVertexData[0].locked, 1u);
+    EXPECT_NEAR(sculptVertexData[0].position.y, 0.0f, 1e-6f);
+    EXPECT_GT(sculptVertexData[1].position.y, 0.0f);
+    EXPECT_GT(sculptVertexData[1].mask, 0.0f);
+    uint32_t untouchedSculptCount = 456u;
+    EXPECT_EQ(EngineAgent_SculptExportVertices(sculpt,
+                                               sculptVertexData.data(), 3u,
+                                               &untouchedSculptCount),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(untouchedSculptCount, 456u);
+    uint32_t sculptIndexCount = 0;
+    ASSERT_EQ(EngineAgent_SculptExportIndices(sculpt, nullptr, 0u,
+                                              &sculptIndexCount),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(sculptIndexCount, 6u);
+    std::vector<uint32_t> sculptIndexData(6);
+    ASSERT_EQ(EngineAgent_SculptExportIndices(sculpt,
+                                              sculptIndexData.data(), 6u,
+                                              &sculptIndexCount),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_SculptExportIndices(sculpt, sculptIndexData.data(),
+                                              5u, &untouchedSculptCount),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(untouchedSculptCount, 456u);
+    EXPECT_EQ(EngineAgent_SculptSubdivide(sculpt, 0),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_SculptSubdivide(sculpt, 4),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_SculptSubdivide(sculpt, 1), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_SculptGetCounts(sculpt, &sculptVertices,
+                                          &sculptTriangles),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(sculptTriangles, 8u);
+    EXPECT_GT(sculptVertices, 4u);
+    const uint32_t subdividedTriangles = sculptTriangles;
+    EXPECT_EQ(EngineAgent_SculptSubdivide(sculpt, 4),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_SculptGetCounts(sculpt, &sculptVertices,
+                                          &sculptTriangles),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(sculptTriangles, subdividedTriangles);
+
+    const std::vector<EngineAgentVec3> halfPositions = {
+        {1.0f, 0.0f, 0.0f}, {2.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 1.0f}};
+    const std::vector<uint32_t> halfIndices = {0, 1, 2};
+    EngineAgentSculptHandle halfSculpt = EngineAgent_SculptCreateFromMesh(
+        halfPositions.data(), nullptr, 3u, halfIndices.data(), 3u, "Half");
+    ASSERT_NE(halfSculpt, nullptr);
+    EXPECT_EQ(EngineAgent_SculptSymmetrize(halfSculpt, 5, 1, 1e-4f),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_SculptSymmetrize(halfSculpt, 0, 1, 0.0f),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_SculptSymmetrize(halfSculpt, 0, 1, 1e-4f),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_SculptGetCounts(halfSculpt, &sculptVertices,
+                                          &sculptTriangles),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(sculptVertices, 6u);
+    EXPECT_EQ(sculptTriangles, 2u);
+    EngineAgent_SculptDestroy(halfSculpt);
+    EngineAgent_SculptDestroy(sculpt);
+    EngineAgent_SculptDestroy(sculpt);
+    EXPECT_EQ(EngineAgent_SculptGetCounts(sculpt, &sculptVertices,
+                                          &sculptTriangles),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_SculptSubdivide(sculpt, 1),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_SculptGetCounts(nullptr, &sculptVertices,
+                                          &sculptTriangles),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+
+    // ── Procedural mesh adapter ───────────────────────────────────────
+    EngineAgentDomainMeshHandle mesh = EngineAgent_MeshCreate();
+    ASSERT_NE(mesh, nullptr);
+    uint32_t meshVertices = 99u;
+    uint32_t meshTriangles = 99u;
+    ASSERT_EQ(EngineAgent_MeshGetCounts(mesh, &meshVertices, &meshTriangles),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(meshVertices, 0u);
+    EXPECT_EQ(meshTriangles, 0u);
+    EngineAgentDomainMeshStats stats{};
+    EXPECT_EQ(EngineAgent_MeshAnalyze(mesh, &stats),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EngineAgentVec3 emptyCenter{};
+    EXPECT_EQ(EngineAgent_MeshCenterToOrigin(mesh, &emptyCenter),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_MeshCreatePrimitive(mesh, 99, 2.0f, 0.0f, 0),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_MeshCreatePrimitive(
+                  mesh, ENGINE_AGENT_MESH_PRIMITIVE_PLANE, 0.0f, 1.0f, 0),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_MeshCreatePrimitive(
+                  mesh, ENGINE_AGENT_MESH_PRIMITIVE_SPHERE, 0.0f, 0.0f, 8),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_MeshCreatePrimitive(
+                  mesh, ENGINE_AGENT_MESH_PRIMITIVE_CUBE, 2.0f, 0.0f, 0),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_MeshAnalyze(mesh, &stats), ENGINE_AGENT_OK);
+    EXPECT_EQ(stats.struct_size, sizeof(EngineAgentDomainMeshStats));
+    EXPECT_EQ(stats.vertex_count, 24u);
+    EXPECT_EQ(stats.triangle_count, 12u);
+    EXPECT_NEAR(stats.surface_area, 24.0f, 1e-4f);
+    EXPECT_NEAR(stats.signed_volume, 8.0f, 1e-4f);
+    EXPECT_NEAR(stats.bounds_min.x, -1.0f, 1e-5f);
+    EXPECT_NEAR(stats.bounds_min.y, -1.0f, 1e-5f);
+    EXPECT_NEAR(stats.bounds_min.z, -1.0f, 1e-5f);
+    EXPECT_NEAR(stats.bounds_max.x, 1.0f, 1e-5f);
+    EXPECT_NEAR(stats.bounds_max.y, 1.0f, 1e-5f);
+    EXPECT_NEAR(stats.bounds_max.z, 1.0f, 1e-5f);
+    EXPECT_EQ(stats.is_closed_manifold, 0u);
+
+    const float translate[16] = {
+        1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        5.0f, 0.0f, 0.0f, 1.0f};
+    float nanMatrix[16] = {};
+    nanMatrix[0] = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_EQ(EngineAgent_MeshBakeTransform(mesh, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_MeshBakeTransform(mesh, nanMatrix),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_MeshBakeTransform(mesh, translate), ENGINE_AGENT_OK);
+    EngineAgentVec3 bakedCenter{};
+    ASSERT_EQ(EngineAgent_MeshCenterToOrigin(mesh, &bakedCenter),
+              ENGINE_AGENT_OK);
+    EXPECT_NEAR(bakedCenter.x, 5.0f, 1e-4f);
+    EXPECT_NEAR(bakedCenter.y, 0.0f, 1e-5f);
+    EXPECT_NEAR(bakedCenter.z, 0.0f, 1e-5f);
+    ASSERT_EQ(EngineAgent_MeshAnalyze(mesh, &stats), ENGINE_AGENT_OK);
+    EXPECT_NEAR(stats.bounds_min.x, -1.0f, 1e-4f);
+
+    uint32_t meshPositionCount = 0;
+    ASSERT_EQ(EngineAgent_MeshExportPositions(mesh, nullptr, 0u,
+                                              &meshPositionCount),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(meshPositionCount, 24u);
+    std::vector<EngineAgentVec3> meshPositions(24);
+    ASSERT_EQ(EngineAgent_MeshExportPositions(mesh, meshPositions.data(), 24u,
+                                              &meshPositionCount),
+              ENGINE_AGENT_OK);
+    uint32_t untouchedMeshCount = 321u;
+    EXPECT_EQ(EngineAgent_MeshExportPositions(mesh, meshPositions.data(), 23u,
+                                              &untouchedMeshCount),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(untouchedMeshCount, 321u);
+    uint32_t meshIndexCount = 0;
+    ASSERT_EQ(EngineAgent_MeshExportIndices(mesh, nullptr, 0u,
+                                            &meshIndexCount),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(meshIndexCount, 36u);
+    std::vector<uint32_t> meshIndices(36);
+    ASSERT_EQ(EngineAgent_MeshExportIndices(mesh, meshIndices.data(), 36u,
+                                            &meshIndexCount),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_MeshExportIndices(mesh, meshIndices.data(), 35u,
+                                            &untouchedMeshCount),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(untouchedMeshCount, 321u);
+
+    ASSERT_EQ(EngineAgent_MeshCreatePrimitive(
+                  mesh, ENGINE_AGENT_MESH_PRIMITIVE_PLANE, 2.0f, 2.0f, 0),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_MeshGetCounts(mesh, &meshVertices, &meshTriangles),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(meshVertices, 4u);
+    EXPECT_EQ(meshTriangles, 2u);
+    uint32_t face = 0u;
+    uint32_t badFace = 9999u;
+    EXPECT_EQ(EngineAgent_MeshSubdivideFaces(mesh, nullptr, 1u),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_MeshSubdivideFaces(mesh, &face, 1u),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_MeshGetCounts(mesh, &meshVertices, &meshTriangles),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(meshTriangles, 5u);
+    EXPECT_EQ(EngineAgent_MeshSubdivideFaces(mesh, &badFace, 1u),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_MeshGetCounts(mesh, &meshVertices, &meshTriangles),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(meshTriangles, 5u);
+
+    ASSERT_EQ(EngineAgent_MeshCreatePrimitive(
+                  mesh, ENGINE_AGENT_MESH_PRIMITIVE_CUBE, 2.0f, 0.0f, 0),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_MeshSymmetrize(
+                  mesh, 0, 1, std::numeric_limits<float>::quiet_NaN()),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_MeshSymmetrize(mesh, 5, 1, 1e-4f),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_MeshSymmetrize(mesh, 0, 1, 1e-4f),
+              ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_MeshGetCounts(mesh, &meshVertices, &meshTriangles),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(meshVertices, 8u);
+    EXPECT_EQ(meshTriangles, 4u);
+    EXPECT_EQ(EngineAgent_MeshSymmetrize(mesh, 0, 1, 0.0f),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(EngineAgent_MeshGetCounts(mesh, &meshVertices, &meshTriangles),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(meshVertices, 8u);
+    EXPECT_EQ(meshTriangles, 4u);
+    EXPECT_EQ(EngineAgent_MeshAnalyze(mesh, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_MeshCenterToOrigin(mesh, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_MeshGetCounts(mesh, nullptr, &meshTriangles),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_MeshAnalyze(nullptr, &stats),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_MeshCreatePrimitive(
+                  nullptr, ENGINE_AGENT_MESH_PRIMITIVE_CUBE, 2.0f, 0.0f, 0),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EngineAgent_MeshDestroy(mesh);
+    EngineAgent_MeshDestroy(mesh);
+    EngineAgent_MeshDestroy(nullptr);
+    EXPECT_EQ(EngineAgent_MeshAnalyze(mesh, &stats),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_MeshGetCounts(mesh, &meshVertices, &meshTriangles),
               ENGINE_AGENT_ERR_INVALID_HANDLE);
 }
 

@@ -31,7 +31,7 @@
 #endif
 
 #define ENGINE_AGENT_ABI_VERSION_MAJOR 1
-#define ENGINE_AGENT_ABI_VERSION_MINOR 10
+#define ENGINE_AGENT_ABI_VERSION_MINOR 11
 #define ENGINE_AGENT_ABI_VERSION \
     ((ENGINE_AGENT_ABI_VERSION_MAJOR << 16) | ENGINE_AGENT_ABI_VERSION_MINOR)
 
@@ -735,3 +735,252 @@ ENGINE_AGENT_API int32_t EngineAgent_GetFrameObserverCount(
     EngineAgentFrameObserverHandle observer, uint64_t* out_count);
 ENGINE_AGENT_API int32_t EngineAgent_ResetFrameObserver(
     EngineAgentFrameObserverHandle observer);
+
+/* ── 领域适配器核心 C ABI（AI-6.3b / ABI v1.11）──────────────────
+ * 覆盖 UV / 材质图 / 动画 / 绑定 / 雕刻 / 程序化网格适配器核心流程。
+ * 句柄为不透明指针，live-set + magic 校验拒绝空/悬空/类型错配句柄。
+ */
+#define ENGINE_AGENT_DOMAIN_MAX_VERTICES 100000u
+#define ENGINE_AGENT_MATERIAL_ISSUE_CODE_CAP 64u
+#define ENGINE_AGENT_MATERIAL_ISSUE_MESSAGE_CAP 256u
+
+enum {
+    ENGINE_AGENT_UV_PROJECTION_BOX = 0,
+    ENGINE_AGENT_UV_PROJECTION_PLANAR_X = 1,
+    ENGINE_AGENT_UV_PROJECTION_PLANAR_Y = 2,
+    ENGINE_AGENT_UV_PROJECTION_PLANAR_Z = 3,
+    ENGINE_AGENT_UV_PROJECTION_CYLINDRICAL_X = 4,
+    ENGINE_AGENT_UV_PROJECTION_CYLINDRICAL_Y = 5,
+    ENGINE_AGENT_UV_PROJECTION_CYLINDRICAL_Z = 6,
+    ENGINE_AGENT_UV_PROJECTION_SPHERICAL_X = 7,
+    ENGINE_AGENT_UV_PROJECTION_SPHERICAL_Y = 8,
+    ENGINE_AGENT_UV_PROJECTION_SPHERICAL_Z = 9
+};
+
+enum {
+    ENGINE_AGENT_ANIMATION_PROPERTY_FLOAT = 0,
+    ENGINE_AGENT_ANIMATION_PROPERTY_VEC2 = 1,
+    ENGINE_AGENT_ANIMATION_PROPERTY_VEC3 = 2,
+    ENGINE_AGENT_ANIMATION_PROPERTY_VEC4 = 3
+};
+
+enum {
+    ENGINE_AGENT_SCULPT_BRUSH_DRAW = 0,
+    ENGINE_AGENT_SCULPT_BRUSH_INFLATE = 1,
+    ENGINE_AGENT_SCULPT_BRUSH_SMOOTH = 2,
+    ENGINE_AGENT_SCULPT_BRUSH_PINCH = 3,
+    ENGINE_AGENT_SCULPT_BRUSH_FLATTEN = 4,
+    ENGINE_AGENT_SCULPT_BRUSH_GRAB = 5,
+    ENGINE_AGENT_SCULPT_BRUSH_CLAY = 6,
+    ENGINE_AGENT_SCULPT_BRUSH_SCRAPE = 7,
+    ENGINE_AGENT_SCULPT_BRUSH_MASK = 8,
+    ENGINE_AGENT_SCULPT_BRUSH_CREASE = 9
+};
+
+enum {
+    ENGINE_AGENT_MESH_PRIMITIVE_CUBE = 0,
+    ENGINE_AGENT_MESH_PRIMITIVE_SPHERE = 1,
+    ENGINE_AGENT_MESH_PRIMITIVE_PLANE = 2,
+    ENGINE_AGENT_MESH_PRIMITIVE_CYLINDER = 3
+};
+
+typedef struct EngineAgentUvMetrics {
+    uint32_t degenerate_faces;
+    uint32_t overlapping_faces;
+    float max_area_distortion;
+    float max_angle_distortion_degrees;
+    float max_overlap_fraction;
+} EngineAgentUvMetrics;
+
+typedef struct EngineAgentMaterialIssue {
+    uint32_t severity;
+    uint32_t node_id;
+    uint32_t link_id;
+    uint32_t reserved;
+    char code[ENGINE_AGENT_MATERIAL_ISSUE_CODE_CAP];
+    char message[ENGINE_AGENT_MATERIAL_ISSUE_MESSAGE_CAP];
+} EngineAgentMaterialIssue;
+
+typedef struct EngineAgentAnimationPose {
+    EngineAgentVec3 position;
+    EngineAgentVec3 rotation;
+    EngineAgentVec3 scale;
+    uint32_t has_position;
+    uint32_t has_rotation;
+    uint32_t has_scale;
+    uint32_t reserved;
+} EngineAgentAnimationPose;
+
+typedef struct EngineAgentSculptBrush {
+    int32_t type;
+    float radius;
+    float strength;
+    float falloff;
+    uint32_t mirror_mask;
+    EngineAgentVec3 center;
+    EngineAgentVec3 grab_delta;
+    EngineAgentVec3 flatten_normal;
+} EngineAgentSculptBrush;
+
+typedef struct EngineAgentSculptVertex {
+    EngineAgentVec3 position;
+    EngineAgentVec3 normal;
+    float mask;
+    uint32_t locked;
+} EngineAgentSculptVertex;
+
+typedef struct EngineAgentDomainMeshStats {
+    uint32_t struct_size;
+    uint32_t vertex_count;
+    uint32_t triangle_count;
+    uint32_t reserved;
+    float surface_area;
+    float signed_volume;
+    EngineAgentVec3 bounds_min;
+    EngineAgentVec3 bounds_max;
+    uint32_t is_closed_manifold;
+    uint32_t reserved2;
+} EngineAgentDomainMeshStats;
+
+typedef void* EngineAgentUvHandle;
+typedef void* EngineAgentMaterialGraphHandle;
+typedef void* EngineAgentAnimationHandle;
+typedef void* EngineAgentRigHandle;
+typedef void* EngineAgentSculptHandle;
+typedef void* EngineAgentDomainMeshHandle;
+
+ENGINE_AGENT_API EngineAgentUvHandle EngineAgent_UvCreate(
+    const EngineAgentVec3* positions, uint32_t vertex_count,
+    const uint32_t* indices, uint32_t index_count, const float* uvs);
+ENGINE_AGENT_API void EngineAgent_UvDestroy(EngineAgentUvHandle handle);
+ENGINE_AGENT_API int32_t EngineAgent_UvAnalyze(
+    EngineAgentUvHandle handle, EngineAgentUvMetrics* out);
+ENGINE_AGENT_API int32_t EngineAgent_UvRepair(
+    EngineAgentUvHandle handle, int32_t projection, float padding,
+    float max_area_distortion, float max_angle_distortion_degrees,
+    float max_overlap_fraction, EngineAgentUvMetrics* out_metrics);
+ENGINE_AGENT_API int32_t EngineAgent_UvGetUvs(
+    EngineAgentUvHandle handle, float* out_uvs, uint32_t capacity_vertices,
+    uint32_t* out_count);
+
+ENGINE_AGENT_API EngineAgentMaterialGraphHandle
+EngineAgent_MaterialGraphCreate(void);
+ENGINE_AGENT_API void EngineAgent_MaterialGraphDestroy(
+    EngineAgentMaterialGraphHandle handle);
+ENGINE_AGENT_API int32_t EngineAgent_MaterialGraphAddNode(
+    EngineAgentMaterialGraphHandle handle, const char* kind,
+    const char* name, float x, float y, uint32_t* out_node_id);
+ENGINE_AGENT_API int32_t EngineAgent_MaterialGraphAddLink(
+    EngineAgentMaterialGraphHandle handle, uint32_t from_node,
+    uint32_t from_output, uint32_t to_node, uint32_t to_input,
+    uint32_t* out_link_id);
+ENGINE_AGENT_API int32_t EngineAgent_MaterialGraphSetNodeValues(
+    EngineAgentMaterialGraphHandle handle, uint32_t node_id,
+    const float values[4]);
+ENGINE_AGENT_API int32_t EngineAgent_MaterialGraphSetTexturePath(
+    EngineAgentMaterialGraphHandle handle, uint32_t node_id,
+    const char* path);
+ENGINE_AGENT_API int32_t EngineAgent_MaterialGraphCompile(
+    EngineAgentMaterialGraphHandle handle, int32_t* out_compiled,
+    char* out_glsl, int32_t glsl_cap, EngineAgentMaterialIssue* out_issues,
+    uint32_t issue_capacity, uint32_t* out_issue_count);
+ENGINE_AGENT_API int32_t EngineAgent_MaterialGraphAutoRepairCompile(
+    EngineAgentMaterialGraphHandle handle, int32_t max_iterations,
+    int32_t* out_compiled, char* out_glsl, int32_t glsl_cap,
+    EngineAgentMaterialIssue* out_issues, uint32_t issue_capacity,
+    uint32_t* out_issue_count);
+
+ENGINE_AGENT_API EngineAgentAnimationHandle
+EngineAgent_AnimationCreate(void);
+ENGINE_AGENT_API void EngineAgent_AnimationDestroy(
+    EngineAgentAnimationHandle handle);
+ENGINE_AGENT_API int32_t EngineAgent_AnimationAddTrack(
+    EngineAgentAnimationHandle handle, const char* name,
+    int32_t property_type, const char* target_path, const char* property,
+    uint32_t* out_track_id);
+ENGINE_AGENT_API int32_t EngineAgent_AnimationAddKeyframe(
+    EngineAgentAnimationHandle handle, uint32_t track_id, float time,
+    const float values[4], uint32_t* out_keyframe_id);
+ENGINE_AGENT_API int32_t EngineAgent_AnimationSamplePose(
+    EngineAgentAnimationHandle handle, const char* target_path, float time,
+    EngineAgentAnimationPose* out_pose);
+ENGINE_AGENT_API int32_t EngineAgent_AnimationRetime(
+    EngineAgentAnimationHandle handle, float scale, float offset);
+
+ENGINE_AGENT_API EngineAgentRigHandle EngineAgent_RigCreate(void);
+ENGINE_AGENT_API void EngineAgent_RigDestroy(EngineAgentRigHandle handle);
+ENGINE_AGENT_API int32_t EngineAgent_RigAddBone(
+    EngineAgentRigHandle handle, const char* name, uint32_t parent_bone_id,
+    const EngineAgentVec3* translation, const EngineAgentVec3* rotation,
+    const EngineAgentVec3* scale, uint32_t* out_bone_id);
+ENGINE_AGENT_API int32_t EngineAgent_RigSetVertexPositions(
+    EngineAgentRigHandle handle, const EngineAgentVec3* positions,
+    uint32_t count);
+ENGINE_AGENT_API int32_t EngineAgent_RigAutoBind(
+    EngineAgentRigHandle handle, uint32_t max_influences);
+ENGINE_AGENT_API int32_t EngineAgent_RigSetBoneLocalPose(
+    EngineAgentRigHandle handle, uint32_t bone_id,
+    const EngineAgentVec3* translation, const EngineAgentVec3* rotation,
+    const EngineAgentVec3* scale);
+ENGINE_AGENT_API int32_t EngineAgent_RigResetPoseToBind(
+    EngineAgentRigHandle handle);
+ENGINE_AGENT_API int32_t EngineAgent_RigDeformVertices(
+    EngineAgentRigHandle handle, EngineAgentVec3* out_positions,
+    uint32_t capacity, uint32_t* out_count);
+
+ENGINE_AGENT_API EngineAgentSculptHandle EngineAgent_SculptCreateFromMesh(
+    const EngineAgentVec3* positions, const EngineAgentVec3* normals,
+    uint32_t vertex_count, const uint32_t* indices, uint32_t index_count,
+    const char* name);
+ENGINE_AGENT_API void EngineAgent_SculptDestroy(
+    EngineAgentSculptHandle handle);
+ENGINE_AGENT_API int32_t EngineAgent_SculptApplyBrush(
+    EngineAgentSculptHandle handle, const EngineAgentSculptBrush* brush);
+ENGINE_AGENT_API int32_t EngineAgent_SculptSubdivide(
+    EngineAgentSculptHandle handle, int32_t iterations);
+ENGINE_AGENT_API int32_t EngineAgent_SculptSymmetrize(
+    EngineAgentSculptHandle handle, int32_t axis, int32_t keep_positive,
+    float epsilon);
+ENGINE_AGENT_API int32_t EngineAgent_SculptSetLocked(
+    EngineAgentSculptHandle handle, const uint32_t* indices, uint32_t count,
+    int32_t locked);
+ENGINE_AGENT_API int32_t EngineAgent_SculptPaintMask(
+    EngineAgentSculptHandle handle, const EngineAgentVec3* center,
+    float radius, float value);
+ENGINE_AGENT_API int32_t EngineAgent_SculptGetCounts(
+    EngineAgentSculptHandle handle, uint32_t* out_vertices,
+    uint32_t* out_triangles);
+ENGINE_AGENT_API int32_t EngineAgent_SculptExportVertices(
+    EngineAgentSculptHandle handle, EngineAgentSculptVertex* out_vertices,
+    uint32_t capacity, uint32_t* out_count);
+ENGINE_AGENT_API int32_t EngineAgent_SculptExportIndices(
+    EngineAgentSculptHandle handle, uint32_t* out_indices,
+    uint32_t capacity, uint32_t* out_count);
+
+ENGINE_AGENT_API EngineAgentDomainMeshHandle EngineAgent_MeshCreate(void);
+ENGINE_AGENT_API void EngineAgent_MeshDestroy(
+    EngineAgentDomainMeshHandle handle);
+ENGINE_AGENT_API int32_t EngineAgent_MeshCreatePrimitive(
+    EngineAgentDomainMeshHandle handle, int32_t primitive, float a, float b,
+    int32_t segments);
+ENGINE_AGENT_API int32_t EngineAgent_MeshAnalyze(
+    EngineAgentDomainMeshHandle handle, EngineAgentDomainMeshStats* out);
+ENGINE_AGENT_API int32_t EngineAgent_MeshCenterToOrigin(
+    EngineAgentDomainMeshHandle handle, EngineAgentVec3* out_center);
+ENGINE_AGENT_API int32_t EngineAgent_MeshBakeTransform(
+    EngineAgentDomainMeshHandle handle, const float matrix[16]);
+ENGINE_AGENT_API int32_t EngineAgent_MeshSubdivideFaces(
+    EngineAgentDomainMeshHandle handle, const uint32_t* faces,
+    uint32_t count);
+ENGINE_AGENT_API int32_t EngineAgent_MeshSymmetrize(
+    EngineAgentDomainMeshHandle handle, int32_t axis, int32_t keep_positive,
+    float epsilon);
+ENGINE_AGENT_API int32_t EngineAgent_MeshGetCounts(
+    EngineAgentDomainMeshHandle handle, uint32_t* out_vertices,
+    uint32_t* out_triangles);
+ENGINE_AGENT_API int32_t EngineAgent_MeshExportPositions(
+    EngineAgentDomainMeshHandle handle, EngineAgentVec3* out_positions,
+    uint32_t capacity, uint32_t* out_count);
+ENGINE_AGENT_API int32_t EngineAgent_MeshExportIndices(
+    EngineAgentDomainMeshHandle handle, uint32_t* out_indices,
+    uint32_t capacity, uint32_t* out_count);

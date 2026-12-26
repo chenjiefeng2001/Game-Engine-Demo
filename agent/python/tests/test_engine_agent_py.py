@@ -26,7 +26,7 @@ import engine_agent as ea  # noqa: E402
 
 
 def test_abi_constants_and_helpers():
-    assert ea.abi_version() == ea.ABI_VERSION == (1 << 16) | 10
+    assert ea.abi_version() == ea.ABI_VERSION == (1 << 16) | 11
     assert ea.MAX_BATCH_ITEMS == 100000
     assert ea.MAX_PIE_INPUT_EVENTS == 4096
     assert ea.PERMISSION_ALL == 0x3F

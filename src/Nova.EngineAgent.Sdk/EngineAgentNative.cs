@@ -698,6 +698,323 @@ internal static unsafe class EngineAgentNative
     internal static extern int EngineAgent_ResetFrameObserver(
         IntPtr observer);
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct UvMetricsRaw
+    {
+        public uint degenerate_faces;
+        public uint overlapping_faces;
+        public float max_area_distortion;
+        public float max_angle_distortion_degrees;
+        public float max_overlap_fraction;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct MaterialIssueRaw
+    {
+        public uint severity;
+        public uint node_id;
+        public uint link_id;
+        public uint reserved;
+        public fixed byte code[64];
+        public fixed byte message[256];
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct AnimationPoseRaw
+    {
+        public Vec3Raw position;
+        public Vec3Raw rotation;
+        public Vec3Raw scale;
+        public uint has_position;
+        public uint has_rotation;
+        public uint has_scale;
+        public uint reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SculptBrushRaw
+    {
+        public int type;
+        public float radius;
+        public float strength;
+        public float falloff;
+        public uint mirror_mask;
+        public Vec3Raw center;
+        public Vec3Raw grab_delta;
+        public Vec3Raw flatten_normal;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SculptVertexRaw
+    {
+        public Vec3Raw position;
+        public Vec3Raw normal;
+        public float mask;
+        public uint locked;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct DomainMeshStatsRaw
+    {
+        public uint struct_size;
+        public uint vertex_count;
+        public uint triangle_count;
+        public uint reserved;
+        public float surface_area;
+        public float signed_volume;
+        public Vec3Raw bounds_min;
+        public Vec3Raw bounds_max;
+        public uint is_closed_manifold;
+        public uint reserved2;
+    }
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern IntPtr EngineAgent_UvCreate(Vec3Raw* positions,
+        uint vertexCount, uint* indices, uint indexCount, float* uvs);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern void EngineAgent_UvDestroy(IntPtr handle);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_UvAnalyze(IntPtr handle,
+        UvMetricsRaw* outMetrics);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_UvRepair(IntPtr handle, int projection,
+        float padding, float maxAreaDistortion,
+        float maxAngleDistortionDegrees, float maxOverlapFraction,
+        UvMetricsRaw* outMetrics);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_UvGetUvs(IntPtr handle,
+        float* outUvs, uint capacityVertices, uint* outCount);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern IntPtr EngineAgent_MaterialGraphCreate();
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern void EngineAgent_MaterialGraphDestroy(IntPtr handle);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_MaterialGraphAddNode(IntPtr handle,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? kind,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? name, float x, float y,
+        uint* outNodeId);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_MaterialGraphAddLink(IntPtr handle,
+        uint fromNode, uint fromOutput, uint toNode, uint toInput,
+        uint* outLinkId);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_MaterialGraphSetNodeValues(
+        IntPtr handle, uint nodeId, float* values);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_MaterialGraphSetTexturePath(
+        IntPtr handle, uint nodeId,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? path);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_MaterialGraphCompile(IntPtr handle,
+        int* outCompiled, byte* outGlsl, int glslCap,
+        MaterialIssueRaw* outIssues, uint issueCapacity, uint* outIssueCount);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_MaterialGraphAutoRepairCompile(
+        IntPtr handle, int maxIterations, int* outCompiled, byte* outGlsl,
+        int glslCap, MaterialIssueRaw* outIssues, uint issueCapacity,
+        uint* outIssueCount);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern IntPtr EngineAgent_AnimationCreate();
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern void EngineAgent_AnimationDestroy(IntPtr handle);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_AnimationAddTrack(IntPtr handle,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? name,
+        int propertyType,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? targetPath,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? property,
+        uint* outTrackId);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_AnimationAddKeyframe(IntPtr handle,
+        uint trackId, float time, float* values, uint* outKeyframeId);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_AnimationSamplePose(IntPtr handle,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? targetPath, float time,
+        AnimationPoseRaw* outPose);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_AnimationRetime(IntPtr handle,
+        float scale, float offset);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern IntPtr EngineAgent_RigCreate();
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern void EngineAgent_RigDestroy(IntPtr handle);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_RigAddBone(IntPtr handle,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? name,
+        uint parentBoneId, Vec3Raw* translation, Vec3Raw* rotation,
+        Vec3Raw* scale, uint* outBoneId);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_RigSetVertexPositions(IntPtr handle,
+        Vec3Raw* positions, uint count);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_RigAutoBind(IntPtr handle,
+        uint maxInfluences);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_RigSetBoneLocalPose(IntPtr handle,
+        uint boneId, Vec3Raw* translation, Vec3Raw* rotation, Vec3Raw* scale);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_RigResetPoseToBind(IntPtr handle);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_RigDeformVertices(IntPtr handle,
+        Vec3Raw* outPositions, uint capacity, uint* outCount);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern IntPtr EngineAgent_SculptCreateFromMesh(
+        Vec3Raw* positions, Vec3Raw* normals, uint vertexCount,
+        uint* indices, uint indexCount,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? name);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern void EngineAgent_SculptDestroy(IntPtr handle);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_SculptApplyBrush(IntPtr handle,
+        SculptBrushRaw* brush);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_SculptSubdivide(IntPtr handle,
+        int iterations);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_SculptSymmetrize(IntPtr handle,
+        int axis, int keepPositive, float epsilon);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_SculptSetLocked(IntPtr handle,
+        uint* indices, uint count, int locked);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_SculptPaintMask(IntPtr handle,
+        Vec3Raw* center, float radius, float value);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_SculptGetCounts(IntPtr handle,
+        uint* outVertices, uint* outTriangles);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_SculptExportVertices(IntPtr handle,
+        SculptVertexRaw* outVertices, uint capacity, uint* outCount);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_SculptExportIndices(IntPtr handle,
+        uint* outIndices, uint capacity, uint* outCount);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern IntPtr EngineAgent_MeshCreate();
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern void EngineAgent_MeshDestroy(IntPtr handle);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_MeshCreatePrimitive(IntPtr handle,
+        int primitive, float a, float b, int segments);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_MeshAnalyze(IntPtr handle,
+        DomainMeshStatsRaw* outStats);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_MeshCenterToOrigin(IntPtr handle,
+        Vec3Raw* outCenter);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_MeshBakeTransform(IntPtr handle,
+        float* matrix);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_MeshSubdivideFaces(IntPtr handle,
+        uint* faces, uint count);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_MeshSymmetrize(IntPtr handle,
+        int axis, int keepPositive, float epsilon);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_MeshGetCounts(IntPtr handle,
+        uint* outVertices, uint* outTriangles);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_MeshExportPositions(IntPtr handle,
+        Vec3Raw* outPositions, uint capacity, uint* outCount);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+    internal static extern int EngineAgent_MeshExportIndices(IntPtr handle,
+        uint* outIndices, uint capacity, uint* outCount);
+
     internal static unsafe string ReadFixedUtf8(byte* pointer, int capacity)
     {
         int length = 0;
