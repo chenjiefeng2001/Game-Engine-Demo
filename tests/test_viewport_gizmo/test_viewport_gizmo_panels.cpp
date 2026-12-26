@@ -39,6 +39,8 @@
 #include "Engine/Editor/EditorDockspaceLayoutTools.h"
 #include "Engine/Editor/EditorPreferencesTools.h"
 #include "Engine/Editor/EditorAssetOpenTools.h"
+#include "Engine/Editor/EditorCameraBookmarkTools.h"
+#include "Engine/Editor/EditorTools.h"
 #include "Engine/Editor/MainMenuBar.h"
 #include "Engine/Core/GameObject/LightComponent.h"
 #include "Engine/Core/Scene/SceneManager.h"
@@ -6759,6 +6761,241 @@ TEST(AnimationEditorPanel, SavesAndLoadsClipFilesFailClosed) {
     EXPECT_EQ(loaded.GetCurveEditor().GetTrackCount(), loadedTracks);
     EXPECT_FALSE(loaded.LoadClipFromFile((dir / "missing.anim").string()));
 
+    fs::remove_all(dir, ec);
+}
+
+TEST(EditorCameraBookmarkTools, RoundTripsAndRejectsMalformedBookmarkFiles) {
+    using namespace Engine;
+    namespace fs = std::filesystem;
+
+    CameraBookmarkTable table = MakeDefaultCameraBookmarkTable();
+    CameraBookmark overview;
+    overview.name = "Overview";
+    overview.position = Vec3(1.0f, 2.0f, 3.0f);
+    overview.focusPoint = Vec3(4.0f, 5.0f, 6.0f);
+    overview.distance = 7.0f;
+    overview.yaw = 15.0f;
+    overview.pitch = -20.0f;
+    overview.orbitYaw = 3.0f;
+    overview.orbitPitch = -4.0f;
+    overview.roll = 30.0f;
+    overview.fieldOfView = 55.0f;
+    overview.orthographicSize = 8.0f;
+    overview.nearPlane = 0.2f;
+    overview.farPlane = 900.0f;
+    overview.orthographic = false;
+    overview.valid = true;
+    EXPECT_TRUE(IsValidCameraBookmark(overview));
+    table[0] = overview;
+
+    CameraBookmark topDown;
+    topDown.name = "Top Down";
+    topDown.position = Vec3(0.0f, 10.0f, 0.0f);
+    topDown.focusPoint = Vec3(0.0f, 0.0f, 0.0f);
+    topDown.distance = 10.0f;
+    topDown.yaw = 0.0f;
+    topDown.pitch = 90.0f;
+    topDown.roll = 0.0f;
+    topDown.fieldOfView = 45.0f;
+    topDown.orthographicSize = 12.0f;
+    topDown.nearPlane = 0.1f;
+    topDown.farPlane = 500.0f;
+    topDown.orthographic = true;
+    topDown.valid = true;
+    table[9] = topDown;
+
+    const nlohmann::json json = CameraBookmarkTableToJson(table);
+    ASSERT_TRUE(json["bookmarks"].is_array());
+    ASSERT_EQ(json["bookmarks"].size(), 2u);
+
+    CameraBookmarkTable parsed;
+    ASSERT_TRUE(ParseCameraBookmarkTableJson(json, parsed));
+    EXPECT_TRUE(parsed[0].valid);
+    EXPECT_EQ(parsed[0].name, "Overview");
+    EXPECT_EQ(parsed[0].position, Vec3(1.0f, 2.0f, 3.0f));
+    EXPECT_EQ(parsed[0].focusPoint, Vec3(4.0f, 5.0f, 6.0f));
+    EXPECT_FLOAT_EQ(parsed[0].distance, 7.0f);
+    EXPECT_FLOAT_EQ(parsed[0].yaw, 15.0f);
+    EXPECT_FLOAT_EQ(parsed[0].pitch, -20.0f);
+    EXPECT_FLOAT_EQ(parsed[0].orbitYaw, 3.0f);
+    EXPECT_FLOAT_EQ(parsed[0].orbitPitch, -4.0f);
+    EXPECT_FLOAT_EQ(parsed[0].roll, 30.0f);
+    EXPECT_FLOAT_EQ(parsed[0].fieldOfView, 55.0f);
+    EXPECT_FLOAT_EQ(parsed[0].orthographicSize, 8.0f);
+    EXPECT_FLOAT_EQ(parsed[0].nearPlane, 0.2f);
+    EXPECT_FLOAT_EQ(parsed[0].farPlane, 900.0f);
+    EXPECT_FALSE(parsed[0].orthographic);
+    EXPECT_TRUE(parsed[9].valid);
+    EXPECT_EQ(parsed[9].name, "Top Down");
+    EXPECT_TRUE(parsed[9].orthographic);
+    EXPECT_FALSE(parsed[1].valid);
+    EXPECT_EQ(parsed[1].name, "Bookmark 2");
+
+    const fs::path dir =
+        fs::temp_directory_path() / "engine_camera_bookmark_tools_tests";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    const std::string path = (dir / "bookmarks.json").string();
+
+    ASSERT_TRUE(SaveCameraBookmarkTableToFile(table, path));
+    CameraBookmarkTable loaded;
+    ASSERT_TRUE(LoadCameraBookmarkTableFromFile(path, loaded));
+    EXPECT_TRUE(loaded[0].valid);
+    EXPECT_EQ(loaded[0].name, "Overview");
+    EXPECT_TRUE(loaded[9].valid);
+    EXPECT_EQ(loaded[9].name, "Top Down");
+
+    // 失败关闭：结构/范围错误一律拒绝，且不写 out。
+    CameraBookmarkTable sentinel = MakeDefaultCameraBookmarkTable();
+    sentinel[0].name = "Keep";
+    auto reject = [&sentinel](const nlohmann::json& bad) {
+        return !ParseCameraBookmarkTableJson(bad, sentinel) &&
+               sentinel[0].name == "Keep" && !sentinel[0].valid;
+    };
+    nlohmann::json bad = json;
+    bad["format"] = "Other";
+    EXPECT_TRUE(reject(bad));
+    bad = json;
+    bad["version"] = 2;
+    EXPECT_TRUE(reject(bad));
+    bad = json;
+    bad["bookmarks"] = nlohmann::json::object();
+    EXPECT_TRUE(reject(bad));
+    bad = json;
+    bad["bookmarks"][0]["index"] = 10;
+    EXPECT_TRUE(reject(bad));
+    bad = json;
+    bad["bookmarks"][0]["index"] = -1;
+    EXPECT_TRUE(reject(bad));
+    bad = json;
+    bad["bookmarks"][0]["index"] = "0";
+    EXPECT_TRUE(reject(bad));
+    bad = json;
+    {
+        const nlohmann::json duplicate = bad["bookmarks"][0];
+        bad["bookmarks"].push_back(duplicate);
+    }
+    EXPECT_TRUE(reject(bad));
+    bad = json;
+    bad["bookmarks"][0].erase("name");
+    EXPECT_TRUE(reject(bad));
+    bad = json;
+    bad["bookmarks"][0]["position"] = nlohmann::json::array({1.0, 2.0});
+    EXPECT_TRUE(reject(bad));
+    bad = json;
+    bad["bookmarks"][0]["focusPoint"][0] = "x";
+    EXPECT_TRUE(reject(bad));
+    bad = json;
+    bad["bookmarks"][0]["distance"] = 0.0;
+    EXPECT_TRUE(reject(bad));
+    bad = json;
+    bad["bookmarks"][0]["pitch"] = 91.0;
+    EXPECT_TRUE(reject(bad));
+    bad = json;
+    bad["bookmarks"][0]["fieldOfView"] = 180.0;
+    EXPECT_TRUE(reject(bad));
+    bad = json;
+    bad["bookmarks"][0]["nearPlane"] = 0.0;
+    EXPECT_TRUE(reject(bad));
+    bad = json;
+    bad["bookmarks"][0]["farPlane"] = 0.1;
+    EXPECT_TRUE(reject(bad));
+    bad = json;
+    bad["bookmarks"][0]["orthographic"] = 1;
+    EXPECT_TRUE(reject(bad));
+
+    EXPECT_FALSE(SaveCameraBookmarkTableToFile(table, ""));
+    EXPECT_FALSE(SaveCameraBookmarkTableToFile(
+        table, (dir / "missing_parent" / "bookmarks.json").string()));
+    EXPECT_FALSE(LoadCameraBookmarkTableFromFile("", loaded));
+    EXPECT_FALSE(LoadCameraBookmarkTableFromFile(
+        (dir / "missing.json").string(), loaded));
+    const std::string corrupt = (dir / "corrupt.json").string();
+    {
+        std::ofstream out(corrupt);
+        out << "{ not valid json";
+    }
+    EXPECT_FALSE(LoadCameraBookmarkTableFromFile(corrupt, loaded));
+    fs::remove_all(dir, ec);
+}
+
+TEST(EditorCameraBookmarkPersistence, SavesLoadsAndFailsClosed) {
+    using namespace Engine;
+    namespace fs = std::filesystem;
+
+    const fs::path dir =
+        fs::temp_directory_path() / "engine_camera_bookmark_persistence_tests";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    const std::string path = (dir / "bookmarks.json").string();
+    const std::string corruptPath = (dir / "corrupt.json").string();
+    {
+        std::ofstream out(corruptPath);
+        out << "{ broken";
+    }
+
+    SetCameraBookmarkStoragePath(path);
+    EXPECT_EQ(GetCameraBookmarkStoragePath(), path);
+
+    EditorCamera camera;
+    camera.SetViewportSize(1280.0f, 720.0f);
+    camera.SetFocusPoint(Vec3(2.0f, 3.0f, 4.0f));
+    camera.SetDistance(9.0f);
+    camera.SetYaw(-40.0f);
+    camera.SetPitch(20.0f);
+    camera.SetRoll(10.0f);
+    CameraBookmark expected;
+    ASSERT_TRUE(CaptureCameraBookmark(camera, expected));
+
+    ASSERT_TRUE(SaveCameraBookmark(3, camera));
+    EXPECT_TRUE(HasCameraBookmark(3));
+    EXPECT_TRUE(fs::exists(path));
+
+    // 模拟重启：清空内存后从同一路径惰性装载。
+    SetCameraBookmarkStoragePath(path);
+    EXPECT_FALSE(HasCameraBookmark(0));
+    EXPECT_TRUE(HasCameraBookmark(3));
+
+    EditorCamera restored;
+    restored.SetViewportSize(1280.0f, 720.0f);
+    ASSERT_TRUE(LoadCameraBookmark(3, restored));
+    restored.OnUpdate(0.0f);
+    EXPECT_FLOAT_EQ(restored.GetYaw(), expected.yaw);
+    EXPECT_FLOAT_EQ(restored.GetPitch(), expected.pitch);
+    EXPECT_FLOAT_EQ(restored.GetRoll(), expected.roll);
+    EXPECT_FLOAT_EQ(restored.GetFocusPoint().x, expected.focusPoint.x);
+    EXPECT_FLOAT_EQ(restored.GetFocusPoint().y, expected.focusPoint.y);
+    EXPECT_FLOAT_EQ(restored.GetFocusPoint().z, expected.focusPoint.z);
+
+    // 非法相机不覆盖已有书签。
+    EditorCamera badCamera;
+    badCamera.SetFieldOfView(std::numeric_limits<float>::quiet_NaN());
+    EXPECT_FALSE(SaveCameraBookmark(3, badCamera));
+    EXPECT_TRUE(HasCameraBookmark(3));
+
+    // 其余槽位保存后落盘；损坏文件载入失败不破坏现有内存状态。
+    ASSERT_TRUE(SaveCameraBookmark(2, camera));
+    EXPECT_TRUE(HasCameraBookmark(2));
+    EXPECT_FALSE(LoadCameraBookmarksFromFile(corruptPath));
+    EXPECT_TRUE(HasCameraBookmark(2));
+    EXPECT_TRUE(HasCameraBookmark(3));
+    EXPECT_FALSE(LoadCameraBookmarksFromFile(""));
+    EXPECT_FALSE(LoadCameraBookmarksFromFile((dir / "missing.json").string()));
+    EXPECT_FALSE(SaveCameraBookmarksToFile(""));
+
+    const std::string copyPath = (dir / "copy.json").string();
+    EXPECT_TRUE(SaveCameraBookmarksToFile(copyPath));
+    EXPECT_TRUE(fs::exists(copyPath));
+    SetCameraBookmarkStoragePath(copyPath);
+    EXPECT_TRUE(HasCameraBookmark(2));
+    EXPECT_TRUE(HasCameraBookmark(3));
+
+    // 还原纯内存模式，避免影响同一进程中的其它书签用例。
+    SetCameraBookmarkStoragePath("");
+    EXPECT_EQ(GetCameraBookmarkStoragePath(), "");
+    EXPECT_FALSE(HasCameraBookmark(3));
     fs::remove_all(dir, ec);
 }
 
