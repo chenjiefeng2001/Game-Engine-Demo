@@ -165,22 +165,89 @@ namespace Engine {
             Vec3 rot   = transform.GetRotation();
             Vec3 scale = transform.GetScale();
 
+            // 多选编辑：主目标之外的值参与"混合"判定，标签后追加标记
+            //（Unity/Unreal 的 mixed value 语义）。
+            auto FieldLabel = [&](const char* label,
+                                  TransformEditField field,
+                                  const Vec3& primaryValue) {
+                if (!ctx.isMultiSelect) return std::string(label);
+                std::vector<Vec3> samples;
+                samples.reserve(ctx.multiTargets.size());
+                for (GameObject* target : ctx.multiTargets) {
+                    if (!target) continue;
+                    const auto& xf = target->GetTransform();
+                    switch (field) {
+                        case TransformEditField::Position:
+                            samples.push_back(xf.GetPosition());
+                            break;
+                        case TransformEditField::Rotation:
+                            samples.push_back(xf.GetRotation());
+                            break;
+                        case TransformEditField::Scale:
+                            samples.push_back(xf.GetScale());
+                            break;
+                    }
+                }
+                (void)primaryValue;
+                if (!IsMixedInspectorVec3(samples)) return std::string(label);
+                return std::string(label) + " *";
+            };
+
+            auto ApplyField = [&](TransformEditField field, const Vec3& before,
+                                  Vec3& after) {
+                if (field == TransformEditField::Position)
+                    transform.SetPosition(after);
+                else if (field == TransformEditField::Rotation)
+                    transform.SetRotation(after);
+                else
+                    transform.SetScale(after);
+
+                ctx.recordUndo();
+                if (ctx.onTransformEdited)
+                    ctx.onTransformEdited(field, before, after);
+                if (ctx.notifyModified) {
+                    switch (field) {
+                        case TransformEditField::Position:
+                            ctx.notifyModified("Position");
+                            break;
+                        case TransformEditField::Rotation:
+                            ctx.notifyModified("Rotation");
+                            break;
+                        case TransformEditField::Scale:
+                            ctx.notifyModified("Scale");
+                            break;
+                    }
+                }
+            };
+
             if (UI::BeginPropertyGrid("TransformGrid")) {
                 ImGui::BeginDisabled(ctx.isReadOnly);
-                if (UI::DrawVec3Control("Position", pos)) {
-                    transform.SetPosition(pos);
-                    ctx.recordUndo();
-                    if (ctx.notifyModified) ctx.notifyModified("Position");
+                {
+                    const Vec3 before = pos;
+                    if (UI::DrawVec3Control(
+                            FieldLabel("Position", TransformEditField::Position, pos)
+                                .c_str(),
+                            pos)) {
+                        ApplyField(TransformEditField::Position, before, pos);
+                    }
                 }
-                if (UI::DrawVec3Control("Rotation", rot)) {
-                    transform.SetRotation(rot);
-                    ctx.recordUndo();
-                    if (ctx.notifyModified) ctx.notifyModified("Rotation");
+                {
+                    const Vec3 before = rot;
+                    if (UI::DrawVec3Control(
+                            FieldLabel("Rotation", TransformEditField::Rotation, rot)
+                                .c_str(),
+                            rot)) {
+                        ApplyField(TransformEditField::Rotation, before, rot);
+                    }
                 }
-                if (UI::DrawVec3Control("Scale", scale, 1.0f)) {
-                    transform.SetScale(scale);
-                    ctx.recordUndo();
-                    if (ctx.notifyModified) ctx.notifyModified("Scale");
+                {
+                    const Vec3 before = scale;
+                    if (UI::DrawVec3Control(
+                            FieldLabel("Scale", TransformEditField::Scale, scale)
+                                .c_str(),
+                            scale, 1.0f)) {
+                        ApplyField(TransformEditField::Scale, before, scale);
+                    }
                 }
                 ImGui::EndDisabled();
                 UI::EndPropertyGrid();
@@ -327,13 +394,93 @@ namespace Engine {
 
     void InspectorPanel::SetMultiTarget(const std::vector<GameObject*>& targets) {
         if (m_Locked) return;
-        m_MultiTargets = targets;
-        if (!targets.empty())
-            m_Target = targets.front();
+        m_MultiTargets = SanitizeInspectorMultiTargets(targets);
+        if (!m_MultiTargets.empty())
+            m_Target = m_MultiTargets.front();
     }
 
     void InspectorPanel::ClearMultiTarget() {
+        if (m_Locked) return;
         m_MultiTargets.clear();
+    }
+
+    namespace {
+        const char* TransformFieldName(TransformEditField field) {
+            switch (field) {
+                case TransformEditField::Position: return "Position";
+                case TransformEditField::Rotation: return "Rotation";
+                case TransformEditField::Scale:    return "Scale";
+            }
+            return "Transform";
+        }
+
+        // 快照键必须与 ApplyObjectSnapshot 的约定一致（小写字面量），
+        // 否则撤销/重做会静默跳过该字段。
+        const char* TransformFieldSnapshotKey(TransformEditField field) {
+            switch (field) {
+                case TransformEditField::Position: return "position";
+                case TransformEditField::Rotation: return "rotation";
+                case TransformEditField::Scale:    return "scale";
+            }
+            return "";
+        }
+
+        Vec3 ReadTransformField(const TransformComponent& xf,
+                                TransformEditField field) {
+            switch (field) {
+                case TransformEditField::Position: return xf.GetPosition();
+                case TransformEditField::Rotation: return xf.GetRotation();
+                case TransformEditField::Scale:    return xf.GetScale();
+            }
+            return Vec3(0, 0, 0);
+        }
+
+        void WriteTransformField(TransformComponent& xf,
+                                 TransformEditField field, const Vec3& value) {
+            switch (field) {
+                case TransformEditField::Position: xf.SetPosition(value); break;
+                case TransformEditField::Rotation: xf.SetRotation(value); break;
+                case TransformEditField::Scale:    xf.SetScale(value); break;
+            }
+        }
+    } // anonymous namespace
+
+    int InspectorPanel::ApplyMultiTransformDelta(TransformEditField field,
+                                                 GameObject* primary,
+                                                 const Vec3& before,
+                                                 const Vec3& after) {
+        if (m_Locked || !primary) return 0;
+        if (m_MultiTargets.size() < 2) return 0;
+        if (std::find(m_MultiTargets.begin(), m_MultiTargets.end(), primary) ==
+            m_MultiTargets.end()) {
+            return 0;
+        }
+
+        int changed = 0;
+        for (GameObject* target : m_MultiTargets) {
+            if (!target || target == primary) continue;
+
+            auto& xf = target->GetTransform();
+            Vec3 value = ReadTransformField(xf, field);
+            const Vec3 previous = value;
+            if (!ApplyInspectorTransformDelta(before, after, value)) continue;
+            if (value.x == previous.x && value.y == previous.y &&
+                value.z == previous.z) {
+                continue;
+            }
+
+            WriteTransformField(xf, field, value);
+
+            nlohmann::json oldJ, newJ;
+            const char* snapshotKey = TransformFieldSnapshotKey(field);
+            oldJ[snapshotKey] = { previous.x, previous.y, previous.z };
+            newJ[snapshotKey] = { value.x, value.y, value.z };
+            UndoManager::RecordPropertyChange(target, "Transform", oldJ, newJ);
+
+            OnPropertyModified(target, TransformFieldName(field));
+            ++changed;
+        }
+        return changed;
     }
 
     DrawContext InspectorPanel::MakeDrawContext(GameObject* obj) {
@@ -353,6 +500,15 @@ namespace Engine {
         ctx.notifyModified = [this, obj](const char* propertyName) {
             OnPropertyModified(obj, propertyName);
         };
+
+        if (IsMultiSelection()) {
+            ctx.multiTargets = m_MultiTargets;
+            ctx.onTransformEdited =
+                [this, obj](TransformEditField field, const Vec3& before,
+                            const Vec3& after) {
+                    ApplyMultiTransformDelta(field, obj, before, after);
+                };
+        }
 
         return ctx;
     }
@@ -380,6 +536,19 @@ namespace Engine {
             ImGui::TextDisabled("No entity selected.");
             ImGui::End();
             return;
+        }
+
+        // 多选摘要：主目标编辑 + 余项按偏移量跟随
+        if (IsMultiSelection()) {
+            ImGui::TextColored(ImVec4(0.6f, 0.8f, 1.0f, 1.0f),
+                               "%zu objects selected (multi-edit)",
+                               m_MultiTargets.size());
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Transform edits on the primary object are "
+                                  "applied as an offset to every other\n"
+                                  "selected object; each target records its own "
+                                  "undo step.");
+            }
         }
 
         GameObject* obj = m_Target;

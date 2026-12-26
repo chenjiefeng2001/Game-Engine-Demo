@@ -306,7 +306,20 @@ namespace Engine {
         auto primary = m_Impl->m_Viewport.GetSelectedObject();
         m_Impl->m_SelectedObject = primary;
         if (m_Impl->m_Inspector) {
-            m_Impl->m_Inspector->SetTarget(primary.get());
+            // 视口的多选集合送入检视器（主目标排首位），以便多对象偏移编辑；
+            // 单选/空选退化为 SetTarget，顺带清掉旧的多选列表。
+            std::vector<GameObject*> targets;
+            for (const auto& weak : m_Impl->m_Viewport.GetSelection()) {
+                auto shared = weak.lock();
+                if (!shared || shared.get() == primary.get()) continue;
+                targets.push_back(shared.get());
+            }
+            if (primary && !targets.empty()) {
+                targets.insert(targets.begin(), primary.get());
+                m_Impl->m_Inspector->SetMultiTarget(targets);
+            } else {
+                m_Impl->m_Inspector->SetTarget(primary.get());
+            }
         }
         if (primary) {
             m_Impl->m_Viewport.GetCamera().SetFocusPoint(

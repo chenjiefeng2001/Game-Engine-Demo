@@ -32,6 +32,8 @@
 
 namespace Engine {
 
+    class GameObject;
+
     // ============================================================
     // 属性特性标记 (Attribute Flags)
     // ============================================================
@@ -169,6 +171,13 @@ namespace Engine {
         PropertyMeta meta;
     };
 
+    /// 多选编辑时被改写的变换字段（9.592）
+    enum class TransformEditField {
+        Position = 0,
+        Rotation = 1,
+        Scale = 2,
+    };
+
     // ============================================================
     // 组件绘制上下文 — 传递给自定义绘制器的环境信息
     // ============================================================
@@ -185,6 +194,14 @@ namespace Engine {
 
         // 属性修改通知（InspectorPanel 注入，供宿主监听修改事件）
         std::function<void(const char*)> notifyModified;
+
+        // 多选目标（含主目标；仅多选编辑时有意义，9.592）
+        std::vector<GameObject*> multiTargets;
+
+        // 主目标的变换字段编辑完成后回调：(field, 编辑前, 编辑后)。
+        // InspectorPanel 用它把偏移量应用给其余多选目标。
+        std::function<void(TransformEditField, const Vec3&, const Vec3&)>
+            onTransformEdited;
 
         // 搜索过滤
         std::string searchFilter;             ///< 当前搜索文本
