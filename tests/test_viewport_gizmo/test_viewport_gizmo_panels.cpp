@@ -5521,4 +5521,186 @@ TEST(ScenePanel, RoutesHierarchySelectionThroughMediator) {
     EXPECT_EQ(events.size(), 3u);
 }
 
+// ═══════════════════════════════════════════════════════════════
+// 9.592 多对象检视：多选归一化 / 混合值判定 / 变换偏移编辑
+// ═══════════════════════════════════════════════════════════════
+
+TEST(EditorInspectorTools, SanitizesMultiTargetsAndDetectsMixAndDeltas) {
+    using namespace Engine;
+    GameObject a("A");
+    GameObject b("B");
+    GameObject c("C");
+
+    // 空指针与重复项被丢弃，顺序保持。
+    auto list = SanitizeInspectorMultiTargets({&a, nullptr, &b, &a, &c, &b});
+    ASSERT_EQ(list.size(), 3u);
+    EXPECT_EQ(list[0], &a);
+    EXPECT_EQ(list[1], &b);
+    EXPECT_EQ(list[2], &c);
+
+    EXPECT_TRUE(SanitizeInspectorMultiTargets({}).empty());
+    EXPECT_TRUE(SanitizeInspectorMultiTargets({nullptr, nullptr}).empty());
+    EXPECT_TRUE(SanitizeInspectorMultiTargets({&a, &b}, 0).empty());
+
+    auto capped = SanitizeInspectorMultiTargets({&a, &b, &c}, 2);
+    ASSERT_EQ(capped.size(), 2u);
+    EXPECT_EQ(capped[0], &a);
+    EXPECT_EQ(capped[1], &b);
+
+    // 混合值判定：不足两个样本永不算混合；非有限值一律算混合。
+    EXPECT_FALSE(IsMixedInspectorVec3({Vec3(1, 2, 3)}));
+    EXPECT_FALSE(IsMixedInspectorVec3({Vec3(1, 2, 3), Vec3(1, 2, 3)}));
+    EXPECT_TRUE(IsMixedInspectorVec3({Vec3(1, 2, 3), Vec3(1, 2, 3.5f)}));
+    EXPECT_FALSE(IsMixedInspectorVec3({Vec3(1, 2, 3), Vec3(1, 2, 3.00001f)}, 1e-3f));
+    EXPECT_TRUE(IsMixedInspectorVec3({Vec3(1, 2, 3), Vec3(1, 2, 3.00001f)}, 1e-6f));
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_TRUE(IsMixedInspectorVec3({Vec3(1, 2, 3), Vec3(nan, 2, 3)}));
+
+    // 偏移应用：目标保留自身相对位置。
+    Vec3 target(10.0f, 0.0f, 0.0f);
+    EXPECT_TRUE(ApplyInspectorTransformDelta(Vec3(1, 0, 0), Vec3(4, 0, 0), target));
+    EXPECT_FLOAT_EQ(target.x, 13.0f);
+    EXPECT_FLOAT_EQ(target.y, 0.0f);
+    EXPECT_FLOAT_EQ(target.z, 0.0f);
+
+    // 非有限输入/结果失败关闭，目标保持原值。
+    Vec3 guard(2.0f, 3.0f, 4.0f);
+    EXPECT_FALSE(ApplyInspectorTransformDelta(Vec3(0, 0, 0), Vec3(nan, 0, 0), guard));
+    EXPECT_FALSE(ApplyInspectorTransformDelta(Vec3(nan, 0, 0), Vec3(1, 0, 0), guard));
+    EXPECT_FLOAT_EQ(guard.x, 2.0f);
+    EXPECT_FLOAT_EQ(guard.y, 3.0f);
+    EXPECT_FLOAT_EQ(guard.z, 4.0f);
+}
+
+TEST(InspectorPanel, MultiTargetSelectionIsSanitizedAndLockAware) {
+    using namespace Engine;
+    InspectorPanel panel;
+    GameObject a("A");
+    GameObject b("B");
+    GameObject c("C");
+
+    panel.SetMultiTarget({&a, nullptr, &b, &a});
+    EXPECT_EQ(panel.GetMultiTargetCount(), 2u);
+    ASSERT_EQ(panel.GetMultiTargets().size(), 2u);
+    EXPECT_EQ(panel.GetMultiTargets()[0], &a);
+    EXPECT_EQ(panel.GetMultiTargets()[1], &b);
+    EXPECT_EQ(panel.GetTarget(), &a);
+    EXPECT_TRUE(panel.IsMultiSelection());
+
+    // 锁定：多选与清空都不生效。
+    panel.SetLocked(true);
+    panel.SetMultiTarget({&c});
+    EXPECT_EQ(panel.GetMultiTargetCount(), 2u);
+    panel.ClearMultiTarget();
+    EXPECT_EQ(panel.GetMultiTargetCount(), 2u);
+    panel.SetLocked(false);
+
+    panel.ClearMultiTarget();
+    EXPECT_EQ(panel.GetMultiTargetCount(), 0u);
+    EXPECT_FALSE(panel.IsMultiSelection());
+    // 清空多选后主目标保持，单对象编辑继续。
+    EXPECT_EQ(panel.GetTarget(), &a);
+
+    panel.SetMultiTarget({&b, &c});
+    EXPECT_EQ(panel.GetTarget(), &b);
+    // 单目标赋值清掉多选列表。
+    panel.SetTarget(&c);
+    EXPECT_EQ(panel.GetMultiTargetCount(), 0u);
+    EXPECT_EQ(panel.GetTarget(), &c);
+
+    // 截断上限。
+    std::vector<GameObject*> many;
+    many.push_back(&a);
+    many.push_back(&b);
+    many.push_back(&c);
+    panel.SetMultiTarget(many);
+    EXPECT_EQ(panel.GetMultiTargetCount(), 3u);
+    EXPECT_LE(panel.GetMultiTargetCount(), kInspectorMaxMultiTargets);
+}
+
+TEST(InspectorPanel, ApplyMultiTransformDeltaOffsetsTargetsAndRecordsUndo) {
+    using namespace Engine;
+    std::string previousScene = UndoManager::Get().GetActiveScene();
+    UndoManager::Get().SetActiveScene("");
+    struct UndoReset {
+        std::string previousScene;
+        ~UndoReset() {
+            UndoManager::Get().SetObjectResolver(nullptr);
+            UndoManager::Get().GetGlobalStack().Clear();
+            UndoManager::Get().SetActiveScene(previousScene);
+        }
+    } reset{previousScene};
+    UndoManager::Get().GetGlobalStack().Clear();
+
+    GameObject a("A");
+    GameObject b("B");
+    GameObject c("C");
+    a.GetTransform().SetPosition(0.0f, 0.0f, 0.0f);
+    b.GetTransform().SetPosition(5.0f, 1.0f, 0.0f);
+    c.GetTransform().SetPosition(-2.0f, 3.0f, 1.0f);
+    UndoManager::Get().SetObjectResolver([&](uint64 id) -> GameObject* {
+        if (id == a.GetID()) return &a;
+        if (id == b.GetID()) return &b;
+        if (id == c.GetID()) return &c;
+        return nullptr;
+    });
+
+    InspectorPanel panel;
+    panel.SetMultiTarget({&a, &b, &c});
+
+    // 主目标已由控件写成 after；余项按 (before → after) 偏移。
+    const int changed = panel.ApplyMultiTransformDelta(
+        TransformEditField::Position, &a, Vec3(1.0f, 0.0f, 0.0f),
+        Vec3(3.0f, 0.0f, 0.0f));
+    EXPECT_EQ(changed, 2);
+    EXPECT_FLOAT_EQ(b.GetTransform().GetPosition().x, 7.0f);
+    EXPECT_FLOAT_EQ(b.GetTransform().GetPosition().y, 1.0f);
+    EXPECT_FLOAT_EQ(c.GetTransform().GetPosition().x, 0.0f);
+    EXPECT_FLOAT_EQ(c.GetTransform().GetPosition().z, 1.0f);
+
+    auto& stack = UndoManager::Get().GetGlobalStack();
+    ASSERT_EQ(stack.GetUndoCount(), 2u);
+    ASSERT_TRUE(stack.Undo());
+    EXPECT_FLOAT_EQ(c.GetTransform().GetPosition().x, -2.0f);
+    ASSERT_TRUE(stack.Undo());
+    EXPECT_FLOAT_EQ(b.GetTransform().GetPosition().x, 5.0f);
+
+    // 零偏移不产生命令。
+    EXPECT_EQ(panel.ApplyMultiTransformDelta(
+                  TransformEditField::Position, &a, Vec3(1, 1, 1),
+                  Vec3(1, 1, 1)),
+              0);
+    EXPECT_EQ(stack.GetUndoCount(), 0u);
+
+    // 锁定 / 主目标不在列表 / 非有限值 → 失败关闭。
+    panel.SetLocked(true);
+    EXPECT_EQ(panel.ApplyMultiTransformDelta(
+                  TransformEditField::Position, &a, Vec3(0, 0, 0),
+                  Vec3(1, 0, 0)),
+              0);
+    panel.SetLocked(false);
+    GameObject outside("Outside");
+    EXPECT_EQ(panel.ApplyMultiTransformDelta(
+                  TransformEditField::Position, &outside, Vec3(0, 0, 0),
+                  Vec3(1, 0, 0)),
+              0);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_EQ(panel.ApplyMultiTransformDelta(
+                  TransformEditField::Position, &a, Vec3(0, 0, 0),
+                  Vec3(nan, 0, 0)),
+              0);
+    EXPECT_FLOAT_EQ(b.GetTransform().GetPosition().x, 5.0f);
+    EXPECT_EQ(stack.GetUndoCount(), 0u);
+
+    // 旋转/缩放走同一偏移路径。
+    b.GetTransform().SetScale(Vec3(1.0f, 1.0f, 1.0f));
+    c.GetTransform().SetScale(Vec3(2.0f, 2.0f, 2.0f));
+    EXPECT_EQ(panel.ApplyMultiTransformDelta(TransformEditField::Scale, &a,
+                                            Vec3(1, 1, 1), Vec3(1, 2, 1)),
+              2);
+    EXPECT_FLOAT_EQ(b.GetTransform().GetScale().y, 2.0f);
+    EXPECT_FLOAT_EQ(c.GetTransform().GetScale().y, 3.0f);
+    EXPECT_FLOAT_EQ(c.GetTransform().GetScale().x, 2.0f);
+}
+
 } // namespace

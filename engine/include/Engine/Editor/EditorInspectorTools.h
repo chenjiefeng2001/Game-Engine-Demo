@@ -2,17 +2,26 @@
 
 /**
  * @file EditorInspectorTools.h
- * @brief Pure filtering and editability helpers for the Inspector panel
- *        (9.584).
+ * @brief Pure filtering, editability and multi-target helpers for the
+ *        Inspector panel (9.584 / 9.592).
  */
 
 #include "Engine/Types.h"
+#include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstddef>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace Engine {
+
+    class GameObject;
+
+    /// Hard cap on the multi-selection the Inspector accepts; anything past
+    /// it is truncated (the panel still edits the surviving targets).
+    inline constexpr size_t kInspectorMaxMultiTargets = 256;
 
     namespace EditorInspectorToolsDetail {
         inline std::string LowerAscii(std::string value) {
@@ -76,6 +85,76 @@ namespace Engine {
                                             bool showDisabled) {
         if (!showDisabled && !enabled) return false;
         return InspectorTextMatchesFilter(displayName, query, matchCase);
+    }
+
+    /// Normalises a multi-selection: null pointers and duplicates (pointer
+    /// identity) are dropped, original order is preserved and the list is
+    /// capped at @p limit. @p limit == 0 yields an empty list.
+    inline std::vector<GameObject*> SanitizeInspectorMultiTargets(
+        const std::vector<GameObject*>& targets,
+        size_t limit = kInspectorMaxMultiTargets) {
+        std::vector<GameObject*> sanitized;
+        if (limit == 0) return sanitized;
+        sanitized.reserve(std::min(targets.size(), limit));
+        for (GameObject* target : targets) {
+            if (!target) continue;
+            if (std::find(sanitized.begin(), sanitized.end(), target) !=
+                sanitized.end()) {
+                continue;
+            }
+            sanitized.push_back(target);
+            if (sanitized.size() >= limit) break;
+        }
+        return sanitized;
+    }
+
+    /// True when the sampled vectors are not all equal within @p epsilon,
+    /// i.e. the Inspector must label the field as mixed across the
+    /// multi-selection. Non-finite samples always count as mixed, and fewer
+    /// than two samples are never mixed.
+    inline bool IsMixedInspectorVec3(const std::vector<Vec3>& values,
+                                     float epsilon = 1e-4f) {
+        if (values.size() < 2) return false;
+        if (!std::isfinite(epsilon) || epsilon < 0.0f) epsilon = 1e-4f;
+        const Vec3& first = values.front();
+        if (!std::isfinite(first.x) || !std::isfinite(first.y) ||
+            !std::isfinite(first.z)) {
+            return true;
+        }
+        for (size_t i = 1; i < values.size(); ++i) {
+            const Vec3& value = values[i];
+            if (!std::isfinite(value.x) || !std::isfinite(value.y) ||
+                !std::isfinite(value.z)) {
+                return true;
+            }
+            if (std::fabs(value.x - first.x) > epsilon ||
+                std::fabs(value.y - first.y) > epsilon ||
+                std::fabs(value.z - first.z) > epsilon) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// Applies the primary target's edit as an offset (after - before) to
+    /// @p target. Fail-closed: a non-finite input or a non-finite result
+    /// leaves @p target untouched and returns false.
+    inline bool ApplyInspectorTransformDelta(const Vec3& before,
+                                             const Vec3& after,
+                                             Vec3& target) {
+        if (!std::isfinite(before.x) || !std::isfinite(before.y) ||
+            !std::isfinite(before.z) || !std::isfinite(after.x) ||
+            !std::isfinite(after.y) || !std::isfinite(after.z)) {
+            return false;
+        }
+        const Vec3 delta = after - before;
+        const Vec3 next = target + delta;
+        if (!std::isfinite(next.x) || !std::isfinite(next.y) ||
+            !std::isfinite(next.z)) {
+            return false;
+        }
+        target = next;
+        return true;
     }
 
 } // namespace Engine

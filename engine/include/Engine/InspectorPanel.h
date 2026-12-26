@@ -73,10 +73,27 @@ namespace Engine {
         void SetTarget(GameObject* target);
         GameObject* GetTarget() const { return m_Target; }
 
-        /** 多选设置（多个对象同时编辑） */
+        /** 多选设置（多个对象同时编辑）
+         *  列表会去空指针、去重（指针同一性）并按 kInspectorMaxMultiTargets
+         *  截断；index 0 成为主目标。锁定状态下忽略。 */
         void SetMultiTarget(const std::vector<GameObject*>& targets);
         void ClearMultiTarget();
         bool IsMultiSelection() const { return m_MultiTargets.size() > 1; }
+
+        /// 当前多选目标（已归一化，index 0 为主目标）
+        const std::vector<GameObject*>& GetMultiTargets() const {
+            return m_MultiTargets;
+        }
+        size_t GetMultiTargetCount() const { return m_MultiTargets.size(); }
+
+        /// 把主目标某字段的编辑量（before → after）以偏移量形式应用到
+        /// 其余多选目标，并为每个目标记录一条 Transform 撤销命令。
+        /// Fail-Closed：锁定 / 非多选 / 主目标不在列表 / 非有限值 → 不改动任何
+        /// 对象并返回 0；返回值是实际被改写的目标数（不含主目标）。
+        int ApplyMultiTransformDelta(TransformEditField field,
+                                     GameObject* primary,
+                                     const Vec3& before,
+                                     const Vec3& after);
 
         // ── 锁定 ──
         void SetLocked(bool locked) { m_Locked = locked; }
