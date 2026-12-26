@@ -290,6 +290,12 @@ namespace Engine {
         ImGui::TextDisabled("%d rows · %d selected",
                             static_cast<int>(m_FlatRows.size()), selectedCount);
 
+        if (m_RenamingNodeId == 0 && !ImGui::GetIO().WantTextInput &&
+            ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) &&
+            ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
+            DeleteSelectedObjects();
+        }
+
         ImGui::End();
     }
 
@@ -488,9 +494,24 @@ namespace Engine {
             }
 
             if (ImGui::BeginPopupContextItem("HierarchyRowCtx")) {
-                SetSelected(obj);
-                EventBus::Publish(EntitySelectedEvent{ obj });
-                DrawContextMenuItems(obj);
+                const auto selectedBefore = GetSelectedObjects();
+                const bool partOfMulti =
+                    selectedBefore.size() > 1 &&
+                    (m_Selected == obj ||
+                     m_MultiSelected.count(obj) > 0);
+                if (!partOfMulti) {
+                    SetSelected(obj);
+                    EventBus::Publish(EntitySelectedEvent{ obj });
+                }
+                if (GetSelectedObjects().size() > 1) {
+                    ImGui::TextDisabled("%zu objects selected",
+                                        GetSelectedObjects().size());
+                    ImGui::Separator();
+                    if (ImGui::MenuItem(ICON_FA_TRASH " Delete Selected"))
+                        m_PendingDeleteSelected = true;
+                } else {
+                    DrawContextMenuItems(obj);
+                }
                 ImGui::EndPopup();
             }
         }
@@ -578,8 +599,9 @@ namespace Engine {
 
         ImGui::Separator();
         if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del", false,
-                            !locked))
-            DeleteObject(obj);
+                            !locked)) {
+            m_PendingDestroyObj = KeepAlive(obj);
+        }
     }
 
     void SceneHierarchyPanel::SetSubtreeExpanded(GameObject* obj, bool expanded) {
@@ -690,29 +712,46 @@ namespace Engine {
     }
 
     bool SceneHierarchyPanel::Reparent(GameObject* child, GameObject* parent, int index) {
-        if (!child || !CanReparent(child, parent)) return false;
+        if (!child || !CanReparent(child, parent) || !m_Scene) return false;
+        const uint64 entityId = child->GetSceneEntityId();
+        if (entityId == 0) return false;
 
-        auto keepAlive = KeepAlive(child);
-        if (!keepAlive) return false;
+        auto indexOf = [](GameObject* obj,
+                          const std::vector<std::shared_ptr<GameObject>>& list) {
+            for (size_t i = 0; i < list.size(); ++i)
+                if (list[i].get() == obj) return static_cast<int>(i);
+            return -1;
+        };
+        GameObject* oldParent = child->GetParent();
+        const uint64 oldParentId = oldParent ? oldParent->GetSceneEntityId() : 0;
+        const int oldIndex = indexOf(
+            child, oldParent ? oldParent->GetChildren() : m_Scene->GetObjects());
+        const uint64 newParentId = parent ? parent->GetSceneEntityId() : 0;
 
-        if (GameObject* oldParent = child->GetParent()) {
-            if (oldParent == parent) {
-                if (index >= 0) parent->MoveChildToIndex(child, static_cast<size_t>(index));
-                return true;
-            }
-            oldParent->RemoveChild(child);
-        } else if (m_Scene) {
-            m_Scene->RemoveObject(child);
+        // Entity-ID based move keeps Scene registration/parent lists in sync
+        // for both "child -> root" and "root -> child" transitions.
+        std::string error;
+        if (oldParentId == newParentId) {
+            if (index < 0 || index == oldIndex) return true;
+            if (!m_Scene->SetEntitySiblingIndex(entityId, index, &error))
+                return false;
+        } else {
+            if (!m_Scene->SetEntityParent(entityId, newParentId,
+                                          ReparentMode::KeepLocal, &error))
+                return false;
+            if (index >= 0)
+                (void)m_Scene->SetEntitySiblingIndex(entityId, index, &error);
+            if (parent) m_Expanded.insert(parent->GetID());
         }
 
-        if (parent) {
-            parent->AddChild(keepAlive);
-            if (index >= 0) parent->MoveChildToIndex(child, static_cast<size_t>(index));
-            m_Expanded.insert(parent->GetID());
-        } else if (m_Scene) {
-            m_Scene->AddObject(keepAlive);
+        const int newIndex = indexOf(
+            child, parent ? parent->GetChildren() : m_Scene->GetObjects());
+        if (m_UndoStack && newIndex >= 0 &&
+            (oldParentId != newParentId || newIndex != oldIndex)) {
+            m_UndoStack->PushCommand(std::make_unique<ReparentObjectCommand>(
+                m_Scene, entityId, oldParentId, oldIndex, newParentId,
+                newIndex));
         }
-
         return true;
     }
 
@@ -784,6 +823,97 @@ namespace Engine {
         return true;
     }
 
+    bool SceneHierarchyPanel::DeleteSelectedObjects() {
+        if (!m_Scene) return false;
+        const std::vector<GameObject*> selected = GetSelectedObjects();
+        if (selected.empty()) return false;
+
+        // Keep only top-most selected nodes (a selected ancestor already
+        // covers its selected descendants). Reject the whole batch if any
+        // target is locked or contains a locked descendant.
+        std::vector<GameObject*> roots;
+        for (GameObject* obj : selected) {
+            if (!obj) continue;
+            bool ancestorSelected = false;
+            for (GameObject* parent = obj->GetParent(); parent;
+                 parent = parent->GetParent()) {
+                if (std::find(selected.begin(), selected.end(), parent) !=
+                    selected.end()) {
+                    ancestorSelected = true;
+                    break;
+                }
+            }
+            if (ancestorSelected) continue;
+            if (IsObjectOrAncestorLocked(obj) || IsSubtreeLocked(obj))
+                return false;
+            roots.push_back(obj);
+        }
+        if (roots.empty()) return false;
+
+        auto siblingIndexOf = [this](GameObject* obj) -> int {
+            if (!obj) return 0;
+            if (GameObject* parent = obj->GetParent()) {
+                const auto& siblings = parent->GetChildren();
+                for (size_t i = 0; i < siblings.size(); ++i)
+                    if (siblings[i].get() == obj) return static_cast<int>(i);
+                return 0;
+            }
+            if (m_Scene) {
+                const auto& rootsList = m_Scene->GetObjects();
+                for (size_t i = 0; i < rootsList.size(); ++i)
+                    if (rootsList[i].get() == obj) return static_cast<int>(i);
+            }
+            return 0;
+        };
+        // Delete higher sibling indices first so the compound command's
+        // reverse-order undo restores original sibling order.
+        std::sort(roots.begin(), roots.end(), [&](GameObject* a, GameObject* b) {
+            if (a->GetParent() != b->GetParent())
+                return std::less<GameObject*>{}(a->GetParent(), b->GetParent());
+            return siblingIndexOf(a) > siblingIndexOf(b);
+        });
+
+        std::vector<uint32> removedIds;
+        auto collectIds = [&](GameObject* obj, auto&& self) -> void {
+            if (!obj) return;
+            removedIds.push_back(obj->GetID());
+            for (const auto& child : obj->GetChildren())
+                self(child.get(), self);
+        };
+        for (GameObject* root : roots) collectIds(root, collectIds);
+
+        if (m_UndoStack) m_UndoStack->OpenGroup("Delete Selected");
+        bool ok = true;
+        for (GameObject* obj : roots) {
+            if (m_UndoStack) {
+                auto command =
+                    std::make_unique<DeleteGameObjectCommand>(m_Scene, obj);
+                command->Execute();
+                m_UndoStack->PushCommand(std::move(command));
+            } else if (!m_Scene->RemoveObject(obj)) {
+                ok = false;
+                break;
+            }
+        }
+        if (m_UndoStack) m_UndoStack->CloseGroup();
+        if (!ok) return false;
+
+        const bool hadSelection =
+            m_Selected != nullptr || !m_MultiSelected.empty();
+        m_Selected = nullptr;
+        m_MultiSelected.clear();
+        m_MultiSelectActive = false;
+        for (uint32 id : removedIds) {
+            m_Expanded.erase(id);
+            m_HiddenObjects.erase(id);
+            m_LockedObjects.erase(id);
+            m_NodeData.erase(id);
+        }
+        if (hadSelection)
+            EventBus::Publish(EntitySelectedEvent{ nullptr });
+        return true;
+    }
+
     bool SceneHierarchyPanel::DeleteObject(GameObject* obj) {
         if (!obj || !m_Scene) return false;
         if (IsObjectOrAncestorLocked(obj) || IsSubtreeLocked(obj))
@@ -826,12 +956,13 @@ namespace Engine {
 
     void SceneHierarchyPanel::ProcessPendingActions() {
         if (m_PendingDestroyObj && m_Scene) {
-            if (m_Selected == m_PendingDestroyObj.get()) {
-                m_Selected = nullptr;
-                EventBus::Publish(EntitySelectedEvent{ nullptr });
-            }
-            m_Scene->RemoveObject(m_PendingDestroyObj.get());
+            GameObject* pending = m_PendingDestroyObj.get();
+            DeleteObject(pending);
             m_PendingDestroyObj.reset();
+        }
+        if (m_PendingDeleteSelected && m_Scene) {
+            m_PendingDeleteSelected = false;
+            DeleteSelectedObjects();
         }
 
         if (m_PendingReparentChild) {

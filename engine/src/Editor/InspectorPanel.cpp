@@ -170,14 +170,17 @@ namespace Engine {
                 if (UI::DrawVec3Control("Position", pos)) {
                     transform.SetPosition(pos);
                     ctx.recordUndo();
+                    if (ctx.notifyModified) ctx.notifyModified("Position");
                 }
                 if (UI::DrawVec3Control("Rotation", rot)) {
                     transform.SetRotation(rot);
                     ctx.recordUndo();
+                    if (ctx.notifyModified) ctx.notifyModified("Rotation");
                 }
                 if (UI::DrawVec3Control("Scale", scale, 1.0f)) {
                     transform.SetScale(scale);
                     ctx.recordUndo();
+                    if (ctx.notifyModified) ctx.notifyModified("Scale");
                 }
                 ImGui::EndDisabled();
                 UI::EndPropertyGrid();
@@ -196,9 +199,13 @@ namespace Engine {
             
             // 无论组件头是否展开，均需处理启用/禁用和删除逻辑
             if (!ctx.isReadOnly) {
-                if (enabled != mr->IsEnabled()) mr->SetEnabled(enabled);
+                if (enabled != mr->IsEnabled()) {
+                    mr->SetEnabled(enabled);
+                    if (ctx.notifyModified) ctx.notifyModified("MeshRenderer.Enabled");
+                }
                 if (remove) {
                     s_DeferredActions.push_back([obj]() { obj->RemoveComponent<MeshRendererComponent>(); });
+                    if (ctx.notifyModified) ctx.notifyModified("MeshRenderer.Removed");
                 }
             }
 
@@ -225,6 +232,7 @@ namespace Engine {
                         float* bc = &mr->TargetMaterial->BaseColor[0];
                         if (ImGui::ColorEdit4("##BaseColor", bc, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar)) {
                             ctx.recordUndo();
+                            if (ctx.notifyModified) ctx.notifyModified("MeshRenderer.BaseColor");
                         }
                     }
                     ImGui::EndDisabled();
@@ -245,13 +253,18 @@ namespace Engine {
             bool open = UI::DrawComponentHeader(ICON_FA_BOWLING_BALL " Physics 2D", &enabled, &remove, [&]() {
                 if (ImGui::MenuItem("Reset Body Velocity")) {
                     if (physics->GetBody()) physics->GetBody()->SetLinearVelocity({0, 0});
+                    if (ctx.notifyModified) ctx.notifyModified("Physics2D.Velocity");
                 }
             }, ctx.isReadOnly);
 
             if (!ctx.isReadOnly) {
-                if (enabled != physics->IsEnabled()) physics->SetEnabled(enabled);
+                if (enabled != physics->IsEnabled()) {
+                    physics->SetEnabled(enabled);
+                    if (ctx.notifyModified) ctx.notifyModified("Physics2D.Enabled");
+                }
                 if (remove) {
                     s_DeferredActions.push_back([obj]() { obj->RemoveComponent<PhysicsComponent>(); });
+                    if (ctx.notifyModified) ctx.notifyModified("Physics2D.Removed");
                 }
             }
 
@@ -272,6 +285,7 @@ namespace Engine {
                             // 下一帧被 GetType() 弹回
                             body->SetType(static_cast<BodyType>(type));
                             ctx.recordUndo();
+                            if (ctx.notifyModified) ctx.notifyModified("Physics2D.BodyType");
                         }
 
                         UI::DrawLabel("Linear Damping");
@@ -279,6 +293,7 @@ namespace Engine {
                         if (ImGui::DragFloat("##LinDamp", &linDamp, 0.01f, 0.0f, 10.0f)) {
                             body->SetLinearDamping(linDamp);
                             ctx.recordUndo();
+                            if (ctx.notifyModified) ctx.notifyModified("Physics2D.LinearDamping");
                         }
 
                         UI::DrawLabel("Angular Damping");
@@ -286,6 +301,7 @@ namespace Engine {
                         if (ImGui::DragFloat("##AngDamp", &angDamp, 0.01f, 0.0f, 10.0f)) {
                             body->SetAngularDamping(angDamp);
                             ctx.recordUndo();
+                            if (ctx.notifyModified) ctx.notifyModified("Physics2D.AngularDamping");
                         }
                     }
                     ImGui::EndDisabled();
@@ -334,8 +350,16 @@ namespace Engine {
             if (m_UndoCallback && obj)
                 m_UndoCallback(obj);
         };
+        ctx.notifyModified = [this, obj](const char* propertyName) {
+            OnPropertyModified(obj, propertyName);
+        };
 
         return ctx;
+    }
+
+    void InspectorPanel::OnPropertyModified(GameObject* obj, const char* propertyName) {
+        if (obj && m_ModifyCallback)
+            m_ModifyCallback(obj, propertyName ? propertyName : "");
     }
 
     void InspectorPanel::OnImGui() {
@@ -415,7 +439,10 @@ namespace Engine {
                     ImGui::TreePop(); // 必须 Pop
                 }
                 if (!ctx.isReadOnly) {
-                    if (enabled != comp.IsEnabled()) comp.SetEnabled(enabled);
+                    if (enabled != comp.IsEnabled()) {
+                        comp.SetEnabled(enabled);
+                        if (ctx.notifyModified) ctx.notifyModified("Component.Enabled");
+                    }
                     if (remove) {
                         Engine::Log::Warn("Cannot safely remove unregistered component via Editor.");
                     }
@@ -549,6 +576,7 @@ namespace Engine {
         if (ImGui::Checkbox("##Active", &active)) {
             obj->SetActive(active);
             ctx.recordUndo();
+            if (ctx.notifyModified) ctx.notifyModified("Active");
         }
         
         ImGui::SameLine();
@@ -563,6 +591,7 @@ namespace Engine {
         if (ImGui::InputText("##Name", nameBuf, sizeof(nameBuf))) {
             obj->SetName(nameBuf);
             ctx.recordUndo();
+            if (ctx.notifyModified) ctx.notifyModified("Name");
         }
         ImGui::PopFont();
         ImGui::PopItemWidth();

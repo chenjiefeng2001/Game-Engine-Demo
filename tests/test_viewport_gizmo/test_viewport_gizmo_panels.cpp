@@ -4532,6 +4532,27 @@ TEST(InspectorPanel, LockFilterAndUndoSnapshotRestoreState) {
     panel.FlushUndoFromSnapshot(nullptr);
 }
 
+TEST(InspectorPanel, ModifyCallbackNotifiesPropertyChanges) {
+    using namespace Engine;
+    InspectorPanel panel;
+    GameObject hero("Hero");
+    std::vector<std::pair<GameObject*, std::string>> events;
+    panel.SetModifyCallback([&](GameObject* obj, const std::string& propertyPath) {
+        events.emplace_back(obj, propertyPath);
+    });
+    panel.OnPropertyModified(&hero, "Position");
+    panel.OnPropertyModified(nullptr, "Ignored");
+    panel.OnPropertyModified(&hero, nullptr);
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_EQ(events[0].first, &hero);
+    EXPECT_EQ(events[0].second, "Position");
+    EXPECT_EQ(events[1].first, &hero);
+    EXPECT_EQ(events[1].second, "");
+    panel.SetModifyCallback(nullptr);
+    panel.OnPropertyModified(&hero, "Name");
+    EXPECT_EQ(events.size(), 2u);
+}
+
 TEST(EditorConsoleTools, ChannelsAndRegexCompileFailClosed) {
     using namespace Engine;
     ConsoleChannelFilter filter;
@@ -4987,6 +5008,151 @@ TEST(UndoSystem, DeleteCommandRestoresFullSubtreeTransformComponentsAndOrder) {
     ASSERT_EQ(parent->GetChildren()[1]->GetChildren().size(), 1u);
     EXPECT_EQ(parent->GetChildren()[1]->GetChildren()[0]->GetName(),
               "TargetChild");
+}
+
+TEST(SceneHierarchyPanel, DeleteSelectedObjectsGroupsUndoAndFailsClosedOnLocks) {
+    using namespace Engine;
+    Scene scene;
+    auto root = std::make_shared<GameObject>("Root");
+    auto rootChild = std::make_shared<GameObject>("RootChild");
+    root->AddChild(rootChild);
+    auto sibling = std::make_shared<GameObject>("Sibling");
+    auto third = std::make_shared<GameObject>("Third");
+    auto thirdChild = std::make_shared<GameObject>("ThirdChild");
+    third->AddChild(thirdChild);
+    scene.AddObject(root);
+    scene.AddObject(sibling);
+    scene.AddObject(third);
+    ASSERT_EQ(scene.GetTotalObjectCount(), 5u);
+
+    const uint32 rootId = root->GetID();
+    const uint32 childId = rootChild->GetID();
+    const uint32 siblingId = sibling->GetID();
+
+    UndoStack stack;
+    SceneHierarchyPanel panel(&scene);
+    panel.SetUndoStack(&stack);
+    EXPECT_FALSE(panel.DeleteSelectedObjects());
+
+    panel.SetSelected(root.get());
+    panel.ToggleObjectSelection(sibling.get());
+    ASSERT_EQ(panel.GetSelectedObjects().size(), 2u);
+    ASSERT_TRUE(panel.SetObjectLocked(rootChild.get(), true));
+    EXPECT_FALSE(panel.DeleteSelectedObjects());
+    EXPECT_NE(scene.FindByID(rootId), nullptr);
+    EXPECT_NE(scene.FindByID(childId), nullptr);
+    EXPECT_NE(scene.FindByID(siblingId), nullptr);
+    EXPECT_EQ(stack.GetUndoCount(), 0u);
+    ASSERT_EQ(panel.GetSelectedObjects().size(), 2u);
+    ASSERT_TRUE(panel.SetObjectLocked(rootChild.get(), false));
+
+    // Nested selection collapses to top-most roots and deletes as one group.
+    panel.ToggleObjectSelection(rootChild.get());
+    ASSERT_EQ(panel.GetSelectedObjects().size(), 3u);
+    EXPECT_TRUE(panel.DeleteSelectedObjects());
+    EXPECT_EQ(scene.GetTotalObjectCount(), 2u);
+    EXPECT_EQ(scene.FindByID(rootId), nullptr);
+    EXPECT_EQ(scene.FindByID(childId), nullptr);
+    EXPECT_EQ(scene.FindByID(siblingId), nullptr);
+    EXPECT_TRUE(panel.GetSelectedObjects().empty());
+    EXPECT_EQ(stack.GetUndoCount(), 1u);
+    EXPECT_EQ(stack.GetUndoDescription(), "Delete Selected");
+
+    ASSERT_TRUE(stack.Undo());
+    EXPECT_EQ(scene.GetTotalObjectCount(), 5u);
+    ASSERT_EQ(scene.GetObjects().size(), 3u);
+    EXPECT_EQ(scene.GetObjects()[0]->GetName(), "Root");
+    EXPECT_EQ(scene.GetObjects()[1]->GetName(), "Sibling");
+    EXPECT_EQ(scene.GetObjects()[2]->GetName(), "Third");
+    ASSERT_EQ(scene.GetObjects()[0]->GetChildren().size(), 1u);
+    EXPECT_EQ(scene.GetObjects()[0]->GetChildren()[0]->GetName(),
+              "RootChild");
+
+    ASSERT_TRUE(stack.Redo());
+    EXPECT_EQ(scene.GetTotalObjectCount(), 2u);
+    EXPECT_EQ(scene.FindByID(rootId), nullptr);
+    ASSERT_TRUE(stack.Undo());
+    EXPECT_EQ(scene.GetTotalObjectCount(), 5u);
+    ASSERT_EQ(scene.GetObjects().size(), 3u);
+    EXPECT_EQ(scene.GetObjects()[0]->GetName(), "Root");
+    EXPECT_EQ(scene.GetObjects()[1]->GetName(), "Sibling");
+    EXPECT_EQ(scene.GetObjects()[2]->GetName(), "Third");
+}
+
+TEST(SceneHierarchyPanel, DragReparentRecordsUndoableHierarchyMove) {
+    using namespace Engine;
+    Scene scene;
+    auto rootA = std::make_shared<GameObject>("RootA");
+    auto rootB = std::make_shared<GameObject>("RootB");
+    auto first = std::make_shared<GameObject>("First");
+    auto moving = std::make_shared<GameObject>("Moving");
+    rootA->AddChild(first);
+    rootA->AddChild(moving);
+    scene.AddObject(rootA);
+    scene.AddObject(rootB);
+    ASSERT_EQ(scene.GetTotalObjectCount(), 4u);
+
+    UndoStack stack;
+    SceneHierarchyPanel panel(&scene);
+    panel.SetUndoStack(&stack);
+    const uint64 movingId = moving->GetSceneEntityId();
+    ASSERT_NE(movingId, 0u);
+
+    // Reparent RootA/Moving under RootB.
+    ASSERT_TRUE(panel.Reparent(moving.get(), rootB.get(), 0));
+    EXPECT_EQ(rootA->GetChildren().size(), 1u);
+    ASSERT_EQ(rootB->GetChildren().size(), 1u);
+    EXPECT_EQ(rootB->GetChildren()[0]->GetName(), "Moving");
+    EXPECT_EQ(scene.GetTotalObjectCount(), 4u);
+    EXPECT_EQ(stack.GetUndoCount(), 1u);
+    EXPECT_EQ(stack.GetUndoDescription(), "Reparent Object");
+
+    // No-op reparent must not record another command.
+    EXPECT_TRUE(panel.Reparent(moving.get(), rootB.get(), 0));
+    EXPECT_EQ(stack.GetUndoCount(), 1u);
+
+    ASSERT_TRUE(stack.Undo());
+    EXPECT_EQ(rootA->GetChildren().size(), 2u);
+    EXPECT_EQ(rootA->GetChildren()[0]->GetName(), "First");
+    EXPECT_EQ(rootA->GetChildren()[1]->GetName(), "Moving");
+    EXPECT_TRUE(rootB->GetChildren().empty());
+    EXPECT_EQ(scene.FindByEntityId(movingId), moving.get());
+
+    ASSERT_TRUE(stack.Redo());
+    EXPECT_EQ(rootA->GetChildren().size(), 1u);
+    ASSERT_EQ(rootB->GetChildren().size(), 1u);
+    EXPECT_EQ(rootB->GetChildren()[0]->GetName(), "Moving");
+
+    // Moving back to the scene root is undoable too.
+    ASSERT_TRUE(panel.Reparent(moving.get(), nullptr, -1));
+    EXPECT_EQ(rootB->GetChildren().size(), 0u);
+    ASSERT_EQ(scene.GetObjects().size(), 3u);
+    EXPECT_EQ(scene.GetObjects()[2]->GetName(), "Moving");
+    ASSERT_TRUE(stack.Undo());
+    ASSERT_EQ(rootB->GetChildren().size(), 1u);
+    EXPECT_EQ(rootB->GetChildren()[0]->GetName(), "Moving");
+
+    // Sibling reorder within the same parent is undoable.
+    auto trailing = std::make_shared<GameObject>("Trailing");
+    rootB->AddChild(trailing);
+    ASSERT_EQ(rootB->GetChildren().size(), 2u);
+    ASSERT_EQ(trailing->GetSceneEntityId(), 0u);
+    // Direct AddChild is not scene-registered: Reparent must fail closed.
+    EXPECT_FALSE(panel.Reparent(trailing.get(), rootB.get(), 0));
+    rootB->RemoveChild(trailing.get());
+    ASSERT_EQ(rootB->GetChildren().size(), 1u);
+    rootB->AddChild(trailing);
+    // Reparent proper scene-registered siblings via the scene API.
+    ASSERT_TRUE(scene.AddEntity(trailing, rootB->GetSceneEntityId()));
+    ASSERT_EQ(rootB->GetChildren().size(), 2u);
+    const size_t undoBeforeReorder = stack.GetUndoCount();
+    EXPECT_TRUE(panel.Reparent(trailing.get(), rootB.get(), 0));
+    EXPECT_EQ(rootB->GetChildren()[0]->GetName(), "Trailing");
+    EXPECT_EQ(stack.GetUndoCount(), undoBeforeReorder + 1u);
+    ASSERT_TRUE(stack.Undo());
+    ASSERT_EQ(rootB->GetChildren().size(), 2u);
+    EXPECT_EQ(rootB->GetChildren()[0]->GetName(), "Moving");
+    EXPECT_EQ(rootB->GetChildren()[1]->GetName(), "Trailing");
 }
 
 } // namespace
