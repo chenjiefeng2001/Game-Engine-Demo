@@ -660,3 +660,46 @@ ENGINE_AGENT_API int32_t EngineAgent_GetStepperInfo(
         return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
     }
 }
+
+ENGINE_AGENT_API int32_t EngineAgent_ForkBranch(
+    EngineAgentSessionHandle handle) {
+    AgentSession* session = FindSession(handle);
+    return GuardWithAudit(session, "fork_branch", [](AgentSession* s) {
+        return s->ForkBranch();
+    });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_CommitBranch(
+    EngineAgentSessionHandle handle) {
+    AgentSession* session = FindSession(handle);
+    return GuardWithAudit(session, "commit_branch", [](AgentSession* s) {
+        return s->CommitBranch();
+    });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_RollbackBranch(
+    EngineAgentSessionHandle handle) {
+    AgentSession* session = FindSession(handle);
+    return GuardWithAudit(session, "rollback_branch", [](AgentSession* s) {
+        return s->RollbackBranch();
+    });
+}
+
+ENGINE_AGENT_API int32_t EngineAgent_GetBranchInfo(
+    EngineAgentSessionHandle handle, EngineAgentBranchInfo* out) {
+    if (!out) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentSession* session = FindSession(handle);
+    if (!session) return ENGINE_AGENT_ERR_INVALID_HANDLE;
+    try {
+        std::memset(out, 0, sizeof(*out));
+        const auto& branch = session->Branch();
+        out->struct_size = static_cast<uint32_t>(sizeof(*out));
+        out->depth = static_cast<uint32_t>(branch.Depth());
+        out->max_depth = static_cast<uint32_t>(branch.MaxDepth());
+        out->reserved = 0;
+        out->modifications = branch.Modifications();
+        return ENGINE_AGENT_OK;
+    } catch (...) {
+        return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;
+    }
+}

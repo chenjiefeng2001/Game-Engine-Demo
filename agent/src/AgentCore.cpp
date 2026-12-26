@@ -1,8 +1,46 @@
 #include "AgentCore.h"
 
+#include "Engine/Editor/UndoSystem.h"
+
+#include <memory>
 #include <utility>
 
 namespace engine_agent {
+
+namespace {
+
+/// Single UndoManager command produced by a committed agent branch. Holds
+/// weak_ptr so undo/redo after the session is destroyed is a safe no-op.
+class AgentBranchCommand final : public Engine::UndoCommand {
+public:
+    AgentBranchCommand(std::string description,
+                       std::weak_ptr<AgentBranchableState> target,
+                       AgentBranchableState before, AgentBranchableState after)
+        : m_Description(std::move(description)),
+          m_Target(std::move(target)),
+          m_Before(std::move(before)),
+          m_After(std::move(after)) {}
+
+    const char* GetDescription() const override {
+        return m_Description.c_str();
+    }
+
+    void Execute() override {
+        if (auto state = m_Target.lock()) *state = m_After;
+    }
+
+    void Undo() override {
+        if (auto state = m_Target.lock()) *state = m_Before;
+    }
+
+private:
+    std::string m_Description;
+    std::weak_ptr<AgentBranchableState> m_Target;
+    AgentBranchableState m_Before;
+    AgentBranchableState m_After;
+};
+
+}  // namespace
 
 AgentSession::AgentSession(uint32_t permissionMask,
                            uint32_t maxEntitiesPerTransaction,
@@ -127,7 +165,7 @@ int32_t AgentSession::ConfigureStepper(uint64_t seed, float fixedDt) {
         return ENGINE_AGENT_ERR_PERMISSION_DENIED;
     }
     if (m_Preemption.IsPreempted()) return ENGINE_AGENT_ERR_PREEMPTED;
-    if (!m_Stepper.Configure(seed, fixedDt))
+    if (!m_Branch.Working().stepper.Configure(seed, fixedDt))
         return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
     return ENGINE_AGENT_OK;
 }
@@ -138,12 +176,50 @@ int32_t AgentSession::StepFrames(uint32_t frames) {
         return ENGINE_AGENT_ERR_PERMISSION_DENIED;
     }
     if (m_Preemption.IsPreempted()) return ENGINE_AGENT_ERR_PREEMPTED;
-    if (!m_Stepper.IsConfigured()) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+    AgentDeterministicStepController& stepper = m_Branch.Working().stepper;
+    if (!stepper.IsConfigured()) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
     if (frames == 0) return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
-    if (frames > m_Stepper.MaxFramesPerCall())
+    if (frames > stepper.MaxFramesPerCall())
         return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
-    if (!m_Stepper.AdvanceFrames(frames))
+    if (!stepper.AdvanceFrames(frames))
         return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    m_Branch.NoteModification();
+    return ENGINE_AGENT_OK;
+}
+
+int32_t AgentSession::ForkBranch() {
+    if (!HasAgentPermission(m_PermissionMask,
+                            ENGINE_AGENT_PERMISSION_SCENE_AUTHORING)) {
+        return ENGINE_AGENT_ERR_PERMISSION_DENIED;
+    }
+    if (m_Preemption.IsPreempted()) return ENGINE_AGENT_ERR_PREEMPTED;
+    if (!m_Branch.Fork()) return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    return ENGINE_AGENT_OK;
+}
+
+int32_t AgentSession::CommitBranch() {
+    if (!HasAgentPermission(m_PermissionMask,
+                            ENGINE_AGENT_PERMISSION_SCENE_AUTHORING)) {
+        return ENGINE_AGENT_ERR_PERMISSION_DENIED;
+    }
+    if (m_Preemption.IsPreempted()) return ENGINE_AGENT_ERR_PREEMPTED;
+    if (!m_Branch.IsActive()) return ENGINE_AGENT_ERR_NOT_FOUND;
+    const std::string description = "Agent branch commit (" + m_ActorTag + ")";
+    const std::weak_ptr<AgentBranchableState> target =
+        m_Branch.WorkingPtr();
+    const bool committed = m_Branch.Commit(
+        [&description, target](AgentBranchableState before,
+                               AgentBranchableState after) {
+            auto command = std::make_unique<AgentBranchCommand>(
+                description, target, std::move(before), std::move(after));
+            Engine::UndoManager::Get().GetGlobalStack().PushCommand(
+                std::move(command));
+        });
+    return committed ? ENGINE_AGENT_OK : ENGINE_AGENT_ERR_NOT_FOUND;
+}
+
+int32_t AgentSession::RollbackBranch() {
+    if (!m_Branch.Rollback()) return ENGINE_AGENT_ERR_NOT_FOUND;
     return ENGINE_AGENT_OK;
 }
 
@@ -157,6 +233,7 @@ int32_t AgentSession::CreateEntity(const char* name, uint64_t& outRaw) {
     const bool budgeted = m_Budget.IsTransactionActive();
     if (budgeted && !m_Budget.CanModifyEntities(1))
         return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
+    AgentBranchableState& state = m_Branch.Working();
     std::string resolvedName;
     if (name && name[0] != '\0') {
         const std::string requested(name);
@@ -165,19 +242,20 @@ int32_t AgentSession::CreateEntity(const char* name, uint64_t& outRaw) {
         }
         resolvedName = requested;
     } else {
-        resolvedName = "Entity_" + std::to_string(m_NextEntitySerial++);
+        resolvedName = "Entity_" + std::to_string(state.nextEntitySerial++);
     }
     uint64_t raw = 0;
-    if (!m_EntityHandles.Create(raw)) {
+    if (!state.entityHandles.Create(raw)) {
         return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
     }
-    m_EntityNames.emplace(raw, std::move(resolvedName));
+    state.entityNames.emplace(raw, std::move(resolvedName));
     if (budgeted && !m_Budget.RecordModifiedEntities(1)) {
         // Roll back the slot if the budget changed between check and commit.
-        (void)m_EntityHandles.Release(raw);
-        m_EntityNames.erase(raw);
+        (void)state.entityHandles.Release(raw);
+        state.entityNames.erase(raw);
         return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
     }
+    m_Branch.NoteModification();
     outRaw = raw;
     return ENGINE_AGENT_OK;
 }
@@ -188,17 +266,19 @@ int32_t AgentSession::DestroyEntity(uint64_t raw) {
         return ENGINE_AGENT_ERR_PERMISSION_DENIED;
     }
     if (m_Preemption.IsPreempted()) return ENGINE_AGENT_ERR_PREEMPTED;
-    if (!m_EntityHandles.Validate(raw)) {
+    AgentBranchableState& state = m_Branch.Working();
+    if (!state.entityHandles.Validate(raw)) {
         return ENGINE_AGENT_ERR_INVALID_HANDLE;
     }
     const bool budgeted = m_Budget.IsTransactionActive();
     if (budgeted && !m_Budget.CanModifyEntities(1))
         return ENGINE_AGENT_ERR_BUDGET_EXCEEDED;
-    if (!m_EntityHandles.Release(raw)) {
+    if (!state.entityHandles.Release(raw)) {
         return ENGINE_AGENT_ERR_INVALID_HANDLE;
     }
-    m_EntityNames.erase(raw);
+    state.entityNames.erase(raw);
     if (budgeted) (void)m_Budget.RecordModifiedEntities(1);
+    m_Branch.NoteModification();
     return ENGINE_AGENT_OK;
 }
 
