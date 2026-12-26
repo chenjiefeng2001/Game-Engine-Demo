@@ -31,7 +31,7 @@
 #endif
 
 #define ENGINE_AGENT_ABI_VERSION_MAJOR 1
-#define ENGINE_AGENT_ABI_VERSION_MINOR 3
+#define ENGINE_AGENT_ABI_VERSION_MINOR 4
 #define ENGINE_AGENT_ABI_VERSION \
     ((ENGINE_AGENT_ABI_VERSION_MAJOR << 16) | ENGINE_AGENT_ABI_VERSION_MINOR)
 
@@ -180,6 +180,14 @@ typedef struct EngineAgentStepInfo {
     uint32_t reserved2;
 } EngineAgentStepInfo;
 
+typedef struct EngineAgentBranchInfo {
+    uint32_t struct_size;
+    uint32_t depth;
+    uint32_t max_depth;
+    uint32_t reserved;
+    uint64_t modifications;
+} EngineAgentBranchInfo;
+
 /* ── 生命周期与自省 ────────────────────────────────────────────── */
 
 ENGINE_AGENT_API int32_t EngineAgent_GetAbiVersion(void);
@@ -297,3 +305,17 @@ ENGINE_AGENT_API int32_t EngineAgent_StepFrames(
     EngineAgentSessionHandle session, uint32_t frames);
 ENGINE_AGENT_API int32_t EngineAgent_GetStepperInfo(
     EngineAgentSessionHandle session, EngineAgentStepInfo* out);
+
+/* ── 投机分支沙箱（9.444） ────────────────────────────────────── */
+
+/** 建立当前会话状态快照（支持嵌套，最多 8 层）；需要 SCENE_AUTHORING。 */
+ENGINE_AGENT_API int32_t EngineAgent_ForkBranch(
+    EngineAgentSessionHandle session);
+/** 提交最内层分支：保留工作态并向 UndoManager 压入单条撤销项。 */
+ENGINE_AGENT_API int32_t EngineAgent_CommitBranch(
+    EngineAgentSessionHandle session);
+/** 回滚最内层分支：恢复快照并丢弃该层（抢占期间也允许清理）。 */
+ENGINE_AGENT_API int32_t EngineAgent_RollbackBranch(
+    EngineAgentSessionHandle session);
+ENGINE_AGENT_API int32_t EngineAgent_GetBranchInfo(
+    EngineAgentSessionHandle session, EngineAgentBranchInfo* out);

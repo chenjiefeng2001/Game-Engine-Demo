@@ -4,14 +4,18 @@
 #include "engine_agent/AgentPolicy.h"
 #include "engine_agent/AgentSchema.h"
 #include "engine_agent/AgentDeterministicStep.h"
+#include "engine_agent/AgentBranchSandbox.h"
 #include "engine_agent/capi.h"
+#include "Engine/Editor/UndoSystem.h"
 
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 extern "C" {
 int engine_agent_c_abi_error_info_size(void);
@@ -100,10 +104,16 @@ static_assert(offsetof(EngineAgentStepInfo, state_hash) == 32);
 static_assert(offsetof(EngineAgentStepInfo, elapsed_seconds) == 40);
 static_assert(offsetof(EngineAgentStepInfo, fixed_dt) == 48);
 static_assert(offsetof(EngineAgentStepInfo, reserved2) == 52);
+static_assert(sizeof(EngineAgentBranchInfo) == 24, "frozen ABI layout");
+static_assert(offsetof(EngineAgentBranchInfo, struct_size) == 0);
+static_assert(offsetof(EngineAgentBranchInfo, depth) == 4);
+static_assert(offsetof(EngineAgentBranchInfo, max_depth) == 8);
+static_assert(offsetof(EngineAgentBranchInfo, reserved) == 12);
+static_assert(offsetof(EngineAgentBranchInfo, modifications) == 16);
 
 TEST(EngineAgentAbi, VersionLayoutAndCreateDescFailClosed) {
     EXPECT_EQ(EngineAgent_GetAbiVersion(), ENGINE_AGENT_ABI_VERSION);
-    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 3);
+    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 4);
     EXPECT_EQ(engine_agent_c_abi_error_info_size(), 336);
     EXPECT_EQ(engine_agent_c_abi_create_desc_size(), 80);
     EXPECT_EQ(engine_agent_c_abi_entity_handle_size(), 8);
@@ -1033,6 +1043,229 @@ TEST(EngineAgentCapi, DeterministicStepperAndGating) {
               ENGINE_AGENT_ERR_INVALID_HANDLE);
     EXPECT_EQ(EngineAgent_GetStepperInfo(sessionA, &info),
               ENGINE_AGENT_ERR_INVALID_HANDLE);
+}
+
+TEST(EngineAgentBranchSandbox, ForkCommitRollbackAndNestedFailClosed) {
+    struct State {
+        int value = 1;
+        std::vector<int> items{1, 2};
+    };
+    AgentSpeculativeBranchSandbox<State> sandbox(State{});
+    EXPECT_EQ(sandbox.Depth(), 0u);
+    EXPECT_FALSE(sandbox.IsActive());
+    EXPECT_FALSE(sandbox.Commit());
+    EXPECT_FALSE(sandbox.Rollback());
+    EXPECT_EQ(sandbox.Working().value, 1);
+
+    ASSERT_TRUE(sandbox.Fork());
+    EXPECT_TRUE(sandbox.IsActive());
+    EXPECT_EQ(sandbox.Depth(), 1u);
+    sandbox.Working().value = 10;
+    sandbox.Working().items.push_back(3);
+    sandbox.NoteModification();
+    sandbox.NoteModification();
+    EXPECT_EQ(sandbox.Modifications(), 2u);
+    ASSERT_TRUE(sandbox.Rollback());
+    EXPECT_EQ(sandbox.Depth(), 0u);
+    EXPECT_EQ(sandbox.Working().value, 1);
+    EXPECT_EQ(sandbox.Working().items.size(), 2u);
+    EXPECT_FALSE(sandbox.Rollback());
+
+    // 提交：回调恰好一次，收到 before/after。
+    ASSERT_TRUE(sandbox.Fork());
+    sandbox.Working().value = 2;
+    int undoRecords = 0;
+    int beforeValue = 0;
+    int afterValue = 0;
+    ASSERT_TRUE(sandbox.Commit(
+        [&](State before, State after) {
+            ++undoRecords;
+            beforeValue = before.value;
+            afterValue = after.value;
+        }));
+    EXPECT_EQ(undoRecords, 1);
+    EXPECT_EQ(beforeValue, 1);
+    EXPECT_EQ(afterValue, 2);
+    EXPECT_EQ(sandbox.Depth(), 0u);
+    EXPECT_EQ(sandbox.Working().value, 2);
+
+    // 嵌套：内层回滚恢复外层工作态，外层提交压缩为单条回调。
+    ASSERT_TRUE(sandbox.Fork());
+    sandbox.Working().value = 5;
+    ASSERT_TRUE(sandbox.Fork());
+    sandbox.Working().value = 9;
+    ASSERT_TRUE(sandbox.Rollback());
+    EXPECT_EQ(sandbox.Depth(), 1u);
+    EXPECT_EQ(sandbox.Working().value, 5);
+    int outerBefore = 0;
+    int outerAfter = 0;
+    ASSERT_TRUE(sandbox.Commit([&](State before, State after) {
+        outerBefore = before.value;
+        outerAfter = after.value;
+    }));
+    EXPECT_EQ(outerBefore, 2);
+    EXPECT_EQ(outerAfter, 5);
+    EXPECT_EQ(sandbox.Depth(), 0u);
+
+    // 深度上限失败关闭。
+    AgentSpeculativeBranchSandbox<State> limited(State{}, 2);
+    ASSERT_TRUE(limited.Fork());
+    ASSERT_TRUE(limited.Fork());
+    EXPECT_FALSE(limited.Fork());
+    EXPECT_EQ(limited.Depth(), 2u);
+    ASSERT_TRUE(limited.Rollback());
+    ASSERT_TRUE(limited.Rollback());
+    EXPECT_EQ(limited.Depth(), 0u);
+
+    // 回调抛异常：快照保留、可继续回滚。
+    ASSERT_TRUE(sandbox.Fork());
+    sandbox.Working().value = 7;
+    EXPECT_THROW(sandbox.Commit([](State, State) {
+        throw std::runtime_error("undo record failed");
+    }), std::runtime_error);
+    EXPECT_EQ(sandbox.Depth(), 1u);
+    EXPECT_EQ(sandbox.Working().value, 7);
+    ASSERT_TRUE(sandbox.Rollback());
+    EXPECT_EQ(sandbox.Working().value, 5);
+}
+
+TEST(EngineAgentCapi, BranchSandboxCommitSingleUndoAndRollback) {
+    Engine::UndoManager::Get().GetGlobalStack().Clear();
+    EngineAgentCreateDesc desc{};
+    ASSERT_EQ(EngineAgent_InitCreateDesc(&desc), ENGINE_AGENT_OK);
+    desc.permission_mask |= ENGINE_AGENT_PERMISSION_RUNTIME_PLAY;
+    EngineAgentSessionHandle session = EngineAgent_Create(&desc);
+    ASSERT_NE(session, nullptr);
+
+    ASSERT_EQ(EngineAgent_ConfigureStepper(session, 77u, 0.01f),
+              ENGINE_AGENT_OK);
+    const EngineAgentEntityHandle base =
+        EngineAgent_CreateEntity(session, "Base");
+    ASSERT_NE(base.value, 0u);
+    ASSERT_EQ(EngineAgent_StepFrames(session, 1), ENGINE_AGENT_OK);
+    EngineAgentStepInfo stepInfo{};
+    ASSERT_EQ(EngineAgent_GetStepperInfo(session, &stepInfo), ENGINE_AGENT_OK);
+    const uint64_t baseHash = stepInfo.state_hash;
+    EngineAgentBranchInfo branchInfo{};
+    ASSERT_EQ(EngineAgent_GetBranchInfo(session, &branchInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(branchInfo.struct_size, sizeof(EngineAgentBranchInfo));
+    EXPECT_EQ(branchInfo.depth, 0u);
+    EXPECT_EQ(branchInfo.max_depth, 8u);
+    EXPECT_EQ(EngineAgent_CommitBranch(session), ENGINE_AGENT_ERR_NOT_FOUND);
+    EXPECT_EQ(EngineAgent_RollbackBranch(session), ENGINE_AGENT_ERR_NOT_FOUND);
+    EXPECT_EQ(EngineAgent_GetBranchInfo(session, nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    // 分支内修改 + 步进后回滚：实体与确定性步进状态完整恢复，Undo 栈不变。
+    const size_t undoCountBefore = Engine::UndoManager::Get()
+                                       .GetGlobalStack()
+                                       .GetUndoCount();
+    ASSERT_EQ(EngineAgent_ForkBranch(session), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetBranchInfo(session, &branchInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(branchInfo.depth, 1u);
+    const EngineAgentEntityHandle branchA =
+        EngineAgent_CreateEntity(session, "BranchA");
+    ASSERT_NE(branchA.value, 0u);
+    ASSERT_EQ(EngineAgent_StepFrames(session, 2), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_GetBranchInfo(session, &branchInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(branchInfo.modifications, 2u);
+    ASSERT_EQ(EngineAgent_RollbackBranch(session), ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_GetEntityCount(session), 1);
+    EXPECT_EQ(EngineAgent_IsEntityHandleValid(session, branchA), 0);
+    EXPECT_EQ(EngineAgent_IsEntityHandleValid(session, base), 1);
+    ASSERT_EQ(EngineAgent_GetStepperInfo(session, &stepInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(stepInfo.frame_index, 1u);
+    EXPECT_EQ(stepInfo.state_hash, baseHash);
+    EXPECT_EQ(Engine::UndoManager::Get().GetGlobalStack().GetUndoCount(),
+              undoCountBefore);
+
+    // 分支提交：保留状态并压入单条 UndoStack 命令；Undo/Redo 可完整往返。
+    ASSERT_EQ(EngineAgent_ForkBranch(session), ENGINE_AGENT_OK);
+    const EngineAgentEntityHandle branchB =
+        EngineAgent_CreateEntity(session, "BranchB");
+    ASSERT_NE(branchB.value, 0u);
+    ASSERT_EQ(EngineAgent_StepFrames(session, 3), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_CommitBranch(session), ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_GetEntityCount(session), 2);
+    EXPECT_EQ(EngineAgent_IsEntityHandleValid(session, branchB), 1);
+    ASSERT_EQ(EngineAgent_GetStepperInfo(session, &stepInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(stepInfo.frame_index, 4u);
+    const uint64_t committedHash = stepInfo.state_hash;
+    const auto& undoStack = Engine::UndoManager::Get().GetGlobalStack();
+    EXPECT_EQ(undoStack.GetUndoCount(), undoCountBefore + 1);
+    EXPECT_NE(undoStack.GetUndoDescription().find("Agent branch commit"),
+              std::string::npos);
+    EXPECT_TRUE(Engine::UndoManager::Get().GetGlobalStack().Undo());
+    EXPECT_EQ(EngineAgent_GetEntityCount(session), 1);
+    EXPECT_EQ(EngineAgent_IsEntityHandleValid(session, branchB), 0);
+    ASSERT_EQ(EngineAgent_GetStepperInfo(session, &stepInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(stepInfo.frame_index, 1u);
+    EXPECT_EQ(stepInfo.state_hash, baseHash);
+    EXPECT_TRUE(Engine::UndoManager::Get().GetGlobalStack().Redo());
+    EXPECT_EQ(EngineAgent_GetEntityCount(session), 2);
+    EXPECT_EQ(EngineAgent_IsEntityHandleValid(session, branchB), 1);
+    ASSERT_EQ(EngineAgent_GetStepperInfo(session, &stepInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(stepInfo.frame_index, 4u);
+    EXPECT_EQ(stepInfo.state_hash, committedHash);
+
+    // 嵌套分支：内层回滚保留外层修改，外层提交为单条 Undo。
+    ASSERT_EQ(EngineAgent_ForkBranch(session), ENGINE_AGENT_OK);
+    const EngineAgentEntityHandle outer =
+        EngineAgent_CreateEntity(session, "Outer");
+    ASSERT_NE(outer.value, 0u);
+    ASSERT_EQ(EngineAgent_ForkBranch(session), ENGINE_AGENT_OK);
+    const EngineAgentEntityHandle inner =
+        EngineAgent_CreateEntity(session, "Inner");
+    ASSERT_NE(inner.value, 0u);
+    ASSERT_EQ(EngineAgent_GetBranchInfo(session, &branchInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(branchInfo.depth, 2u);
+    ASSERT_EQ(EngineAgent_RollbackBranch(session), ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_IsEntityHandleValid(session, inner), 0);
+    EXPECT_EQ(EngineAgent_IsEntityHandleValid(session, outer), 1);
+    EXPECT_EQ(EngineAgent_GetEntityCount(session), 3);
+    const size_t nestedUndoBefore = Engine::UndoManager::Get()
+                                        .GetGlobalStack()
+                                        .GetUndoCount();
+    ASSERT_EQ(EngineAgent_CommitBranch(session), ENGINE_AGENT_OK);
+    EXPECT_EQ(Engine::UndoManager::Get().GetGlobalStack().GetUndoCount(),
+              nestedUndoBefore + 1);
+    EXPECT_EQ(EngineAgent_IsEntityHandleValid(session, outer), 1);
+    EXPECT_EQ(EngineAgent_GetBranchInfo(session, &branchInfo), ENGINE_AGENT_OK);
+    EXPECT_EQ(branchInfo.depth, 0u);
+
+    // 抢占期间拒绝 Fork/Commit，但允许 Rollback 清理活动分支。
+    ASSERT_EQ(EngineAgent_ForkBranch(session), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_NotifyHumanInput(session), ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_ForkBranch(session), ENGINE_AGENT_ERR_PREEMPTED);
+    EXPECT_EQ(EngineAgent_CommitBranch(session), ENGINE_AGENT_ERR_PREEMPTED);
+    ASSERT_EQ(EngineAgent_RollbackBranch(session), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_ClearPreemption(session), ENGINE_AGENT_OK);
+
+    // 分支深度上限 8：第 9 次 Fork 失败关闭。
+    for (int i = 0; i < 8; ++i) {
+        ASSERT_EQ(EngineAgent_ForkBranch(session), ENGINE_AGENT_OK);
+    }
+    EXPECT_EQ(EngineAgent_ForkBranch(session),
+              ENGINE_AGENT_ERR_BUDGET_EXCEEDED);
+    for (int i = 0; i < 8; ++i) {
+        ASSERT_EQ(EngineAgent_RollbackBranch(session), ENGINE_AGENT_OK);
+    }
+    EXPECT_EQ(EngineAgent_RollbackBranch(session),
+              ENGINE_AGENT_ERR_NOT_FOUND);
+
+    EngineAgent_Destroy(session);
+    EXPECT_EQ(EngineAgent_ForkBranch(session),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_CommitBranch(session),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_RollbackBranch(session),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_GetBranchInfo(session, &branchInfo),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    // 会话销毁后撤销栈中的命令为安全空操作。
+    ASSERT_TRUE(Engine::UndoManager::Get().GetGlobalStack().Undo());
+    ASSERT_TRUE(Engine::UndoManager::Get().GetGlobalStack().Redo());
+    Engine::UndoManager::Get().GetGlobalStack().Clear();
 }
 
 }  // namespace

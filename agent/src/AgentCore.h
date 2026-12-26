@@ -9,10 +9,12 @@
 #include "engine_agent/AgentPolicy.h"
 #include "engine_agent/AgentSchema.h"
 #include "engine_agent/AgentDeterministicStep.h"
+#include "engine_agent/AgentBranchSandbox.h"
 #include "Engine/Core/Content/ProjectPaths.h"
 
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -35,6 +37,14 @@ struct AgentErrorRecord {
     uint64_t auditSequence = 0;
     std::string actorTag;
     std::string message;
+};
+
+/// Branchable agent session state (snapshotted by AgentSpeculativeBranchSandbox).
+struct AgentBranchableState {
+    AgentHandleRegistry entityHandles{ENGINE_AGENT_HANDLE_KIND_ENTITY, 1048576};
+    std::unordered_map<uint64_t, std::string> entityNames;
+    uint64_t nextEntitySerial = 1;
+    AgentDeterministicStepController stepper;
 };
 
 class AgentSession {
@@ -78,16 +88,24 @@ public:
     int32_t ConfigureStepper(uint64_t seed, float fixedDt);
     int32_t StepFrames(uint32_t frames);
     const AgentDeterministicStepController& Stepper() const {
-        return m_Stepper;
+        return m_Branch.Working().stepper;
+    }
+
+    int32_t ForkBranch();
+    int32_t CommitBranch();
+    int32_t RollbackBranch();
+    const AgentSpeculativeBranchSandbox<AgentBranchableState>& Branch() const {
+        return m_Branch;
     }
 
     int32_t CreateEntity(const char* name, uint64_t& outRaw);
     int32_t DestroyEntity(uint64_t raw);
     bool IsEntityValid(uint64_t raw) const {
-        return m_EntityHandles.Validate(raw);
+        return m_Branch.Working().entityHandles.Validate(raw);
     }
     int32_t EntityCount() const {
-        return static_cast<int32_t>(m_EntityHandles.LiveCount());
+        return static_cast<int32_t>(
+            m_Branch.Working().entityHandles.LiveCount());
     }
 
 private:
@@ -100,12 +118,8 @@ private:
     std::optional<Engine::Content::ProjectRoot> m_ProjectRoot;
     AgentSchemaCatalog m_SchemaCatalog;
     AgentActionRegistry m_ActionRegistry;
-    AgentDeterministicStepController m_Stepper;
 
-    AgentHandleRegistry m_EntityHandles{ENGINE_AGENT_HANDLE_KIND_ENTITY,
-                                         1048576};
-    std::unordered_map<uint64_t, std::string> m_EntityNames;
-    uint64_t m_NextEntitySerial = 1;
+    AgentSpeculativeBranchSandbox<AgentBranchableState> m_Branch;
 
     std::deque<AgentAuditRecord> m_Audit;
     uint64_t m_NextAuditSequence = 1;
