@@ -233,11 +233,12 @@ namespace Engine {
         ImGui::BeginChild("HierarchyRows", ImVec2(0, -footerHeight), false,
                           ImGuiWindowFlags_AlwaysVerticalScrollbar);
 
-        if (ImGui::BeginTable("HierarchyTable", 3,
+        if (ImGui::BeginTable("HierarchyTable", 4,
                               ImGuiTableFlags_RowBg | ImGuiTableFlags_NoBordersInBody)) {
             ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 84.0f);
             ImGui::TableSetupColumn("Vis", ImGuiTableColumnFlags_WidthFixed, 30.0f);
+            ImGui::TableSetupColumn("Lock", ImGuiTableColumnFlags_WidthFixed, 30.0f);
             ImGui::TableHeadersRow();
 
             ImGuiListClipper clipper;
@@ -362,6 +363,7 @@ namespace Engine {
         ImGui::SameLine();
 
         const bool disabled = !obj->IsActiveInHierarchy();
+        const bool locked = IsObjectOrAncestorLocked(obj);
         if (disabled) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.5f, 0.5f, 0.5f, 1.0f));
         if (row.Ghost) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.55f);
 
@@ -394,7 +396,7 @@ namespace Engine {
                 EventBus::Publish(EntitySelectedEvent{ obj });
                 m_Expanded.insert(objectId);
 
-                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                if (!locked && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                     m_RenamingNodeId = objectId;
                     std::strncpy(m_RenameBuffer, obj->GetName().c_str(), sizeof(m_RenameBuffer));
                     m_RenameBuffer[sizeof(m_RenameBuffer) - 1] = '\0';
@@ -402,7 +404,7 @@ namespace Engine {
                 }
             }
 
-            if (m_Selected == obj && ImGui::IsKeyPressed(ImGuiKey_F2) && m_RenamingNodeId == 0) {
+            if (!locked && m_Selected == obj && ImGui::IsKeyPressed(ImGuiKey_F2) && m_RenamingNodeId == 0) {
                 m_RenamingNodeId = objectId;
                 std::strncpy(m_RenameBuffer, obj->GetName().c_str(), sizeof(m_RenameBuffer));
                 m_RenameBuffer[sizeof(m_RenameBuffer) - 1] = '\0';
@@ -410,7 +412,7 @@ namespace Engine {
             }
 
             // ── Drag & Drop：拖拽源 ──
-            if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+            if (!locked && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
                 uint32 id = objectId;
                 ImGui::SetDragDropPayload("HIERARCHY_ENTITY", &id, sizeof(uint32));
                 ImGui::Text("%s %s", GetEntityIcon(obj), obj->GetName().c_str());
@@ -493,6 +495,14 @@ namespace Engine {
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip(hidden ? "Show in outliner" : "Hide in outliner");
 
+        ImGui::TableSetColumnIndex(3);
+        if (ImGui::SmallButton(locked ? ICON_FA_LOCK : ICON_FA_UNLOCK)) {
+            SetObjectLocked(obj, !IsObjectLocked(obj));
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(locked ? "Unlock in outliner"
+                                     : "Lock in outliner");
+
         ImGui::PopID();
     }
 
@@ -502,13 +512,23 @@ namespace Engine {
         ImGui::TextDisabled("%s", obj->GetName().c_str());
         ImGui::Separator();
 
-        if (ImGui::MenuItem(ICON_FA_PLUS " Create Empty Parent")) CreateEmptyParent(obj);
-        if (ImGui::MenuItem(ICON_FA_CUBES " Duplicate")) DuplicateObject(obj);
-        if (ImGui::MenuItem(ICON_FA_WRENCH " Rename", "F2")) {
+        const bool locked = IsObjectOrAncestorLocked(obj);
+        if (ImGui::MenuItem(ICON_FA_PLUS " Create Empty Parent", nullptr,
+                            false, !locked))
+            CreateEmptyParent(obj);
+        if (ImGui::MenuItem(ICON_FA_CUBES " Duplicate", nullptr, false,
+                            !locked))
+            DuplicateObject(obj);
+        if (ImGui::MenuItem(ICON_FA_WRENCH " Rename", "F2", false,
+                            !locked)) {
             m_RenamingNodeId = obj->GetID();
             std::strncpy(m_RenameBuffer, obj->GetName().c_str(), sizeof(m_RenameBuffer));
             m_RenameBuffer[sizeof(m_RenameBuffer) - 1] = '\0';
             m_RenameFocusPending = true;
+        }
+        if (ImGui::MenuItem(locked ? ICON_FA_UNLOCK " Unlock in Outliner"
+                                   : ICON_FA_LOCK " Lock in Outliner")) {
+            SetObjectLocked(obj, !IsObjectLocked(obj));
         }
 
         ImGui::Separator();
@@ -519,7 +539,9 @@ namespace Engine {
         }
 
         ImGui::Separator();
-        if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del")) DeleteObject(obj);
+        if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del", false,
+                            !locked))
+            DeleteObject(obj);
     }
 
     void SceneHierarchyPanel::SetSubtreeExpanded(GameObject* obj, bool expanded) {
@@ -534,9 +556,41 @@ namespace Engine {
 
     bool SceneHierarchyPanel::CanReparent(GameObject* child, GameObject* parent) const {
         if (!child || child == parent) return false;
+        if (IsObjectOrAncestorLocked(child)) return false;
+        if (parent && IsObjectOrAncestorLocked(parent)) return false;
         for (GameObject* ancestor = parent; ancestor; ancestor = ancestor->GetParent())
             if (ancestor == child) return false;
         return true;
+    }
+
+    bool SceneHierarchyPanel::SetObjectLocked(GameObject* obj, bool locked) {
+        if (!obj || !m_Scene) return false;
+        if (m_Scene->FindByID(obj->GetID()) != obj) return false;
+        if (locked) m_LockedObjects.insert(obj->GetID());
+        else m_LockedObjects.erase(obj->GetID());
+        return true;
+    }
+
+    bool SceneHierarchyPanel::IsObjectLocked(const GameObject* obj) const {
+        return obj && m_LockedObjects.count(obj->GetID()) > 0;
+    }
+
+    bool SceneHierarchyPanel::IsObjectOrAncestorLocked(
+        const GameObject* obj) const {
+        for (const GameObject* current = obj; current;
+             current = current->GetParent()) {
+            if (m_LockedObjects.count(current->GetID()) > 0) return true;
+        }
+        return false;
+    }
+
+    bool SceneHierarchyPanel::IsSubtreeLocked(const GameObject* obj) const {
+        if (!obj) return false;
+        if (m_LockedObjects.count(obj->GetID()) > 0) return true;
+        for (const auto& child : obj->GetChildren()) {
+            if (IsSubtreeLocked(child.get())) return true;
+        }
+        return false;
     }
 
     std::shared_ptr<GameObject> SceneHierarchyPanel::KeepAlive(GameObject* obj) const {
@@ -583,7 +637,7 @@ namespace Engine {
     }
 
     void SceneHierarchyPanel::CreateEmptyParent(GameObject* obj) {
-        if (!obj || !m_Scene) return;
+        if (!obj || !m_Scene || IsObjectOrAncestorLocked(obj)) return;
 
         auto keepAlive = KeepAlive(obj);
         if (!keepAlive) return;
@@ -607,6 +661,8 @@ namespace Engine {
 
     bool SceneHierarchyPanel::DuplicateObject(GameObject* obj) {
         if (!obj || !m_Scene) return false;
+        if (IsObjectOrAncestorLocked(obj) || IsSubtreeLocked(obj))
+            return false;
         const uint64 sourceId = obj->GetSceneEntityId();
         if (sourceId == 0) return false;
         uint64 newRootId = 0;
@@ -648,8 +704,10 @@ namespace Engine {
         return true;
     }
 
-    void SceneHierarchyPanel::DeleteObject(GameObject* obj) {
-        if (!obj || !m_Scene) return;
+    bool SceneHierarchyPanel::DeleteObject(GameObject* obj) {
+        if (!obj || !m_Scene) return false;
+        if (IsObjectOrAncestorLocked(obj) || IsSubtreeLocked(obj))
+            return false;
 
         const uint32 id = obj->GetID();
         std::unique_ptr<DeleteGameObjectCommand> command;
@@ -669,6 +727,7 @@ namespace Engine {
         m_LockedObjects.erase(id);
 
         if (command) m_UndoStack->PushCommand(std::move(command));
+        return true;
     }
 
     void SceneHierarchyPanel::HandleDragDropToRoot() {

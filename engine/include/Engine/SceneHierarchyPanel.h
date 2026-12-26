@@ -71,6 +71,17 @@ namespace Engine {
         /// </summary>
         bool DuplicateObject(GameObject* obj);
 
+        /// Locks/unlocks an object in the outliner. Locked objects and any
+        /// object with a locked ancestor reject duplicate/delete/reparent and
+        /// outliner rename; deleting a subtree containing a locked descendant
+        /// is also rejected. Requires obj to belong to the bound scene.
+        bool SetObjectLocked(GameObject* obj, bool locked);
+        bool IsObjectLocked(const GameObject* obj) const;
+
+        /// Deletes @p obj (with undo when an UndoStack is bound). Returns false
+        /// for null/foreign/locked objects or locked descendants.
+        bool DeleteObject(GameObject* obj);
+
         void SetVisible(bool visible) { m_Visible = visible; }
         bool IsVisible() const { return m_Visible; }
         void ToggleVisibility() { m_Visible = !m_Visible; }
@@ -99,9 +110,10 @@ namespace Engine {
 
         // ── 上下文菜单动作（UndoStack 联动） ──
         void CreateEmptyParent(GameObject* obj);
-        void DeleteObject(GameObject* obj);
         bool CanReparent(GameObject* child, GameObject* parent) const;
         bool Reparent(GameObject* child, GameObject* parent, int index);
+        bool IsObjectOrAncestorLocked(const GameObject* obj) const;
+        bool IsSubtreeLocked(const GameObject* obj) const;
         std::shared_ptr<GameObject> KeepAlive(GameObject* obj) const;
 
         const char* GetEntityIcon(GameObject* obj) const;
