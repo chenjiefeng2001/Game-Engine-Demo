@@ -1078,8 +1078,10 @@ ENGINE_AGENT_API int32_t EngineAgent_GetEntityProperty(
         const int32_t status = session->GetEntityProperty(entity.value, key,
                                                           value);
         if (status != ENGINE_AGENT_OK) return status;
-        if (!CopyOutCString(value, out, cap))
+        if (value.size() + 1 > static_cast<size_t>(cap) ||
+            !CopyOutCString(value, out, cap)) {
             return ENGINE_AGENT_ERR_INVALID_ARGUMENT;
+        }
         return ENGINE_AGENT_OK;
     } catch (...) {
         return ENGINE_AGENT_ERR_RUNTIME_EXCEPTION;

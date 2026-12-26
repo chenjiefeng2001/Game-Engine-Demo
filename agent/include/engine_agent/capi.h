@@ -463,6 +463,7 @@ ENGINE_AGENT_API int32_t EngineAgent_BatchScatterEntities(
 ENGINE_AGENT_API int32_t EngineAgent_GetEntityTransform(
     EngineAgentSessionHandle session, EngineAgentEntityHandle entity,
     EngineAgentTransform* out);
+/** 读取实体属性；输出缓冲区不足以容纳完整值+NUL 时失败关闭（INVALID_ARGUMENT）。 */
 ENGINE_AGENT_API int32_t EngineAgent_GetEntityProperty(
     EngineAgentSessionHandle session, EngineAgentEntityHandle entity,
     const char* key, char* out, int32_t cap);
