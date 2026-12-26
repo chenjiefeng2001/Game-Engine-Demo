@@ -2,7 +2,9 @@
 #include "Engine/Editor/ShaderGraph/ShaderNodes.h"
 #include "Engine/Editor/VFXGraph/VFXCompiler.h"
 #include "Engine/SceneHierarchyPanel.h"
+#include "Engine/Editor/AssetBrowserPanel.h"
 #include "Engine/Editor/AssetDatabase.h"
+#include "Engine/Editor/EditorAssetBrowserTools.h"
 #include "Engine/Editor/EditorSceneGroupTools.h"
 #include "Engine/Editor/SceneManagerPanel.h"
 #include "Engine/Editor/UndoSystem.h"
@@ -2464,6 +2466,202 @@ TEST(SceneManagerPanel, EditsSavesDeletesFiltersCreatesAndSwitches) {
 
     panel.SetSceneSwitchCallback({});
     std::filesystem::remove(path, ec);
+    EXPECT_FALSE(ec);
+}
+
+TEST(EditorAssetBrowserTools, FormatsPathsMountsAndScansDirectory) {
+    using namespace Engine;
+    EXPECT_EQ(FormatAssetBrowserSize(0), "0 B");
+    EXPECT_EQ(FormatAssetBrowserSize(-5), "0 B");
+    EXPECT_EQ(FormatAssetBrowserSize(1023), "1023 B");
+    EXPECT_EQ(FormatAssetBrowserSize(1024), "1.0 KB");
+    EXPECT_EQ(FormatAssetBrowserSize(1536), "1.5 KB");
+    EXPECT_EQ(FormatAssetBrowserSize(1024 * 1024), "1.0 MB");
+    EXPECT_EQ(FormatAssetBrowserTime(0), "Never");
+    EXPECT_EQ(FormatAssetBrowserTime(-10), "Never");
+    EXPECT_EQ(FormatAssetBrowserTime(1700000000), "2023-11-14 22:13");
+
+    std::string mountName;
+    std::string relative;
+    ASSERT_TRUE(ParseMountVfsPath("Game:", mountName, relative));
+    EXPECT_EQ(mountName, "Game");
+    EXPECT_TRUE(relative.empty());
+    EXPECT_EQ(FormatMountVfsPath(mountName, relative), "Game:");
+    ASSERT_TRUE(ParseMountVfsPath("Game:Sub/Dir/", mountName, relative));
+    EXPECT_EQ(mountName, "Game");
+    EXPECT_EQ(relative, "Sub/Dir");
+    EXPECT_EQ(FormatMountVfsPath(mountName, relative), "Game:Sub/Dir");
+    ASSERT_TRUE(ParseMountVfsPath("Game:Sub\\Dir2", mountName, relative));
+    EXPECT_EQ(relative, "Sub/Dir2");
+    EXPECT_FALSE(ParseMountVfsPath("", mountName, relative));
+    EXPECT_FALSE(ParseMountVfsPath(":Sub", mountName, relative));
+    EXPECT_FALSE(ParseMountVfsPath("Game:../evil", mountName, relative));
+    EXPECT_FALSE(ParseMountVfsPath("Game:Sub/../evil", mountName, relative));
+    EXPECT_FALSE(ParseMountVfsPath("Bad/Name:Sub", mountName, relative));
+    EXPECT_FALSE(ParseMountVfsPath("Game:Sub//Dir", mountName, relative));
+
+    std::error_code ec;
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path(ec) /
+        ("asset_browser_tools_" + GUID::Generate().ToString());
+    ASSERT_FALSE(ec);
+    const std::filesystem::path sub = root / "Sub";
+    const std::filesystem::path dir = root / "Sub" / "Dir";
+    std::filesystem::create_directories(dir, ec);
+    ASSERT_FALSE(ec);
+    EXPECT_TRUE(IsPathWithinRoot(root.string(), root.string()));
+    EXPECT_TRUE(IsPathWithinRoot(root.string(), dir.string()));
+    EXPECT_FALSE(IsPathWithinRoot(root.string(), (root.string() + "2").c_str()));
+    EXPECT_FALSE(IsPathWithinRoot(
+        root.string(), (root / ".." / "outside").string()));
+    EXPECT_EQ(BuildMountPhysicalPath(root.string(), "Sub/Dir"),
+              dir.lexically_normal().string());
+    EXPECT_TRUE(BuildMountPhysicalPath(root.string(), "../escape").empty());
+    EXPECT_TRUE(BuildMountPhysicalPath("", "Sub").empty());
+
+    {
+        std::ofstream(root / "beta.png", std::ios::binary) << "abc";
+        std::ofstream(root / "alpha.mat", std::ios::binary) << "12345";
+        std::ofstream(root / ".hidden", std::ios::binary) << "x";
+        std::ofstream(root / "skip.meta", std::ios::binary) << "{}";
+        std::filesystem::create_directories(root / "zeta", ec);
+        ASSERT_FALSE(ec);
+        std::filesystem::create_directories(root / "AlphaDir", ec);
+        ASSERT_FALSE(ec);
+        std::ofstream(root / "AlphaDir" / "inner.txt", std::ios::binary)
+            << "hello";
+    }
+    const auto entries = ScanMountDirectory("Game", root.string(), "");
+    ASSERT_EQ(entries.size(), 5u);
+    EXPECT_EQ(entries[0].displayName, "AlphaDir");
+    EXPECT_TRUE(entries[0].isDirectory);
+    EXPECT_EQ(entries[0].virtualPath, "Game:AlphaDir");
+    EXPECT_EQ(entries[1].displayName, "Sub");
+    EXPECT_TRUE(entries[1].isDirectory);
+    EXPECT_EQ(entries[1].virtualPath, "Game:Sub");
+    EXPECT_EQ(entries[2].displayName, "zeta");
+    EXPECT_TRUE(entries[2].isDirectory);
+    EXPECT_EQ(entries[3].displayName, "alpha.mat");
+    EXPECT_EQ(entries[3].type, AssetType::Material);
+    EXPECT_EQ(entries[3].fileSize, 5);
+    EXPECT_EQ(entries[3].virtualPath, "Game:alpha.mat");
+    EXPECT_EQ(entries[4].displayName, "beta.png");
+    EXPECT_EQ(entries[4].type, AssetType::Texture);
+    EXPECT_EQ(entries[4].fileSize, 3);
+    const auto nested = ScanMountDirectory("Game", root.string(), "AlphaDir");
+    ASSERT_EQ(nested.size(), 1u);
+    EXPECT_EQ(nested[0].displayName, "inner.txt");
+    EXPECT_EQ(nested[0].virtualPath, "Game:AlphaDir/inner.txt");
+    EXPECT_EQ(nested[0].fileSize, 5);
+    EXPECT_TRUE(ScanMountDirectory("Game", root.string(), "../escape").empty());
+    std::filesystem::remove_all(root, ec);
+    EXPECT_FALSE(ec);
+}
+
+TEST(AssetBrowserPanel, NavigatesResolvesVfsAndFilters) {
+    using namespace Engine;
+    std::error_code ec;
+    const std::filesystem::path base =
+        std::filesystem::temp_directory_path(ec) /
+        ("asset_browser_panel_" + GUID::Generate().ToString());
+    ASSERT_FALSE(ec);
+    const std::filesystem::path rootA = base / "A";
+    const std::filesystem::path rootB = base / "B";
+    std::filesystem::create_directories(rootA, ec);
+    ASSERT_FALSE(ec);
+    std::filesystem::create_directories(rootB / "Inner", ec);
+    ASSERT_FALSE(ec);
+    std::ofstream(rootA / "hero.png", std::ios::binary) << "png";
+
+    AssetBrowserPanel panel;
+    panel.Mount("Game", rootA.string(), false, 0);
+    panel.Mount("Ro", rootB.string(), true, 5);
+    EXPECT_EQ(panel.GetActiveRoot(), "Game");
+    panel.NavigateTo("Game:Sub/Dir");
+    EXPECT_EQ(panel.GetCurrentDirectory(), "Game:Sub/Dir");
+    EXPECT_EQ(panel.GetActiveRoot(), "Game");
+    panel.NavigateTo("Assets/Sub");
+    EXPECT_EQ(panel.GetCurrentDirectory(), "Assets/Sub");
+    panel.NavigateTo("Other/Sub");
+    EXPECT_EQ(panel.GetCurrentDirectory(), "Assets/Sub");
+    panel.NavigateTo("Ro:");
+    EXPECT_EQ(panel.GetCurrentDirectory(), "Ro:");
+    EXPECT_EQ(panel.GetActiveRoot(), "Ro");
+    panel.NavigateTo("Ro:Inner");
+    EXPECT_EQ(panel.GetCurrentDirectory(), "Ro:Inner");
+    panel.NavigateTo("Missing:");
+    EXPECT_EQ(panel.GetCurrentDirectory(), "Ro:Inner");
+    panel.NavigateTo("Ro:../escape");
+    EXPECT_EQ(panel.GetCurrentDirectory(), "Ro:Inner");
+    panel.NavigateTo("Ro:a//b");
+    EXPECT_EQ(panel.GetCurrentDirectory(), "Ro:Inner");
+    panel.NavigateTo("");
+    EXPECT_EQ(panel.GetCurrentDirectory(), "Ro:Inner");
+
+    EXPECT_EQ(panel.ResolveVFSPath("Game:hero.png"),
+              (rootA / "hero.png").lexically_normal().string());
+    EXPECT_EQ(panel.ResolveVFSPath("Ro:Inner"),
+              (rootB / "Inner").lexically_normal().string());
+    EXPECT_TRUE(panel.ResolveVFSPath("Ro:../x").empty());
+    EXPECT_TRUE(panel.ResolveVFSPath("Missing:").empty());
+    EXPECT_TRUE(panel.IsReadOnlyPath("Ro:"));
+    EXPECT_TRUE(panel.IsReadOnlyPath("Ro:Inner"));
+    EXPECT_FALSE(panel.IsReadOnlyPath("Game:hero.png"));
+    EXPECT_FALSE(panel.IsReadOnlyPath("Assets/hero.png"));
+    const auto& mounts = panel.GetMountPoints();
+    ASSERT_EQ(mounts.size(), 2u);
+    const VFSMountPoint* gameMount = nullptr;
+    const VFSMountPoint* roMount = nullptr;
+    for (const auto& mount : mounts) {
+        if (mount.mountName == "Game") gameMount = &mount;
+        if (mount.mountName == "Ro") roMount = &mount;
+    }
+    ASSERT_NE(gameMount, nullptr);
+    ASSERT_NE(roMount, nullptr);
+    EXPECT_TRUE(panel.IsPathUnderMount(rootA.string(), *gameMount));
+    EXPECT_TRUE(panel.IsPathUnderMount((rootA / "hero.png").string(), *gameMount));
+    EXPECT_FALSE(panel.IsPathUnderMount((rootA.string() + "2/x").c_str(),
+                                        *gameMount));
+    EXPECT_TRUE(panel.IsPathUnderMount(rootB.string(), *roMount));
+    EXPECT_FALSE(panel.IsPathUnderMount(rootA.string(), *roMount));
+
+    panel.NavigateTo("Ro:Inner");
+    EXPECT_EQ(panel.VFSToVirtual((rootB / "Inner" / "file.txt").string()),
+              "Ro:Inner/file.txt");
+    EXPECT_EQ(panel.VFSToVirtual((rootA / "hero.png").string()),
+              "Game:hero.png");
+    EXPECT_TRUE(panel.VFSToVirtual((base / "outside.txt").string()).empty());
+
+    EXPECT_EQ(panel.GetViewMode(), AssetBrowserPanel::ViewMode::Grid);
+    panel.SetViewMode(AssetBrowserPanel::ViewMode::List);
+    EXPECT_EQ(panel.GetViewMode(), AssetBrowserPanel::ViewMode::List);
+    panel.SetShowFilterBar(true);
+    EXPECT_TRUE(panel.IsFilterBarVisible());
+    panel.SetTypeFilter(AssetType::Texture);
+    EXPECT_EQ(panel.GetTypeFilter(), AssetType::Texture);
+    panel.SetFavoritesOnlyFilter(true);
+    EXPECT_TRUE(panel.GetFavoritesOnlyFilter());
+    panel.SetSearchText("type:Texture");
+    EXPECT_EQ(panel.GetSearchText(), "type:Texture");
+
+    SearchQuery malformed;
+    SearchToken sizeToken;
+    sizeToken.type = SearchToken::SizeFilter;
+    sizeToken.op = ">";
+    sizeToken.value = "notanumber";
+    malformed.tokens.push_back(sizeToken);
+    AssetBrowserEntry entry;
+    entry.displayName = "hero.png";
+    entry.fileSize = 10;
+    EXPECT_FALSE(malformed.Match(entry));
+    SearchQuery tagQuery;
+    SearchToken tagToken;
+    tagToken.type = SearchToken::TagFilter;
+    tagToken.value = "boss";
+    tagQuery.tokens.push_back(tagToken);
+    EXPECT_TRUE(tagQuery.Match(entry));
+
+    std::filesystem::remove_all(base, ec);
     EXPECT_FALSE(ec);
 }
 

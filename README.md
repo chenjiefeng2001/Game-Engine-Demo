@@ -719,6 +719,18 @@ cmake --build build --target AudioPhysicsSandbox
 
 - 测试：`test_viewport_gizmo` 新增 3 个测试（`EditorSceneGroupTools.BuildsValidatesFiltersAndCollectsIssues`、`SceneManager.LoadsValidatesUpsertsReplacesDeletesAndSavesFullFields`、`SceneManagerPanel.EditsSavesDeletesFiltersCreatesAndSwitches`），总数 328→331；331/331 通过。
 
+#### 新一轮审计对齐（9.568）
+
+审计发现资产浏览器 VFS/导航/格式化 API 缺失（`NavigateTo`、`VFSToVirtual`、`IsPathUnderMount`、`FormatFileSize`、`FormatTime` 仅声明未定义），`DrawListView`/`DrawSearchBar`/`DrawFilterBar` 为空实现；点击挂载根分支不扫描任何内容，创建资源使用数据库 `ToPhysicalPath` 导致挂载路径失效，搜索过滤未在收藏集/收藏夹分支生效且非法 `size:` 查询可能抛出异常，缺少视图模式与过滤栏 UI：
+
+| 组件 | 说明 |
+|------|------|
+| `EditorAssetBrowserTools.h` · 纯工具 | `FormatAssetBrowserSize`（1024 进制 B/KB/MB/GB/TB）、`FormatAssetBrowserTime`（UTC `YYYY-MM-DD HH:MM`，非正时间 `Never`）；`ParseMountVfsPath`/`NormalizeAssetRelativeSubpath`/`FormatMountVfsPath`（规范 `Mount:Sub/Dir`，拒绝空/绝对路径、`.`/`..`、控制字符/保留字符与空段）；`IsPathWithinRoot` 组件级包含判断（Windows 大小写不敏感）与 `BuildMountPhysicalPath`（路径逃逸 Fail-Closed）；`ScanMountDirectory` 确定性列举挂载目录直接子项（目录优先、跳过隐藏项与 `.meta`，生成挂载虚拟路径/类型/大小） |
+| `Editor/AssetBrowserPanel.h/.cpp` · 导航/VFS/格式化 | 实现 `NavigateTo`（校验挂载或 `Assets` 虚拟路径、更新活动根/当前目录/清空集合与选择、刷新并同步选中目录索引，非法/未知路径不改状态）、`ResolveVFSPath`、`VFSToVirtual`（优先活动根挂载，回退挂载优先级与数据库虚拟路径）、`IsPathUnderMount`、`IsReadOnlyPath`、`FormatFileSize`/`FormatTime`；工具栏/目录树/双击/右键 Open 统一走 `NavigateTo`，创建 Folder/Material/Shader 与 Show in Explorer 经 `ResolveVFSPath` 解析挂载物理目录 |
+| `AssetBrowserPanel.cpp` · 挂载扫描/搜索/过滤/视图 | 后台扫描实现挂载目录分支（`ScanMountDirectory` + 数据库元数据/收藏富化）；过滤统一在 `RefreshEntries` 主线程执行（类型过滤、仅收藏、解析查询与标签 `MatchQuery`），`SearchQuery::Match` 对非法 `size:` 令牌返回不匹配而不抛异常并跳过由 `MatchQuery` 处理的标签令牌；智能收藏集选中时应用其保存查询；补齐 `DrawSearchBar`/`DrawFilterBar`（类型下拉/仅收藏/重置）及 Grid/List/LargeIcon 模式切换，`DrawListView` 提供可排序列表行/双击/右键菜单；状态栏显示选中项大小与修改时间 |
+
+- 测试：`test_viewport_gizmo` 新增 2 个测试（`EditorAssetBrowserTools.FormatsPathsMountsAndScansDirectory`、`AssetBrowserPanel.NavigatesResolvesVfsAndFilters`），总数 331→333；333/333 通过。
+
 #### 网格编辑增强（9.445–9.544 对象级延伸）
 
 | 组件 | 说明 |
@@ -1034,13 +1046,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.567）
+### Native / DCC 编辑器验证（本地 Debug，9.568）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **331/331** 通过（覆盖共享基础层、场景组编辑/校验/持久化、资产数据库复制与 UV 选区归一化、层级面板子树复制保留变换/组件与撤销、材质图 Min/Max/Append、时间线播放事件回调、ShaderGraph Reroute/Custom HLSL/Subgraph 与持久化、按材质选面纯函数、材质图 ComponentMask/Swizzle、标准视图清除 Roll、UV Pack 旋转岛、雕刻 Symmetrize、比例编辑 Connected Only、VFX 编译输出 Block 属性与 Spawn/Output 上下文、蒙皮全量权重归一化、网格边吸附、VFX 全类别 Block 注册与生成、网格 Recalculate Outside 与内部面清理、相机书签全状态恢复、UV 通道拷贝/交换/清空、岛平均缩放/球面投影、More/Less 与重叠/退化/合并选择、材质图含 Fresnel/Checker/Abs/Saturate/Step、雕刻遮罩 Grow/Shrink、VFX Vortex/Collision/Trail/Light 块编译与 JSON 往返、ShaderGraph Vector4/Gradient/TexelSize 与 Clone 默认值保留、时间线含关键帧/标记跳转/播放子区间/自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **333/333** 通过（覆盖共享基础层、资产浏览器 VFS 导航/挂载扫描/搜索过滤/列表视图、场景组编辑/校验/持久化、资产数据库复制与 UV 选区归一化、层级面板子树复制保留变换/组件与撤销、材质图 Min/Max/Append、时间线播放事件回调、ShaderGraph Reroute/Custom HLSL/Subgraph 与持久化、按材质选面纯函数、材质图 ComponentMask/Swizzle、标准视图清除 Roll、UV Pack 旋转岛、雕刻 Symmetrize、比例编辑 Connected Only、VFX 编译输出 Block 属性与 Spawn/Output 上下文、蒙皮全量权重归一化、网格边吸附、VFX 全类别 Block 注册与生成、网格 Recalculate Outside 与内部面清理、相机书签全状态恢复、UV 通道拷贝/交换/清空、岛平均缩放/球面投影、More/Less 与重叠/退化/合并选择、材质图含 Fresnel/Checker/Abs/Saturate/Step、雕刻遮罩 Grow/Shrink、VFX Vortex/Collision/Trail/Light 块编译与 JSON 往返、ShaderGraph Vector4/Gradient/TexelSize 与 Clone 默认值保留、时间线含关键帧/标记跳转/播放子区间/自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过（9.545 编译优化 + 9.546 头文件依赖收敛：全部 32 测试目标 / 36 sandbox 目标构建通过；`Scene.h`/`Config.h`/`UndoSystem.h`/`Prefab*`/`SceneSerializerV1.h`/`EngineEditor.h` 等公共头不再包含 `nlohmann/json.hpp`，`ViewportPanel.h` 已前置声明并移出网格辅助头） |
