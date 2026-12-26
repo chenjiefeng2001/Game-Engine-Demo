@@ -22,6 +22,8 @@
 #include "Engine/Editor/EditorCamera.h"
 #include "Engine/Editor/EditorSceneManager.h"
 #include "Engine/Editor/Animation/CurveEditor.h"
+#include "Engine/Editor/Animation/AnimationEditorPanel.h"
+#include "Engine/Editor/Animation/EditorAnimationEditorTools.h"
 #include "Engine/Editor/EditorAssetBrowserTools.h"
 #include "Engine/Editor/EditorSceneGroupTools.h"
 #include "Engine/Editor/EditorSceneViewerTools.h"
@@ -6022,6 +6024,204 @@ TEST(DockspaceBuilder, StartsUnappliedAndExposesDockCount) {
         ASSERT_GE(index, 0);
         ASSERT_LT(index, kEditorZoneCount);
     }
+}
+
+TEST(EditorAnimationEditorTools, AuthoringParametersTransitionsAndPlaybackFailClosed) {
+    using namespace Engine::Animation;
+
+    EXPECT_STREQ(AnimParameterTypeName(AnimParameterType::Bool), "Bool");
+    EXPECT_STREQ(AnimParameterTypeName(AnimParameterType::Float), "Float");
+    EXPECT_TRUE(IsValidAnimParameterType(AnimParameterType::Bool));
+    EXPECT_TRUE(IsValidAnimParameterType(AnimParameterType::Float));
+    EXPECT_FALSE(IsValidAnimParameterType(static_cast<AnimParameterType>(77)));
+
+    EXPECT_EQ(NormalizeAnimParameterBaseName(""), "Param");
+    EXPECT_EQ(NormalizeAnimParameterBaseName("   "), "Param");
+    EXPECT_EQ(NormalizeAnimParameterBaseName("\tSpeed "), "Speed");
+    EXPECT_FLOAT_EQ(SanitizeAnimParameterFloat(2.5f), 2.5f);
+    EXPECT_FLOAT_EQ(SanitizeAnimParameterFloat(
+                        std::numeric_limits<float>::quiet_NaN(), -1.5f), -1.5f);
+    EXPECT_FLOAT_EQ(SanitizeAnimParameterFloat(
+                        std::numeric_limits<float>::infinity()), 0.0f);
+
+    std::vector<AnimStateMachineParameter> params;
+    EXPECT_EQ(AddAnimStateMachineParameter(params, AnimParameterType::Bool), 0);
+    EXPECT_EQ(AddAnimStateMachineParameter(params, AnimParameterType::Bool), 1);
+    EXPECT_EQ(AddAnimStateMachineParameter(params, AnimParameterType::Float), 2);
+    EXPECT_EQ(AddAnimStateMachineParameter(params, AnimParameterType::Float), 3);
+    EXPECT_EQ(AddAnimStateMachineParameter(params, static_cast<AnimParameterType>(9)), -1);
+    ASSERT_EQ(params.size(), 4u);
+    EXPECT_EQ(params[0].name, "Bool");
+    EXPECT_EQ(params[1].name, "Bool_1");
+    EXPECT_EQ(params[2].name, "Float");
+    EXPECT_EQ(params[3].name, "Float_1");
+    EXPECT_EQ(params[0].type, AnimParameterType::Bool);
+    EXPECT_FALSE(params[0].boolValue);
+    EXPECT_FLOAT_EQ(params[2].floatValue, 0.0f);
+
+    EXPECT_EQ(FindAnimStateMachineParameter(params, "Bool_1"), 1);
+    EXPECT_EQ(FindAnimStateMachineParameter(params, "Float_1"), 3);
+    EXPECT_EQ(FindAnimStateMachineParameter(params, ""), -1);
+    EXPECT_EQ(FindAnimStateMachineParameter(params, "Missing"), -1);
+
+    EXPECT_FALSE(RemoveAnimStateMachineParameter(params, -1));
+    EXPECT_FALSE(RemoveAnimStateMachineParameter(params, 4));
+    EXPECT_TRUE(RemoveAnimStateMachineParameter(params, 1));
+    ASSERT_EQ(params.size(), 3u);
+    EXPECT_EQ(FindAnimStateMachineParameter(params, "Bool_1"), -1);
+    EXPECT_EQ(AddAnimStateMachineParameter(params, AnimParameterType::Bool), 3);
+    EXPECT_EQ(params[3].name, "Bool_1");
+    EXPECT_EQ(MakeUniqueAnimParameterName("  Bool  ", params), "Bool_2");
+    EXPECT_EQ(MakeUniqueAnimParameterName("", params), "Param");
+
+    std::vector<AnimStateMachineTransition> transitions;
+    size_t nodeCount = 4;
+    EXPECT_TRUE(AddAnimStateMachineTransition(transitions, 0, 1, nodeCount, 0.15f));
+    EXPECT_FALSE(AddAnimStateMachineTransition(transitions, 0, 1, nodeCount, 0.2f));
+    EXPECT_FALSE(AddAnimStateMachineTransition(transitions, 1, 1, nodeCount));
+    EXPECT_FALSE(AddAnimStateMachineTransition(transitions, -1, 2, nodeCount));
+    EXPECT_FALSE(AddAnimStateMachineTransition(transitions, 0, 4, nodeCount));
+    EXPECT_FALSE(AddAnimStateMachineTransition(
+        transitions, 0, 2, nodeCount, std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(AddAnimStateMachineTransition(transitions, 0, 2, nodeCount, -0.1f));
+    EXPECT_TRUE(AddAnimStateMachineTransition(transitions, 1, 2, nodeCount, 0.0f));
+    EXPECT_TRUE(AddAnimStateMachineTransition(transitions, 2, 3, nodeCount, 0.25f));
+    EXPECT_TRUE(AddAnimStateMachineTransition(transitions, 3, 0, nodeCount, 0.1f));
+    ASSERT_EQ(transitions.size(), 4u);
+
+    // 删除节点 1：相邻过渡被移除，其余端点前移以保持指向同一节点。
+    EXPECT_TRUE(RemoveAnimStateMachineNode(nodeCount, transitions, 1));
+    EXPECT_EQ(nodeCount, 3u);
+    ASSERT_EQ(transitions.size(), 2u);
+    EXPECT_EQ(transitions[0].fromNodeId, 1u);
+    EXPECT_EQ(transitions[0].toNodeId, 2u);
+    EXPECT_EQ(transitions[1].fromNodeId, 2u);
+    EXPECT_EQ(transitions[1].toNodeId, 0u);
+    size_t unchangedCount = nodeCount;
+    EXPECT_FALSE(RemoveAnimStateMachineNode(unchangedCount, transitions, 3));
+    EXPECT_EQ(unchangedCount, 3u);
+    EXPECT_EQ(transitions.size(), 2u);
+
+    EXPECT_EQ(RemapAnimStateMachineSelectionAfterErase(0, 1), 0);
+    EXPECT_EQ(RemapAnimStateMachineSelectionAfterErase(2, 1), 1);
+    EXPECT_EQ(RemapAnimStateMachineSelectionAfterErase(1, 1), -1);
+    EXPECT_EQ(RemapAnimStateMachineSelectionAfterErase(-1, 1), -1);
+    EXPECT_EQ(RemapAnimStateMachineSelectionAfterErase(2, -1), 2);
+
+    AnimPlaybackAdvanceResult r =
+        AdvanceAnimPlayback(0.0f, 2.0f, 1.0f, false, 0.5f, true);
+    EXPECT_FLOAT_EQ(r.playhead, 0.5f);
+    EXPECT_TRUE(r.playing);
+    r = AdvanceAnimPlayback(1.8f, 2.0f, 1.0f, false, 0.5f, true);
+    EXPECT_FLOAT_EQ(r.playhead, 2.0f);
+    EXPECT_FALSE(r.playing);
+    r = AdvanceAnimPlayback(1.8f, 2.0f, 1.0f, true, 0.5f, true);
+    EXPECT_NEAR(r.playhead, 0.3f, 1e-4f);
+    EXPECT_TRUE(r.playing);
+    r = AdvanceAnimPlayback(0.1f, 2.0f, 1.0f, true, 4.35f, true);
+    EXPECT_NEAR(r.playhead, 0.45f, 1e-4f);
+    EXPECT_TRUE(r.playing);
+    r = AdvanceAnimPlayback(0.5f, 2.0f, 1.0f, false, 0.5f, false);
+    EXPECT_FLOAT_EQ(r.playhead, 0.5f);
+    EXPECT_FALSE(r.playing);
+
+    // 非法输入失败关闭：播放头保持不动。
+    r = AdvanceAnimPlayback(0.5f, 2.0f, 0.0f, false, 0.5f, true);
+    EXPECT_FLOAT_EQ(r.playhead, 0.5f);
+    EXPECT_TRUE(r.playing);
+    r = AdvanceAnimPlayback(0.5f, 2.0f, -1.0f, false, 0.5f, true);
+    EXPECT_FLOAT_EQ(r.playhead, 0.5f);
+    r = AdvanceAnimPlayback(0.5f, 2.0f, 1.0f, false, 0.0f, true);
+    EXPECT_FLOAT_EQ(r.playhead, 0.5f);
+    r = AdvanceAnimPlayback(0.5f, 2.0f, 1.0f, false, -0.1f, true);
+    EXPECT_FLOAT_EQ(r.playhead, 0.5f);
+    r = AdvanceAnimPlayback(0.5f, 0.0f, 1.0f, false, 0.5f, true);
+    EXPECT_FLOAT_EQ(r.playhead, 0.5f);
+    EXPECT_TRUE(r.playing);
+    r = AdvanceAnimPlayback(0.5f, std::numeric_limits<float>::quiet_NaN(),
+                            1.0f, false, 0.5f, true);
+    EXPECT_FLOAT_EQ(r.playhead, 0.5f);
+    r = AdvanceAnimPlayback(0.5f, 2.0f, 1.0f, false,
+                            std::numeric_limits<float>::infinity(), true);
+    EXPECT_FLOAT_EQ(r.playhead, 0.5f);
+    r = AdvanceAnimPlayback(0.5f, 2.0f, std::numeric_limits<float>::infinity(),
+                            false, 0.5f, true);
+    EXPECT_FLOAT_EQ(r.playhead, 0.5f);
+}
+
+TEST(AnimationEditorPanel, ParametersGraphAndPlaybackStayConsistent) {
+    using namespace Engine::Animation;
+
+    AnimationEditorPanel panel;
+    EXPECT_EQ(panel.GetStateMachineNodeCount(), 2);
+    EXPECT_EQ(panel.GetStateMachineTransitionCount(), 1);
+    ASSERT_NE(panel.GetStateMachineNode(0), nullptr);
+    ASSERT_NE(panel.GetStateMachineNode(1), nullptr);
+    EXPECT_EQ(panel.GetStateMachineNode(0)->name, "Entry");
+    EXPECT_TRUE(panel.GetStateMachineNode(0)->isDefaultState);
+    EXPECT_TRUE(panel.GetStateMachineNode(1)->isAnyState);
+    EXPECT_EQ(panel.GetStateMachineNode(-1), nullptr);
+    EXPECT_EQ(panel.GetStateMachineNode(2), nullptr);
+    EXPECT_EQ(panel.GetStateMachineTransition(1), nullptr);
+    EXPECT_EQ(panel.GetStateMachineTransition(-1), nullptr);
+
+    EXPECT_EQ(panel.AddStateMachineParameter(AnimParameterType::Bool), 0);
+    EXPECT_EQ(panel.AddStateMachineParameter(AnimParameterType::Float), 1);
+    ASSERT_EQ(panel.GetStateMachineParameters().size(), 2u);
+    EXPECT_EQ(panel.GetStateMachineParameters()[0].name, "Bool");
+    EXPECT_EQ(panel.GetStateMachineParameters()[1].name, "Float");
+    EXPECT_FALSE(panel.RemoveStateMachineParameter(2));
+    EXPECT_FALSE(panel.RemoveStateMachineParameter(-1));
+    EXPECT_TRUE(panel.RemoveStateMachineParameter(0));
+    ASSERT_EQ(panel.GetStateMachineParameters().size(), 1u);
+    EXPECT_EQ(panel.GetStateMachineParameters()[0].name, "Float");
+
+    // AnyState 不允许被设为默认；重复/自环过渡被拒绝。
+    EXPECT_FALSE(panel.SetDefaultStateMachineNode(1));
+    EXPECT_FALSE(panel.SetDefaultStateMachineNode(5));
+    EXPECT_TRUE(panel.GetStateMachineNode(0)->isDefaultState);
+    EXPECT_FALSE(panel.AddStateMachineTransition(0, 1));
+    EXPECT_FALSE(panel.AddStateMachineTransition(1, 1));
+    EXPECT_FALSE(panel.AddStateMachineTransition(0, 9));
+    EXPECT_EQ(panel.GetStateMachineTransitionCount(), 1);
+
+    // 删除 AnyState 节点 1 后与其相连的 Entry->Idle 过渡一并移除，默认状态保留。
+    EXPECT_TRUE(panel.DeleteStateMachineNode(1));
+    EXPECT_EQ(panel.GetStateMachineNodeCount(), 1);
+    EXPECT_EQ(panel.GetStateMachineTransitionCount(), 0);
+    EXPECT_TRUE(panel.GetStateMachineNode(0)->isDefaultState);
+    EXPECT_FALSE(panel.DeleteStateMachineNode(1));
+    EXPECT_FALSE(panel.DeleteStateMachineNode(-1));
+
+    // 播放时钟：非循环到点停止，停止后再 Tick 不动，速度输入钳制/拒绝 NaN。
+    panel.GetCurveEditor().SetDuration(2.0f);
+    panel.SetPlayhead(0.0f);
+    panel.SetPlaying(true);
+    panel.SetLooping(false);
+    panel.SetPlaybackSpeed(1.0f);
+    panel.AdvancePlayback(0.5f);
+    EXPECT_NEAR(panel.GetPlayhead(), 0.5f, 1e-5f);
+    EXPECT_TRUE(panel.IsPlaying());
+    EXPECT_NEAR(panel.GetCurveEditor().GetPlayhead(), 0.5f, 1e-5f);
+    panel.AdvancePlayback(5.0f);
+    EXPECT_FLOAT_EQ(panel.GetPlayhead(), 2.0f);
+    EXPECT_FALSE(panel.IsPlaying());
+    panel.AdvancePlayback(0.5f);
+    EXPECT_FLOAT_EQ(panel.GetPlayhead(), 2.0f);
+
+    panel.SetPlaying(true);
+    panel.SetLooping(true);
+    panel.SetPlayhead(1.9f);
+    panel.SetPlaybackSpeed(100.0f);
+    EXPECT_FLOAT_EQ(panel.GetPlaybackSpeed(), 5.0f);
+    panel.SetPlaybackSpeed(std::numeric_limits<float>::quiet_NaN());
+    EXPECT_FLOAT_EQ(panel.GetPlaybackSpeed(), 5.0f);
+    panel.SetPlaybackSpeed(0.01f);
+    EXPECT_FLOAT_EQ(panel.GetPlaybackSpeed(), 0.1f);
+    panel.AdvancePlayback(0.02f);
+    EXPECT_TRUE(panel.IsPlaying());
+    EXPECT_GT(panel.GetPlayhead(), 1.9f);
+    EXPECT_LT(panel.GetPlayhead(), 2.0f);
 }
 
 } // namespace

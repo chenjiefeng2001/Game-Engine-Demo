@@ -87,6 +87,72 @@ namespace Animation {
     }
 
     // ══════════════════════════════════════════════════════════════
+    // 状态机参数编辑 / 图操作 / 播放时钟（9.595）
+    // ══════════════════════════════════════════════════════════════
+    int AnimationEditorPanel::AddStateMachineParameter(AnimParameterType type) {
+        return AddAnimStateMachineParameter(m_SMParameters, type);
+    }
+
+    bool AnimationEditorPanel::RemoveStateMachineParameter(int index) {
+        return RemoveAnimStateMachineParameter(m_SMParameters, index);
+    }
+
+    bool AnimationEditorPanel::DeleteStateMachineNode(int index) {
+        if (index < 0 || index >= static_cast<int>(m_SMNodes.size())) return false;
+
+        size_t nodeCount = m_SMNodes.size();
+        if (!RemoveAnimStateMachineNode(nodeCount, m_SMTransitions,
+                                        static_cast<size_t>(index))) {
+            return false;
+        }
+        m_SMNodes.erase(m_SMNodes.begin() + index);
+        m_SelectedSMNode =
+            RemapAnimStateMachineSelectionAfterErase(m_SelectedSMNode, index);
+        m_SelectedSMTrans = -1;
+
+        // 删除默认状态后保证仍有合法的默认状态（Any State 不允许做默认）。
+        bool hasDefault = false;
+        for (const auto& node : m_SMNodes) {
+            if (node.isDefaultState) {
+                hasDefault = true;
+                break;
+            }
+        }
+        if (!hasDefault) {
+            for (auto& node : m_SMNodes) {
+                if (!node.isAnyState) {
+                    node.isDefaultState = true;
+                    break;
+                }
+            }
+        }
+        return true;
+    }
+
+    bool AnimationEditorPanel::SetDefaultStateMachineNode(int index) {
+        if (index < 0 || index >= static_cast<int>(m_SMNodes.size())) return false;
+        if (m_SMNodes[index].isAnyState) return false;
+        for (auto& node : m_SMNodes) node.isDefaultState = false;
+        m_SMNodes[index].isDefaultState = true;
+        return true;
+    }
+
+    bool AnimationEditorPanel::AddStateMachineTransition(int fromNode, int toNode,
+                                                         float blendDuration) {
+        return AddAnimStateMachineTransition(m_SMTransitions, fromNode, toNode,
+                                             m_SMNodes.size(), blendDuration);
+    }
+
+    void AnimationEditorPanel::SetPlaybackSpeed(float speed) {
+        if (!std::isfinite(speed)) return;
+        m_PlaybackSpeed = std::clamp(speed, 0.1f, 5.0f);
+    }
+
+    void AnimationEditorPanel::AdvancePlayback(float dt) {
+        UpdatePlayback(dt);
+    }
+
+    // ══════════════════════════════════════════════════════════════
     // OnImGui — 主入口
     // ══════════════════════════════════════════════════════════════
     void AnimationEditorPanel::OnImGui() {
@@ -113,6 +179,9 @@ namespace Animation {
             ImGui::EndMenuBar();
         }
         ImGui::PopStyleVar();
+
+        // 播放时钟此前从未被调用，导致 Play 状态下播放头冻结（9.595 修复）。
+        UpdatePlayback(ImGui::GetIO().DeltaTime);
 
         // ── 工具栏 ──
         DrawToolbar();
@@ -226,8 +295,38 @@ namespace Animation {
             // 状态机参数
             ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.5f, 1), ICON_FA_LIST " Parameters");
             ImGui::Separator();
-            if (ImGui::Button(ICON_FA_PLUS " Bool", ImVec2(-1, 24))) {}
-            if (ImGui::Button(ICON_FA_PLUS " Float", ImVec2(-1, 24))) {}
+            if (ImGui::Button(ICON_FA_PLUS " Bool", ImVec2(-1, 24))) {
+                AddStateMachineParameter(AnimParameterType::Bool);
+            }
+            if (ImGui::Button(ICON_FA_PLUS " Float", ImVec2(-1, 24))) {
+                AddStateMachineParameter(AnimParameterType::Float);
+            }
+            int removeParamIndex = -1;
+            for (size_t i = 0; i < m_SMParameters.size(); ++i) {
+                auto& param = m_SMParameters[i];
+                ImGui::PushID(static_cast<int>(i));
+                if (param.type == AnimParameterType::Bool) {
+                    ImGui::Checkbox("##paramValue", &param.boolValue);
+                    ImGui::SameLine();
+                    ImGui::TextUnformatted(param.name.c_str());
+                } else {
+                    ImGui::TextUnformatted(param.name.c_str());
+                    ImGui::SameLine();
+                    ImGui::SetNextItemWidth(90.0f);
+                    ImGui::DragFloat("##paramValue", &param.floatValue,
+                                     0.01f, 0.0f, 0.0f, "%.3f");
+                    param.floatValue =
+                        SanitizeAnimParameterFloat(param.floatValue);
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("x")) {
+                    removeParamIndex = static_cast<int>(i);
+                }
+                ImGui::PopID();
+            }
+            if (removeParamIndex >= 0) {
+                RemoveStateMachineParameter(removeParamIndex);
+            }
 
             ImGui::Spacing();
             ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.5f, 1), ICON_FA_LIST " Nodes");
@@ -485,9 +584,9 @@ namespace Animation {
                     mouseWorld.x <= n.position.x + 140 &&
                     mouseWorld.y >= n.position.y &&
                     mouseWorld.y <= n.position.y + 50) {
-                    m_SMTransitions.push_back({
-                        m_TransitionSourceId, (uint32_t)i, 0.15f, ""
-                    });
+                    AddStateMachineTransition(
+                        static_cast<int>(m_TransitionSourceId),
+                        static_cast<int>(i), 0.15f);
                     break;
                 }
             }
@@ -502,24 +601,10 @@ namespace Animation {
             }
             if (ImGui::MenuItem(ICON_FA_TRASH " Delete Selected", nullptr,
                                 false, m_SelectedSMNode >= 0)) {
-                if (m_SelectedSMNode >= 0 && m_SelectedSMNode < (int)m_SMNodes.size()) {
-                    m_SMNodes.erase(m_SMNodes.begin() + m_SelectedSMNode);
-                    // 清理对该节点的引用
-                    m_SMTransitions.erase(
-                        std::remove_if(m_SMTransitions.begin(), m_SMTransitions.end(),
-                            [&](auto& t) {
-                                return t.fromNodeId == (uint32_t)m_SelectedSMNode ||
-                                       t.toNodeId == (uint32_t)m_SelectedSMNode;
-                            }),
-                        m_SMTransitions.end());
-                    m_SelectedSMNode = -1;
-                }
+                DeleteStateMachineNode(m_SelectedSMNode);
             }
             if (ImGui::MenuItem("Set as Default", nullptr, false, m_SelectedSMNode >= 0)) {
-                if (m_SelectedSMNode >= 0) {
-                    for (auto& n : m_SMNodes) n.isDefaultState = false;
-                    m_SMNodes[m_SelectedSMNode].isDefaultState = true;
-                }
+                SetDefaultStateMachineNode(m_SelectedSMNode);
             }
             ImGui::EndPopup();
         }
@@ -589,20 +674,12 @@ namespace Animation {
     void AnimationEditorPanel::UpdatePlayback(float dt) {
         if (!m_IsPlaying) return;
 
-        float dur = m_CurveEditor.GetDuration();
-        if (dur < 0.001f) return;
-
-        m_Playhead += dt * m_PlaybackSpeed;
+        const AnimPlaybackAdvanceResult result = AdvanceAnimPlayback(
+            m_Playhead, m_CurveEditor.GetDuration(), m_PlaybackSpeed,
+            m_Looping, dt, m_IsPlaying);
+        m_Playhead = result.playhead;
+        m_IsPlaying = result.playing;
         m_CurveEditor.SetPlayhead(m_Playhead);
-
-        if (m_Playhead >= dur) {
-            if (m_Looping) {
-                m_Playhead = fmodf(m_Playhead, dur);
-            } else {
-                m_Playhead = dur;
-                m_IsPlaying = false;
-            }
-        }
     }
 
 }} // namespace Engine::Animation
