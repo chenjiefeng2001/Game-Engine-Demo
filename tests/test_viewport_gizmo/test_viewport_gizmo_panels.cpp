@@ -6,6 +6,7 @@
 #include "Engine/SceneHierarchyPanel.h"
 #include "Engine/Editor/AssetBrowserPanel.h"
 #include "Engine/Editor/AssetDatabase.h"
+#include "Engine/Editor/DependencyTracker.h"
 #include "Engine/Editor/EditorCamera.h"
 #include "Engine/Editor/Animation/CurveEditor.h"
 #include "Engine/Editor/EditorAssetBrowserTools.h"
@@ -3488,6 +3489,102 @@ TEST(CurveEditor, EvaluatesModesPersistsFixturesAndRejectsMalformed) {
     std::filesystem::remove(path, ec);
     std::filesystem::remove(badPath, ec);
     EXPECT_FALSE(ec);
+}
+
+TEST(DependencyTracker, NotifiesOutsideLockSerializesFailClosedAndCyclesSafe) {
+    using namespace Engine;
+    DependencyTracker tracker;
+    const GUID a = GUID::Generate();
+    const GUID b = GUID::Generate();
+    const GUID c = GUID::Generate();
+    std::vector<GUID> notifications;
+    tracker.SetDependencyChangedCallback([&](const GUID& changed) {
+        notifications.push_back(changed);
+        (void)tracker.GetDirectDependencies(a);
+        (void)tracker.GetAllUsers(c);
+    });
+    tracker.AddDependency(a, b);
+    tracker.AddDependency(a, b);
+    tracker.AddDependency(b, c);
+    ASSERT_EQ(notifications.size(), 2u);
+    EXPECT_EQ(notifications[0], a);
+    EXPECT_EQ(notifications[1], b);
+    EXPECT_TRUE(tracker.DependsOn(a, c));
+    EXPECT_FALSE(tracker.DependsOn(c, a));
+    EXPECT_TRUE(tracker.IsUsed(b));
+    EXPECT_FALSE(tracker.IsUsed(a));
+    const auto directA = tracker.GetDirectDependencies(a);
+    ASSERT_EQ(directA.size(), 1u);
+    EXPECT_EQ(directA[0], b);
+    const auto usersC = tracker.GetAllUsers(c);
+    EXPECT_EQ(usersC.size(), 2u);
+    EXPECT_TRUE(std::find(usersC.begin(), usersC.end(), a) != usersC.end());
+    EXPECT_TRUE(std::find(usersC.begin(), usersC.end(), b) != usersC.end());
+
+    notifications.clear();
+    tracker.RemoveAllDependencies(a);
+    ASSERT_EQ(notifications.size(), 1u);
+    EXPECT_EQ(notifications[0], a);
+    EXPECT_TRUE(tracker.GetDirectDependencies(a).empty());
+    EXPECT_FALSE(tracker.IsUsed(b));
+    EXPECT_TRUE(tracker.IsUsed(c));
+
+    DependencyTracker cyclic;
+    cyclic.AddDependency(a, b);
+    cyclic.AddDependency(b, c);
+    cyclic.AddDependency(c, a);
+    const auto cyclicDeps = cyclic.GetAllDependencies(a);
+    EXPECT_TRUE(std::find(cyclicDeps.begin(), cyclicDeps.end(), b) !=
+                cyclicDeps.end());
+    EXPECT_TRUE(std::find(cyclicDeps.begin(), cyclicDeps.end(), c) !=
+                cyclicDeps.end());
+
+    DependencyTracker source;
+    source.AddDependency(a, b);
+    source.AddDependency(a, c);
+    source.AddDependency(b, c);
+    const std::string serialized = source.SerializeToJson();
+    EXPECT_EQ(serialized, source.SerializeToJson());
+    DependencyTracker loaded;
+    int loadedCallbacks = 0;
+    loaded.SetDependencyChangedCallback([&](const GUID&) {
+        ++loadedCallbacks;
+        (void)loaded.GetDirectDependencies(a);
+        (void)loaded.GetAllUsers(c);
+    });
+    ASSERT_TRUE(loaded.DeserializeFromJson(serialized));
+    EXPECT_EQ(loadedCallbacks, 2);
+    EXPECT_EQ(loaded.GetDirectDependencies(a).size(), 2u);
+    EXPECT_TRUE(loaded.DependsOn(a, c));
+    EXPECT_EQ(loaded.GetAllUsers(c).size(), 2u);
+
+    const std::string beforeMalformed = loaded.SerializeToJson();
+    EXPECT_FALSE(loaded.DeserializeFromJson("not json"));
+    EXPECT_FALSE(loaded.DeserializeFromJson("[]"));
+    EXPECT_FALSE(loaded.DeserializeFromJson(R"({"not-a-guid": []})"));
+    EXPECT_FALSE(loaded.DeserializeFromJson(
+        R"({"00000000-0000-0000-0000-000000000000": []})"));
+    EXPECT_FALSE(loaded.DeserializeFromJson(
+        R"({"00000000-0000-0000-0000-000000000001": "x"})"));
+    EXPECT_FALSE(loaded.DeserializeFromJson(
+        R"({"00000000-0000-0000-0000-000000000001": ["bad"]})"));
+    EXPECT_EQ(loaded.SerializeToJson(), beforeMalformed);
+    EXPECT_TRUE(loaded.DeserializeFromJson("{}"));
+    EXPECT_TRUE(loaded.GetDirectDependencies(a).empty());
+
+    DependencyTracker deletion;
+    deletion.AddDependency(a, b);
+    EXPECT_FALSE(deletion.CheckBeforeDelete(b).canDelete);
+    EXPECT_FALSE(deletion.CheckBeforeDelete(b).blockingAssets.empty());
+    EXPECT_TRUE(deletion.CheckBeforeDelete(a).canDelete);
+
+    DependencyTracker edge;
+    const GUID zero{};
+    edge.AddDependency(a, a);
+    edge.AddDependency(zero, b);
+    edge.AddDependency(a, zero);
+    EXPECT_TRUE(edge.GetDirectDependencies(a).empty());
+    EXPECT_FALSE(edge.IsUsed(a));
 }
 
 } // namespace

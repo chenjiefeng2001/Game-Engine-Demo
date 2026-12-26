@@ -7,67 +7,80 @@
 namespace Engine {
 
     void DependencyTracker::AddDependency(const GUID& assetGUID, const GUID& dependencyGUID, bool isDirect) {
-        std::lock_guard<std::mutex> lock(m_Mutex);
+        (void)isDirect;
+        DependencyChangedCallback callback;
+        bool added = false;
+        {
+            std::lock_guard<std::mutex> lock(m_Mutex);
 
-        // 避免自依赖
-        if (assetGUID == dependencyGUID) return;
+            // 避免自依赖与非法 GUID
+            if (assetGUID == dependencyGUID || !assetGUID.IsValid() ||
+                !dependencyGUID.IsValid())
+                return;
 
-        // 添加到正向依赖
-        auto& deps = m_Dependencies[assetGUID];
-        if (std::find(deps.begin(), deps.end(), dependencyGUID) == deps.end()) {
-            deps.push_back(dependencyGUID);
+            // 添加到正向依赖
+            auto& deps = m_Dependencies[assetGUID];
+            if (std::find(deps.begin(), deps.end(), dependencyGUID) == deps.end()) {
+                deps.push_back(dependencyGUID);
+                added = true;
+            }
+
+            // 添加到反向依赖
+            auto& revDeps = m_ReverseDependencies[dependencyGUID];
+            if (std::find(revDeps.begin(), revDeps.end(), assetGUID) == revDeps.end()) {
+                revDeps.push_back(assetGUID);
+            }
+
+            if (added) callback = m_OnDependencyChanged;
         }
-
-        // 添加到反向依赖
-        auto& revDeps = m_ReverseDependencies[dependencyGUID];
-        if (std::find(revDeps.begin(), revDeps.end(), assetGUID) == revDeps.end()) {
-            revDeps.push_back(assetGUID);
-        }
-
-        if (m_OnDependencyChanged) {
-            m_OnDependencyChanged(assetGUID);
-        }
+        // 回调在释放锁后触发，允许回调中查询 tracker。
+        if (callback) callback(assetGUID);
     }
 
     void DependencyTracker::RemoveAllDependencies(const GUID& assetGUID) {
-        std::lock_guard<std::mutex> lock(m_Mutex);
+        DependencyChangedCallback callback;
+        bool removed = false;
+        {
+            std::lock_guard<std::mutex> lock(m_Mutex);
 
-        // 从正向依赖中移除
-        auto it = m_Dependencies.find(assetGUID);
-        if (it != m_Dependencies.end()) {
-            // 从每个被依赖资产的反向依赖列表中移除自己
-            for (const auto& depGUID : it->second) {
-                auto revIt = m_ReverseDependencies.find(depGUID);
-                if (revIt != m_ReverseDependencies.end()) {
-                    auto& revList = revIt->second;
-                    revList.erase(std::remove(revList.begin(), revList.end(), assetGUID), revList.end());
-                    if (revList.empty()) {
-                        m_ReverseDependencies.erase(revIt);
+            // 从正向依赖中移除
+            auto it = m_Dependencies.find(assetGUID);
+            if (it != m_Dependencies.end()) {
+                removed = true;
+                // 从每个被依赖资产的反向依赖列表中移除自己
+                for (const auto& depGUID : it->second) {
+                    auto revIt = m_ReverseDependencies.find(depGUID);
+                    if (revIt != m_ReverseDependencies.end()) {
+                        auto& revList = revIt->second;
+                        revList.erase(std::remove(revList.begin(), revList.end(), assetGUID), revList.end());
+                        if (revList.empty()) {
+                            m_ReverseDependencies.erase(revIt);
+                        }
                     }
                 }
+                m_Dependencies.erase(it);
             }
-            m_Dependencies.erase(it);
-        }
 
-        // 从反向依赖中移除
-        auto revIt = m_ReverseDependencies.find(assetGUID);
-        if (revIt != m_ReverseDependencies.end()) {
-            for (const auto& userGUID : revIt->second) {
-                auto depIt = m_Dependencies.find(userGUID);
-                if (depIt != m_Dependencies.end()) {
-                    auto& depList = depIt->second;
-                    depList.erase(std::remove(depList.begin(), depList.end(), assetGUID), depList.end());
-                    if (depList.empty()) {
-                        m_Dependencies.erase(depIt);
+            // 从反向依赖中移除
+            auto revIt = m_ReverseDependencies.find(assetGUID);
+            if (revIt != m_ReverseDependencies.end()) {
+                removed = true;
+                for (const auto& userGUID : revIt->second) {
+                    auto depIt = m_Dependencies.find(userGUID);
+                    if (depIt != m_Dependencies.end()) {
+                        auto& depList = depIt->second;
+                        depList.erase(std::remove(depList.begin(), depList.end(), assetGUID), depList.end());
+                        if (depList.empty()) {
+                            m_Dependencies.erase(depIt);
+                        }
                     }
                 }
+                m_ReverseDependencies.erase(revIt);
             }
-            m_ReverseDependencies.erase(revIt);
-        }
 
-        if (m_OnDependencyChanged) {
-            m_OnDependencyChanged(assetGUID);
+            if (removed) callback = m_OnDependencyChanged;
         }
+        if (callback) callback(assetGUID);
     }
 
     void DependencyTracker::Clear() {
@@ -170,30 +183,60 @@ namespace Engine {
         std::lock_guard<std::mutex> lock(m_Mutex);
         nlohmann::json j = nlohmann::json::object();
 
-        for (const auto& [guid, deps] : m_Dependencies) {
+        std::vector<GUID> keys;
+        keys.reserve(m_Dependencies.size());
+        for (const auto& entry : m_Dependencies) keys.push_back(entry.first);
+        std::sort(keys.begin(), keys.end());
+        for (const GUID& guid : keys) {
+            const auto& deps = m_Dependencies.at(guid);
+            std::vector<GUID> sortedDeps = deps;
+            std::sort(sortedDeps.begin(), sortedDeps.end());
             nlohmann::json depArray = nlohmann::json::array();
-            for (const auto& dep : deps) {
+            for (const GUID& dep : sortedDeps)
                 depArray.push_back(dep.ToString());
-            }
-            j[guid.ToString()] = depArray;
+            j[guid.ToString()] = std::move(depArray);
         }
 
-        return j;
+        return j.dump();
     }
 
     bool DependencyTracker::DeserializeFromJson(const std::string& jsonStr) {
         try {
             auto j = nlohmann::json::parse(jsonStr);
-            std::lock_guard<std::mutex> lock(m_Mutex);
-            m_Dependencies.clear();
-            m_ReverseDependencies.clear();
-
+            if (!j.is_object()) return false;
+            std::unordered_map<GUID, std::vector<GUID>> newDependencies;
+            std::unordered_map<GUID, std::vector<GUID>> newReverse;
+            std::vector<GUID> affected;
             for (auto it = j.begin(); it != j.end(); ++it) {
-                GUID guid = GUID::FromString(it.key());
-                for (const auto& depStr : it.value()) {
-                    GUID depGUID = GUID::FromString(depStr);
-                    AddDependency(guid, depGUID, true);
+                const GUID guid = GUID::FromString(it.key());
+                if (!guid.IsValid()) return false;
+                if (!it.value().is_array()) return false;
+                auto& deps = newDependencies[guid];
+                for (const auto& depValue : it.value()) {
+                    if (!depValue.is_string()) return false;
+                    const GUID depGuid =
+                        GUID::FromString(depValue.get<std::string>());
+                    if (!depGuid.IsValid() || depGuid == guid) return false;
+                    if (std::find(deps.begin(), deps.end(), depGuid) !=
+                        deps.end())
+                        continue;
+                    deps.push_back(depGuid);
+                    auto& rev = newReverse[depGuid];
+                    if (std::find(rev.begin(), rev.end(), guid) == rev.end())
+                        rev.push_back(guid);
                 }
+                affected.push_back(guid);
+            }
+            DependencyChangedCallback callback;
+            {
+                std::lock_guard<std::mutex> lock(m_Mutex);
+                m_Dependencies = std::move(newDependencies);
+                m_ReverseDependencies = std::move(newReverse);
+                callback = m_OnDependencyChanged;
+            }
+            // Invoke callbacks after releasing the lock so callbacks may query.
+            if (callback) {
+                for (const GUID& guid : affected) callback(guid);
             }
             return true;
         } catch (...) {
