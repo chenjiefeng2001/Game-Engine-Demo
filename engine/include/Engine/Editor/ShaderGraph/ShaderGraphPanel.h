@@ -121,7 +121,7 @@ namespace ShaderGraph {
         void HandleQuickSearch();
         void DrawCreateNodeMenu();
         bool FindHoveredPin(ImVec2 mousePos, uint32& outNodeId, uint32& outPinId, PinDirection& outDir) const;
-        bool IsMouseNearPin(ImVec2 pinPos, float threshold = 12.0f);
+        bool IsMouseNearPin(ImVec2 pinPos, float threshold = 12.0f) const;
 
         // ── 面板系统 ──
         void DrawBlackboard();
@@ -143,6 +143,8 @@ namespace ShaderGraph {
         ImVec2 GetPinPosition(const ShaderNode* node, const Pin& pin) const;
         ImVec2 WorldToScreen(float wx, float wy) const;
         ImVec2 ScreenToWorld(float sx, float sy) const;
+        void CreateShaderNodeAt(const NodeFactoryEntry& entry,
+                                const ImVec2& screenPos);
         static ImU32 ColorFromInt(int r, int g, int b, int a = 255);
 
         // ── 画布状态 ──
@@ -155,6 +157,8 @@ namespace ShaderGraph {
         SGEditorState m_State;
         ShaderGraph* m_Graph = nullptr;
         std::string m_Title = "Shader Graph Editor";
+        int m_QuickSearchSelection = 0;
+        bool m_QuickSearchFocusPending = false;
 
         // ── 组框 ──
         std::vector<NodeGroup> m_Groups;

@@ -7,6 +7,7 @@
 #include "Engine/Editor/EditorAssetBrowserTools.h"
 #include "Engine/Editor/EditorSceneGroupTools.h"
 #include "Engine/Editor/SceneManagerPanel.h"
+#include "Engine/Editor/ShaderGraph/ShaderGraphLayoutTools.h"
 #include "Engine/Editor/UndoSystem.h"
 #include "Engine/Core/GameObject/LightComponent.h"
 #include "Engine/Core/Scene/SceneManager.h"
@@ -2663,6 +2664,146 @@ TEST(AssetBrowserPanel, NavigatesResolvesVfsAndFilters) {
 
     std::filesystem::remove_all(base, ec);
     EXPECT_FALSE(ec);
+}
+
+TEST(ShaderGraphLayoutTools, AlignsTopLeftAndDistributesSelectedNodes) {
+    namespace SG = Engine::ShaderGraph;
+    SG::ShaderGraph graph;
+    const uint32 a = graph.AddNode(std::make_unique<SG::FloatNode>(0));
+    const uint32 b = graph.AddNode(std::make_unique<SG::FloatNode>(0));
+    const uint32 c = graph.AddNode(std::make_unique<SG::FloatNode>(0));
+    const uint32 d = graph.AddNode(std::make_unique<SG::FloatNode>(0));
+    auto* na = graph.GetNode(a);
+    auto* nb = graph.GetNode(b);
+    auto* nc = graph.GetNode(c);
+    auto* nd = graph.GetNode(d);
+    ASSERT_NE(na, nullptr);
+    ASSERT_NE(nb, nullptr);
+    ASSERT_NE(nc, nullptr);
+    ASSERT_NE(nd, nullptr);
+    na->SetPosition(0.0f, 10.0f);
+    nb->SetPosition(100.0f, 50.0f);
+    nc->SetPosition(300.0f, 30.0f);
+    nd->SetPosition(500.0f, 0.0f);
+
+    uint32 moved = 99;
+    ASSERT_TRUE(SG::AlignShaderGraphNodesTop(graph, {a, b, c}, &moved));
+    EXPECT_EQ(moved, 2u);
+    EXPECT_FLOAT_EQ(na->GetPosY(), 10.0f);
+    EXPECT_FLOAT_EQ(nb->GetPosY(), 10.0f);
+    EXPECT_FLOAT_EQ(nc->GetPosY(), 10.0f);
+    EXPECT_FLOAT_EQ(nd->GetPosY(), 0.0f);
+    EXPECT_FLOAT_EQ(na->GetPosX(), 0.0f);
+    EXPECT_TRUE(graph.IsDirty());
+    graph.MarkDirty(false);
+    EXPECT_FALSE(SG::AlignShaderGraphNodesTop(graph, {a, b, c}, &moved));
+    EXPECT_EQ(moved, 0u);
+    EXPECT_FALSE(graph.IsDirty());
+
+    na->SetPosition(10.0f, 0.0f);
+    nb->SetPosition(40.0f, 20.0f);
+    nc->SetPosition(25.0f, 60.0f);
+    ASSERT_TRUE(SG::AlignShaderGraphNodesLeft(graph, {a, b, c}, &moved));
+    EXPECT_EQ(moved, 2u);
+    EXPECT_FLOAT_EQ(na->GetPosX(), 10.0f);
+    EXPECT_FLOAT_EQ(nb->GetPosX(), 10.0f);
+    EXPECT_FLOAT_EQ(nc->GetPosX(), 10.0f);
+    EXPECT_FLOAT_EQ(nb->GetPosY(), 20.0f);
+    EXPECT_FLOAT_EQ(nc->GetPosY(), 60.0f);
+
+    // Invalid/stale ids and insufficient selections fail closed.
+    na->SetPosition(1.0f, 2.0f);
+    nb->SetPosition(3.0f, 4.0f);
+    EXPECT_FALSE(SG::AlignShaderGraphNodesTop(graph, {a, 9999u}, &moved));
+    EXPECT_FLOAT_EQ(na->GetPosY(), 2.0f);
+    EXPECT_FLOAT_EQ(nb->GetPosY(), 4.0f);
+    EXPECT_FALSE(SG::AlignShaderGraphNodesLeft(graph, {a}, &moved));
+
+    // Horizontal distribution keeps endpoint centers fixed and spaces the
+    // intermediate centers evenly; already-even input fails closed.
+    na->SetSize(100.0f, 40.0f);
+    nb->SetSize(60.0f, 40.0f);
+    nc->SetSize(100.0f, 40.0f);
+    nd->SetSize(100.0f, 40.0f);
+    na->SetPosition(0.0f, 0.0f);
+    nb->SetPosition(20.0f, 10.0f);
+    nc->SetPosition(200.0f, 20.0f);
+    nd->SetPosition(400.0f, 30.0f);
+    ASSERT_TRUE(SG::DistributeShaderGraphNodesHorizontally(
+        graph, {a, b, c, d}, &moved));
+    EXPECT_EQ(moved, 2u);
+    EXPECT_NEAR(na->GetPosX() + na->GetSizeX() * 0.5f, 50.0f, 1e-3f);
+    EXPECT_NEAR(nb->GetPosX() + nb->GetSizeX() * 0.5f, 50.0f + 400.0f / 3.0f,
+                1e-3f);
+    EXPECT_NEAR(nc->GetPosX() + nc->GetSizeX() * 0.5f, 50.0f + 800.0f / 3.0f,
+                1e-3f);
+    EXPECT_NEAR(nd->GetPosX() + nd->GetSizeX() * 0.5f, 450.0f, 1e-3f);
+    EXPECT_FLOAT_EQ(nb->GetPosY(), 10.0f);
+    graph.MarkDirty(false);
+    EXPECT_FALSE(SG::DistributeShaderGraphNodesHorizontally(
+        graph, {a, b, c, d}, &moved));
+    EXPECT_EQ(moved, 0u);
+    EXPECT_FALSE(graph.IsDirty());
+    EXPECT_FALSE(SG::DistributeShaderGraphNodesHorizontally(
+        graph, {a, b}, &moved));
+
+    SG::ShaderGraph vertical;
+    const uint32 va = vertical.AddNode(std::make_unique<SG::FloatNode>(0));
+    const uint32 vb = vertical.AddNode(std::make_unique<SG::FloatNode>(0));
+    const uint32 vc = vertical.AddNode(std::make_unique<SG::FloatNode>(0));
+    const uint32 vd = vertical.AddNode(std::make_unique<SG::FloatNode>(0));
+    vertical.GetNode(va)->SetSize(100.0f, 40.0f);
+    vertical.GetNode(vb)->SetSize(100.0f, 100.0f);
+    vertical.GetNode(vc)->SetSize(100.0f, 40.0f);
+    vertical.GetNode(vd)->SetSize(100.0f, 40.0f);
+    vertical.GetNode(va)->SetPosition(0.0f, 0.0f);
+    vertical.GetNode(vb)->SetPosition(10.0f, 20.0f);
+    vertical.GetNode(vc)->SetPosition(20.0f, 200.0f);
+    vertical.GetNode(vd)->SetPosition(30.0f, 400.0f);
+    ASSERT_TRUE(SG::DistributeShaderGraphNodesVertically(
+        vertical, {va, vb, vc, vd}, &moved));
+    EXPECT_EQ(moved, 2u);
+    EXPECT_NEAR(vertical.GetNode(va)->GetPosY() + 20.0f, 20.0f, 1e-3f);
+    EXPECT_NEAR(vertical.GetNode(vb)->GetPosY() + 50.0f,
+                20.0f + 400.0f / 3.0f, 1e-3f);
+    EXPECT_NEAR(vertical.GetNode(vc)->GetPosY() + 20.0f,
+                20.0f + 800.0f / 3.0f, 1e-3f);
+    EXPECT_NEAR(vertical.GetNode(vd)->GetPosY() + 20.0f, 420.0f, 1e-3f);
+    EXPECT_FLOAT_EQ(vertical.GetNode(vb)->GetPosX(), 10.0f);
+}
+
+TEST(ShaderGraphLayoutTools, FiltersCatalogWithFuzzyAndAliasSearch) {
+    namespace SG = Engine::ShaderGraph;
+    const auto catalog = SG::GetNodeFactoryList();
+    const auto all = SG::FilterShaderGraphNodeCatalog(catalog, "   ");
+    EXPECT_EQ(all.size(), catalog.size());
+
+    const auto byName = [&](const std::string& query,
+                            const std::string& expectedName) {
+        const auto matches = SG::FilterShaderGraphNodeCatalog(catalog, query);
+        if (matches.empty()) return false;
+        return expectedName == catalog[matches.front()].name;
+    };
+    EXPECT_TRUE(byName("add", "Add"));
+    EXPECT_TRUE(byName("ADD", "Add"));
+    EXPECT_TRUE(byName("mul", "Multiply"));
+    EXPECT_TRUE(byName("vec3", "Vector 3"));
+    EXPECT_TRUE(byName("vec4", "Vector 4"));
+    EXPECT_TRUE(byName("pbr", "PBR Master"));
+    EXPECT_TRUE(byName("reroute", "Reroute"));
+    EXPECT_TRUE(byName("norm", "Normalize"));
+    EXPECT_TRUE(byName("tex", "Texel Size"));
+    const auto textureMatches =
+        SG::FilterShaderGraphNodeCatalog(catalog, "tex");
+    bool hasSampleTexture = false;
+    for (size_t index : textureMatches) {
+        if (std::string(catalog[index].name) == "Sample Texture2D")
+            hasSampleTexture = true;
+    }
+    EXPECT_TRUE(hasSampleTexture);
+    EXPECT_TRUE(SG::FilterShaderGraphNodeCatalog(catalog, "zzzz").empty());
+    EXPECT_GT(SG::ScoreShaderNodeSearch(catalog[0], "pbr"), 0);
+    EXPECT_LT(SG::ScoreShaderNodeSearch(catalog[0], "nothing"), 0);
 }
 
 } // namespace
