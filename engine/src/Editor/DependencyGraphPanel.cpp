@@ -147,7 +147,6 @@ namespace Engine {
     void DependencyGraphPanel::DrawDependencyView() {
         if (m_SelectedGuid.empty()) {
             ImGui::TextColored(ImVec4(0.7f,0.7f,0.7f,1), "Select an asset from the left list.");
-            ImGui::End();
             return;
         }
 

@@ -38,15 +38,8 @@ namespace Engine {
                 ViewMode::Wireframe,
                 ViewMode::ShadedWireframe
             };
-            if (ImGui::TreeNodeEx("Basic Rendering", ImGuiTreeNodeFlags_DefaultOpen)) {
-                // 2x2 网格
-                int itemsPerRow = 2;
-                for (int i = 0; i < IM_ARRAYSIZE(basicModes); ++i) {
-                    if (i > 0 && (i % itemsPerRow) != 0) ImGui::SameLine();
-                    DrawModeButton(basicModes[i], ViewModeToShortString(basicModes[i]));
-                }
-                ImGui::TreePop();
-            }
+            DrawModeGroup(ViewModeGroup::Basic, "Basic Rendering", basicModes,
+                          IM_ARRAYSIZE(basicModes), ViewMode::Normal);
         }
 
         // ── 2. G-Buffer Debug ──
@@ -164,6 +157,21 @@ namespace Engine {
     // ═══════════════════════════════════════════════════════════════
     // 模式按钮
     // ═══════════════════════════════════════════════════════════════
+
+    void ViewModePanel::DrawModeGroup(ViewModeGroup group, const char* label,
+                                      ViewMode* modes, int modeCount,
+                                      ViewMode firstMode) {
+        (void)group;
+        (void)firstMode;
+        if (!modes || modeCount <= 0) return;
+        if (!ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_DefaultOpen)) return;
+        const int itemsPerRow = modeCount <= 4 ? 2 : (modeCount % 4 == 0 ? 4 : 3);
+        for (int i = 0; i < modeCount; ++i) {
+            if (i > 0 && (i % itemsPerRow) != 0) ImGui::SameLine();
+            DrawModeButton(modes[i], ViewModeToShortString(modes[i]));
+        }
+        ImGui::TreePop();
+    }
 
     void ViewModePanel::DrawModeButton(ViewMode mode, const char* label) {
         bool isSelected = (m_CurrentMode == mode);
