@@ -131,6 +131,7 @@ namespace Engine {
 
         void OpenAssetExternally(const std::string& physicalPath);
         void RenameAsset(const AssetBrowserEntry& entry, const std::string& newName);
+        void DuplicateAsset(const AssetBrowserEntry& entry);
 
         // ── VFS ──
         std::string ResolveVFSPath(const std::string& virtualPath) const;

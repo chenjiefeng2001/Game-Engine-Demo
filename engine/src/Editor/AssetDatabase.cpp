@@ -442,6 +442,75 @@ namespace Engine {
         return true;
     }
 
+    bool EditorAssetDatabase::DuplicateAsset(const GUID& sourceGuid,
+                                             const std::string& newStem,
+                                             GUID& outNewGuid) {
+        if (!m_Initialized || !sourceGuid.IsValid() || newStem.empty() ||
+            newStem == "." || newStem == "..")
+            return false;
+        for (unsigned char ch : newStem) {
+            if (ch < 0x20 || ch == '/' || ch == '\\' || ch == ':' ||
+                ch == '*' || ch == '?' || ch == '"' || ch == '<' ||
+                ch == '>' || ch == '|')
+                return false;
+        }
+        GUID newGuid;
+        std::string newPathString;
+        AssetDatabaseCallbacks callback;
+        {
+            std::lock_guard<std::mutex> lock(m_Mutex);
+            auto it = m_GuidToMeta.find(sourceGuid);
+            if (it == m_GuidToMeta.end()) return false;
+            const AssetMeta source = it->second;
+            if (source.isDirectory || source.originalPath.empty()) return false;
+            std::error_code ec;
+            const std::filesystem::path oldPath(source.originalPath);
+            if (!std::filesystem::exists(oldPath, ec) || ec ||
+                !std::filesystem::is_regular_file(oldPath, ec) || ec)
+                return false;
+            const std::filesystem::path target =
+                oldPath.parent_path() /
+                (newStem + oldPath.extension().string());
+            if (target == oldPath) return false;
+            if (std::filesystem::exists(target, ec) || ec) return false;
+            if (!std::filesystem::copy_file(oldPath, target,
+                                            std::filesystem::copy_options::none,
+                                            ec) ||
+                ec)
+                return false;
+            AssetMeta meta = source;
+            meta.guid = GUID::Generate();
+            meta.originalPath = target.string();
+            meta.virtualPath = ToVirtualPath(meta.originalPath);
+            meta.isDirectory = false;
+            const auto size =
+                std::filesystem::file_size(target, ec);
+            if (!ec) meta.fileSize = static_cast<int64_t>(size);
+            const int64_t nowSeconds =
+                std::chrono::duration_cast<std::chrono::seconds>(
+                    std::chrono::system_clock::now().time_since_epoch())
+                    .count();
+            meta.lastModifiedTime = nowSeconds;
+            meta.importedTime = nowSeconds;
+            meta.sourceFileTime = nowSeconds;
+            if (!WriteMetaFile(GetMetaPath(meta.originalPath), meta)) {
+                std::error_code removeError;
+                std::filesystem::remove(target, removeError);
+                return false;
+            }
+            newGuid = meta.guid;
+            newPathString = meta.originalPath;
+            m_GuidToMeta[newGuid] = meta;
+            m_PathToGuid[newPathString] = newGuid;
+            m_VirtualPathToGuid[meta.virtualPath] = newGuid;
+            callback = m_Callbacks;
+        }
+        outNewGuid = newGuid;
+        if (callback.onAssetImported)
+            callback.onAssetImported(newGuid, newPathString);
+        return true;
+    }
+
     void EditorAssetDatabase::EnableFileWatching(bool enable) {
         m_FileWatching = enable;
         if (enable) Log::Info("[AssetDB] File watching enabled");

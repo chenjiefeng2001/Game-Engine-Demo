@@ -305,6 +305,26 @@ namespace Engine {
         }
     }
 
+    void AssetBrowserPanel::SelectAsset(const GUID& guid) {
+        m_SelectedEntryIndex = -1;
+        m_SelectedGUID = guid;
+        if (!guid.IsValid()) return;
+        std::string physicalPath;
+        for (int i = 0; i < static_cast<int>(m_Entries.size()); ++i) {
+            if (m_Entries[i].guid == guid) {
+                m_SelectedEntryIndex = i;
+                physicalPath = m_Entries[i].physicalPath;
+                break;
+            }
+        }
+        if (physicalPath.empty() && m_Database) {
+            if (const AssetMeta* meta = m_Database->GetMeta(guid))
+                physicalPath = meta->originalPath;
+        }
+        if (!physicalPath.empty() && m_OnAssetSelect)
+            m_OnAssetSelect(guid, physicalPath);
+    }
+
     AssetBrowserEntry AssetBrowserPanel::MakeEntry(const GUID& guid) {
         AssetBrowserEntry e; e.guid = guid;
         if (auto* meta = m_Database ? m_Database->GetMeta(guid) : nullptr) {
@@ -340,6 +360,31 @@ namespace Engine {
                 std::filesystem::rename(oldPath.string() + ".meta", newPath.string() + ".meta", ec);
             if (m_Database) m_Database->ScanSync(); Refresh();
         } else ENGINE_LOG_ERROR("AssetBrowser", "Rename failed: {}", ec.message());
+    }
+    void AssetBrowserPanel::DuplicateAsset(const AssetBrowserEntry& entry) {
+        if (!m_Database || entry.isDirectory || entry.physicalPath.empty())
+            return;
+        const std::filesystem::path source(entry.physicalPath);
+        const std::string ext = source.extension().string();
+        const std::string stem = source.stem().string();
+        std::string candidateStem = stem + "_Copy";
+        std::error_code ec;
+        for (int suffix = 2; suffix < 10000; ++suffix) {
+            if (!std::filesystem::exists(
+                    source.parent_path() / (candidateStem + ext), ec) ||
+                ec)
+                break;
+            candidateStem = stem + "_Copy" + std::to_string(suffix);
+        }
+        GUID newGuid;
+        if (!m_Database->DuplicateAsset(entry.guid, candidateStem, newGuid)) {
+            ENGINE_LOG_WARN("AssetBrowser", "Duplicate failed: {}",
+                            entry.displayName);
+            return;
+        }
+        m_Database->ScanSync();
+        Refresh();
+        SelectAsset(newGuid);
     }
     const char* AssetBrowserPanel::GetFileTypeIcon(AssetType, bool isDir) const { return isDir ? ICON_FA_FOLDER_OPEN : ICON_FA_FILE; }
     ImVec4 AssetBrowserPanel::GetFileTypeColor(AssetType, bool isDir) const { return isDir ? ImVec4(0.8f,0.7f,0.3f,1.0f) : ImVec4(0.6f,0.6f,0.6f,1.0f); }
@@ -528,6 +573,9 @@ namespace Engine {
         if (ImGui::MenuItem(ICON_FA_CHECK " Validate Asset")) { ValidateAsset(entry); Refresh(); }
         ImGui::Separator();
         if (!IsReadOnlyPath(entry.virtualPath)) {
+            if (!entry.isDirectory &&
+                ImGui::MenuItem(ICON_FA_CUBES " Duplicate"))
+                DuplicateAsset(entry);
             if (ImGui::MenuItem(ICON_FA_WRENCH " Rename", "F2")) { m_IsRenaming = true; m_RenamingGUID = entry.guid; std::string nwe(entry.isDirectory ? std::string_view(entry.displayName) : ExtractStem(entry.displayName)); std::strncpy(m_RenameBuffer, nwe.c_str(), sizeof(m_RenameBuffer)-1); }
             if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del")) {
                 bool canDel = true; if (m_DepTracker && !entry.isDirectory) { auto c = m_DepTracker->CheckBeforeDelete(entry.guid); if (!c.canDelete) canDel = false; }
