@@ -104,7 +104,12 @@ namespace Engine {
 
     void ConsolePanel::SetVisible(bool visible) {
         m_Visible = visible;
-        if (visible) FocusInput();
+        if (visible) {
+            FocusInput();
+        } else {
+            m_InputActive = false;
+            m_FocusInputPending = false;
+        }
     }
 
     void ConsolePanel::ToggleVisibility() {
@@ -112,8 +117,8 @@ namespace Engine {
     }
 
     void ConsolePanel::FocusInput() {
+        m_FocusInputPending = true;
         m_InputActive = true;
-        ImGui::SetKeyboardFocusHere();
     }
 
     void ConsolePanel::ExecuteCommand(const std::string& cmd) {
@@ -129,7 +134,11 @@ namespace Engine {
     }
 
     void ConsolePanel::OnImGui() {
-        if (!m_Visible) return;
+        if (!m_Visible) {
+            m_InputActive = false;
+            m_FocusInputPending = false;
+            return;
+        }
 
         // ── G2: 首次调用时向引擎 Logger 注册桥接 sink（推模式，无类型冲突）──
         static bool s_BridgeRegistered = false;
@@ -187,24 +196,21 @@ namespace Engine {
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4, 2));
 
         // 严重性过滤
-        static bool showInfo = true, showWarning = true, showError = true, showFatal = true;
-        ImGui::Checkbox("Info", &showInfo); ImGui::SameLine();
-        ImGui::Checkbox("Warn", &showWarning); ImGui::SameLine();
-        ImGui::Checkbox("Error", &showError); ImGui::SameLine();
-        ImGui::Checkbox("Fatal", &showFatal); ImGui::SameLine();
+        ImGui::Checkbox("Info", &m_ShowInfo); ImGui::SameLine();
+        ImGui::Checkbox("Warn", &m_ShowWarning); ImGui::SameLine();
+        ImGui::Checkbox("Error", &m_ShowError); ImGui::SameLine();
+        ImGui::Checkbox("Fatal", &m_ShowFatal); ImGui::SameLine();
 
         ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical); ImGui::SameLine();
 
         // 频道过滤
-        static bool showGraphics = true, showPhysics = true, showNetwork = true;
-        static bool showAI = true, showAudio = true, showGeneral = true;
         if (ImGui::BeginMenu("Channels")) {
-            ImGui::MenuItem("Graphics", nullptr, &showGraphics);
-            ImGui::MenuItem("Physics",  nullptr, &showPhysics);
-            ImGui::MenuItem("Network",  nullptr, &showNetwork);
-            ImGui::MenuItem("AI",       nullptr, &showAI);
-            ImGui::MenuItem("Audio",    nullptr, &showAudio);
-            ImGui::MenuItem("General",  nullptr, &showGeneral);
+            ImGui::MenuItem("Graphics", nullptr, &m_ChannelFilter.showGraphics);
+            ImGui::MenuItem("Physics",  nullptr, &m_ChannelFilter.showPhysics);
+            ImGui::MenuItem("Network",  nullptr, &m_ChannelFilter.showNetwork);
+            ImGui::MenuItem("AI",       nullptr, &m_ChannelFilter.showAI);
+            ImGui::MenuItem("Audio",    nullptr, &m_ChannelFilter.showAudio);
+            ImGui::MenuItem("General",  nullptr, &m_ChannelFilter.showGeneral);
             ImGui::EndMenu();
         }
         ImGui::SameLine();
@@ -221,8 +227,7 @@ namespace Engine {
         ImGui::SameLine();
 
         // 折叠相同日志
-        static bool collapseEnabled = true;
-        ImGui::Checkbox("Collapse", &collapseEnabled);
+        ImGui::Checkbox("Collapse", &m_CollapseEnabled);
 
         ImGui::PopStyleVar();
 
@@ -232,6 +237,20 @@ namespace Engine {
                                  m_FilterBuf, sizeof(m_FilterBuf));
         ImGui::PopItemWidth();
 
+        const bool filterActive = m_FilterBuf[0] != '\0';
+        std::regex filterRegex;
+        std::string filterError;
+        bool filterValid = true;
+        if (filterActive) {
+            filterValid = TryCompileConsoleRegex(m_FilterBuf, filterRegex,
+                                                 &filterError);
+            if (!filterValid) {
+                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f),
+                                   "Invalid regex filter (showing no logs): %s",
+                                   filterError.c_str());
+            }
+        }
+
         ImGui::Separator();
 
         // ── 日志列表（虚拟滚动优化） ──
@@ -239,34 +258,23 @@ namespace Engine {
                           ImGuiChildFlags_Borders);
 
         auto logs = GetLogs();
-        bool filterActive = m_FilterBuf[0] != '\0';
-        std::regex filterRegex;
-        if (filterActive) {
-            try { filterRegex = std::regex(m_FilterBuf, std::regex::icase); }
-            catch (...) { filterActive = false; }
-        }
-
         for (const auto* entry : logs) {
             // 严重性过滤
-            if ((entry->level == 0 && !showInfo) ||
-                (entry->level == 1 && !showWarning) ||
-                (entry->level == 2 && !showError) ||
-                (entry->level == 3 && !showFatal))
+            if ((entry->level == 0 && !m_ShowInfo) ||
+                (entry->level == 1 && !m_ShowWarning) ||
+                (entry->level == 2 && !m_ShowError) ||
+                (entry->level == 3 && !m_ShowFatal))
                 continue;
 
             // 频道过滤
-            if ((entry->channel == "Graphics" && !showGraphics) ||
-                (entry->channel == "Physics" && !showPhysics) ||
-                (entry->channel == "Network" && !showNetwork) ||
-                (entry->channel == "AI" && !showAI) ||
-                (entry->channel == "Audio" && !showAudio))
+            if (!IsConsoleChannelVisible(entry->channel, m_ChannelFilter))
                 continue;
 
-            // 搜索过滤
+            // 搜索过滤（无效正则 Fail-Closed：不显示任何日志）
             if (filterActive) {
-                try {
-                    if (!std::regex_search(entry->text, filterRegex)) continue;
-                } catch (...) { continue; }
+                if (!filterValid ||
+                    !ConsoleRegexMatches(entry->text, filterRegex))
+                    continue;
             }
 
             // 颜色
@@ -290,7 +298,7 @@ namespace Engine {
             ImGui::TextUnformatted(entry->text.c_str());
 
             // 折叠计数
-            if (collapseEnabled && entry->repeatCount > 1) {
+            if (m_CollapseEnabled && entry->repeatCount > 1) {
                 ImGui::SameLine();
                 ImGui::TextDisabled(" (x%d)", entry->repeatCount);
             }
@@ -333,23 +341,30 @@ namespace Engine {
         ImGui::PushItemWidth(-1);
         bool reclaimFocus = false;
 
-        if (ImGui::InputTextWithHint("##CmdInput", "Enter command...",
-                                     m_InputBuf, sizeof(m_InputBuf),
-                                     ImGuiInputTextFlags_EnterReturnsTrue |
-                                     ImGuiInputTextFlags_CallbackCompletion |
-                                     ImGuiInputTextFlags_CallbackHistory,
-                                     [](ImGuiInputTextCallbackData* data) -> int {
-            auto* panel = static_cast<ConsolePanel*>(data->UserData);
-            if (!panel) return 0;
+        if (m_FocusInputPending) {
+            ImGui::SetKeyboardFocusHere();
+            m_FocusInputPending = false;
+        }
+        const bool submitted = ImGui::InputTextWithHint(
+            "##CmdInput", "Enter command...", m_InputBuf, sizeof(m_InputBuf),
+            ImGuiInputTextFlags_EnterReturnsTrue |
+                ImGuiInputTextFlags_CallbackCompletion |
+                ImGuiInputTextFlags_CallbackHistory,
+            [](ImGuiInputTextCallbackData* data) -> int {
+                auto* panel = static_cast<ConsolePanel*>(data->UserData);
+                if (!panel) return 0;
 
-            if (data->EventFlag == ImGuiInputTextFlags_CallbackCompletion) {
-                panel->AutoComplete();
-            } else if (data->EventFlag == ImGuiInputTextFlags_CallbackHistory) {
-                if (data->EventKey == ImGuiKey_UpArrow)   panel->HistoryPrev();
-                if (data->EventKey == ImGuiKey_DownArrow) panel->HistoryNext();
-            }
-            return 0;
-        }, this)) {
+                if (data->EventFlag == ImGuiInputTextFlags_CallbackCompletion) {
+                    panel->AutoComplete();
+                } else if (data->EventFlag == ImGuiInputTextFlags_CallbackHistory) {
+                    if (data->EventKey == ImGuiKey_UpArrow)   panel->HistoryPrev();
+                    if (data->EventKey == ImGuiKey_DownArrow) panel->HistoryNext();
+                }
+                return 0;
+            },
+            this);
+        m_InputActive = ImGui::IsItemActive();
+        if (submitted) {
             SubmitCommand();
             reclaimFocus = true;
         }
@@ -357,6 +372,7 @@ namespace Engine {
 
         if (reclaimFocus) {
             ImGui::SetKeyboardFocusHere(-1);
+            m_InputActive = true;
         }
     }
 
