@@ -13,10 +13,12 @@
  */
 
 #include "Engine/Types.h"
+#include "Engine/Editor/EditorStatusBarTools.h"
 #include <string>
 #include <vector>
 #include <functional>
 #include <atomic>
+#include <mutex>
 
 namespace Engine {
 
@@ -65,7 +67,7 @@ namespace Engine {
         void PushTask(const BackgroundTask& task);
         void UpdateTask(const std::string& name, float progress);
         void PopTask(const std::string& name);
-        bool HasActiveTasks() const { return !m_ActiveTasks.empty(); }
+        bool HasActiveTasks() const;
 
         // ── 快捷开关 ──
         void SetQuickToggle(const std::string& name, bool* value,
@@ -114,12 +116,9 @@ namespace Engine {
         std::vector<QuickToggle> m_QuickToggles;
 
         // 通知
-        struct Notification {
-            std::string message;
-            float timer = 0.0f;
-            float duration = 3.0f;
-        };
-        std::vector<Notification> m_Notifications;
+        std::vector<StatusBarNotification> m_Notifications;
+
+        void DrawNotifications();
     };
 
 } // namespace Engine

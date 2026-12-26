@@ -3,13 +3,16 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <algorithm>
+#include <utility>
 
 namespace Engine {
 
     void StatusBar::OnImGui() {
+        UpdateNotifications(ImGui::GetIO().DeltaTime);
         if (!m_Visible) return;
 
         ImGuiViewport* viewport = ImGui::GetMainViewport();
+        std::function<void()> cancelAction;
 
         // 【核心修复】使用 ImGui 原生的 SideBar API，永远固定在底部
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 4));
@@ -45,17 +48,34 @@ namespace Engine {
 
                 // ── 后台任务 ──
                 {
-                    std::lock_guard<std::mutex> lock(m_TaskMutex);
-                    for (const auto& task : m_ActiveTasks) {
+                    std::vector<BackgroundTask> tasks;
+                    {
+                        std::lock_guard<std::mutex> lock(m_TaskMutex);
+                        tasks = m_ActiveTasks;
+                    }
+                    for (size_t i = 0; i < tasks.size(); ++i) {
+                        const BackgroundTask& task = tasks[i];
+                        if (task.name.empty() && task.description.empty()) continue;
+                        ImGui::PushID(static_cast<int>(i));
+                        const std::string label =
+                            task.description.empty() ? task.name : task.description;
                         if (task.isIndeterminate) {
-                            ImGui::TextUnformatted(task.description.c_str());
+                            ImGui::TextUnformatted(label.c_str());
                             ImGui::SameLine();
                             ImGui::TextUnformatted("...");
                         } else {
-                            ImGui::TextUnformatted(task.description.c_str());
+                            ImGui::TextUnformatted(label.c_str());
                             ImGui::SameLine();
-                            ImGui::ProgressBar(task.progress, ImVec2(60, 0), "");
+                            ImGui::ProgressBar(
+                                ClampEditorStatusBarProgress(task.progress),
+                                ImVec2(60, 0), "");
                         }
+                        if (task.cancellable && task.onCancel) {
+                            ImGui::SameLine();
+                            if (ImGui::SmallButton("Cancel"))
+                                cancelAction = task.onCancel;
+                        }
+                        ImGui::PopID();
                         ImGui::SameLine();
                     }
                 }
@@ -116,24 +136,41 @@ namespace Engine {
         }
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
+
+        if (cancelAction) cancelAction();
+        DrawNotifications();
     }
 
     void StatusBar::PushTask(const BackgroundTask& task) {
+        if (!task.IsValid()) return;
+        BackgroundTask normalized = task;
+        normalized.progress = ClampEditorStatusBarProgress(task.progress);
+        if (normalized.description.empty())
+            normalized.description = normalized.name;
         std::lock_guard<std::mutex> lock(m_TaskMutex);
-        m_ActiveTasks.push_back(task);
+        for (auto& existing : m_ActiveTasks) {
+            if (existing.name == normalized.name) {
+                existing = std::move(normalized);
+                return;
+            }
+        }
+        m_ActiveTasks.push_back(std::move(normalized));
     }
 
     void StatusBar::UpdateTask(const std::string& name, float progress) {
+        if (name.empty()) return;
+        const float clamped = ClampEditorStatusBarProgress(progress);
         std::lock_guard<std::mutex> lock(m_TaskMutex);
         for (auto& task : m_ActiveTasks) {
             if (task.name == name) {
-                task.progress = progress;
+                task.progress = clamped;
                 break;
             }
         }
     }
 
     void StatusBar::PopTask(const std::string& name) {
+        if (name.empty()) return;
         std::lock_guard<std::mutex> lock(m_TaskMutex);
         m_ActiveTasks.erase(
             std::remove_if(m_ActiveTasks.begin(), m_ActiveTasks.end(),
@@ -141,19 +178,52 @@ namespace Engine {
             m_ActiveTasks.end());
     }
 
+    bool StatusBar::HasActiveTasks() const {
+        std::lock_guard<std::mutex> lock(m_TaskMutex);
+        return !m_ActiveTasks.empty();
+    }
+
     void StatusBar::ShowNotification(const std::string& message, float duration) {
-        m_Notifications.push_back({message, 0.0f, duration});
+        PushEditorStatusBarNotification(m_Notifications, message, duration);
     }
 
     void StatusBar::UpdateNotifications(float dt) {
-        for (auto it = m_Notifications.begin(); it != m_Notifications.end();) {
-            it->timer += dt;
-            if (it->timer >= it->duration) {
-                it = m_Notifications.erase(it);
-            } else {
-                ++it;
+        UpdateEditorStatusBarNotifications(m_Notifications, dt);
+    }
+
+    void StatusBar::DrawNotifications() {
+        if (m_Notifications.empty()) return;
+
+        ImGuiViewport* viewport = ImGui::GetMainViewport();
+        const ImVec2 pivot(
+            viewport->WorkPos.x + viewport->WorkSize.x - 12.0f,
+            viewport->WorkPos.y + viewport->WorkSize.y -
+                (m_Visible ? m_Height : 0.0f) - 12.0f);
+        ImGui::SetNextWindowPos(pivot, ImGuiCond_Always, ImVec2(1.0f, 1.0f));
+        ImGui::SetNextWindowBgAlpha(0.88f);
+        const ImGuiWindowFlags flags =
+            ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+            ImGuiWindowFlags_AlwaysAutoResize |
+            ImGuiWindowFlags_NoSavedSettings |
+            ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
+        if (ImGui::Begin("##StatusNotifications", nullptr, flags)) {
+            for (size_t i = 0; i < m_Notifications.size(); ++i) {
+                const StatusBarNotification& note = m_Notifications[i];
+                const float remaining =
+                    note.duration > 0.0f
+                        ? ClampEditorStatusBarProgress(
+                              1.0f - note.timer / note.duration)
+                        : 0.0f;
+                ImGui::PushID(static_cast<int>(i));
+                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 340.0f);
+                ImGui::TextUnformatted(note.message.c_str());
+                ImGui::PopTextWrapPos();
+                ImGui::ProgressBar(remaining, ImVec2(340.0f, 3.0f), "");
+                if (i + 1 < m_Notifications.size()) ImGui::Separator();
+                ImGui::PopID();
             }
         }
+        ImGui::End();
     }
 
 } // namespace Engine
