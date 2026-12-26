@@ -14,6 +14,7 @@
 #include "engine_agent/AgentPieControl.h"
 #include "engine_agent/capi.h"
 #include "Engine/Editor/UndoSystem.h"
+#include "Engine/Scripting/LuaEngine.h"
 
 #include <cstddef>
 #include <cstring>
@@ -2930,6 +2931,262 @@ TEST(EngineAgentCapi, PieAuthoritativeControlInputInjectionAndIsolation) {
     EXPECT_EQ(EngineAgent_GetPieInfo(session, &pieInfo),
               ENGINE_AGENT_ERR_INVALID_HANDLE);
     Engine::UndoManager::Get().GetGlobalStack().Clear();
+}
+
+TEST(EngineAgentSecurity, AdversarialNullDanglingAndPathInputsFailClosed) {
+    namespace fs = std::filesystem;
+
+    EngineAgentPieInfo pieInfo{};
+    EngineAgentErrorInfo error{};
+    EngineAgentEntityHandle entity{};
+    EngineAgentTransform transform{};
+    EXPECT_EQ(EngineAgent_PiePlay(nullptr), ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_PiePause(nullptr), ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_PieStep(nullptr), ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_PieStop(nullptr), ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_GetPieInfo(nullptr, &pieInfo),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_GetEntityCount(nullptr),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_CreateEntity(nullptr, "x").value, 0u);
+    EXPECT_EQ(EngineAgent_DestroyEntity(nullptr, entity),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_IsEntityHandleValid(nullptr, entity),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_BatchSetTransforms(nullptr, nullptr, 0),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_BatchAlignEntities(nullptr, nullptr, 0, 0, 0.0f),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_PieInjectInput(nullptr, nullptr, 0),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_GetLastError(nullptr, &error),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EngineAgent_Destroy(nullptr);
+
+    const fs::path root =
+        fs::temp_directory_path() /
+        ("engine_agent_security_root_" +
+         std::to_string(std::chrono::steady_clock::now()
+                            .time_since_epoch()
+                            .count()));
+    std::error_code ec;
+    fs::create_directories(root / "assets", ec);
+    const fs::path outside = fs::temp_directory_path() /
+                             "engine_agent_security_outside.txt";
+
+    EngineAgentCreateDesc desc{};
+    ASSERT_EQ(EngineAgent_InitCreateDesc(&desc), ENGINE_AGENT_OK);
+    desc.permission_mask |= ENGINE_AGENT_PERMISSION_FILE_IO |
+                            ENGINE_AGENT_PERMISSION_RUNTIME_PLAY;
+    EngineAgentSessionHandle session = EngineAgent_Create(&desc);
+    ASSERT_NE(session, nullptr);
+    ASSERT_EQ(EngineAgent_SetProjectRoot(session, root.string().c_str()),
+              ENGINE_AGENT_OK);
+
+    char outPath[1024]{};
+    const std::vector<std::string> attacks = {
+        "../escape.txt",
+        "assets/../../escape.txt",
+        "assets/./escape.txt",
+        "/absolute/outside.txt",
+        outside.string(),
+        "\\\\server\\share\\file.txt",
+        "\\\\?\\C:\\device.txt",
+        ".",
+        "..",
+    };
+    for (const std::string& attack : attacks) {
+        EXPECT_EQ(EngineAgent_ValidatePath(session, attack.c_str(), outPath,
+                                           sizeof(outPath)),
+                  ENGINE_AGENT_ERR_PATH_REJECTED)
+            << attack.substr(0, 64);
+    }
+    EXPECT_EQ(EngineAgent_ValidatePath(session, "assets/ok.txt", outPath,
+                                       sizeof(outPath)),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_ValidatePath(session,
+                                       (root / "assets" / "abs_ok.txt")
+                                           .string()
+                                           .c_str(),
+                                       outPath, sizeof(outPath)),
+              ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_ValidatePath(session, "assets/ok.txt", outPath, 1),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+
+    ASSERT_EQ(EngineAgent_ForkBranch(session), ENGINE_AGENT_OK);
+    EngineAgent_Destroy(session);
+    // 悬垂会话指针在全部入口都被 live-set 拒绝，不崩溃。
+    EXPECT_EQ(EngineAgent_GetEntityCount(session),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_ValidatePath(session, "assets/ok.txt", outPath,
+                                       sizeof(outPath)),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_PiePlay(session), ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_BatchAlignEntities(session, nullptr, 1, 0, 0.0f),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_GetEntityTransform(session, EngineAgentEntityHandle{1},
+                                             &transform),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_GetAuditCount(session),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_GetLastError(session, &error),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    EXPECT_EQ(EngineAgent_PieInjectInput(session, nullptr, 1),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+    fs::remove_all(root, ec);
+}
+
+TEST(EngineAgentSecurity, AdversarialOversizedBatchesStringsAndPreemption) {
+    EngineAgentCreateDesc desc{};
+    ASSERT_EQ(EngineAgent_InitCreateDesc(&desc), ENGINE_AGENT_OK);
+    desc.permission_mask |= ENGINE_AGENT_PERMISSION_RUNTIME_PLAY;
+    EngineAgentSessionHandle session = EngineAgent_Create(&desc);
+    ASSERT_NE(session, nullptr);
+    ASSERT_EQ(EngineAgent_ConfigureStepper(session, 1u, 0.01f),
+              ENGINE_AGENT_OK);
+
+    const EngineAgentEntityHandle sentinel =
+        EngineAgent_CreateEntity(session, "Sentinel");
+    ASSERT_NE(sentinel.value, 0u);
+    EngineAgentBatchTransformItem initialUpdate{};
+    initialUpdate.handle = sentinel.value;
+    initialUpdate.transform.position[0] = 3.0f;
+    initialUpdate.transform.position[1] = 4.0f;
+    initialUpdate.transform.position[2] = 5.0f;
+    initialUpdate.transform.scale[0] = 1.0f;
+    initialUpdate.transform.scale[1] = 1.0f;
+    initialUpdate.transform.scale[2] = 1.0f;
+    ASSERT_EQ(EngineAgent_BatchSetTransforms(session, &initialUpdate, 1),
+              ENGINE_AGENT_OK);
+    EngineAgentBatchPropertyItem initialProp{};
+    initialProp.handle = sentinel.value;
+    std::strcpy(initialProp.key, "keep");
+    std::strcpy(initialProp.value, "yes");
+    ASSERT_EQ(EngineAgent_BatchSetProperties(session, &initialProp, 1),
+              ENGINE_AGENT_OK);
+
+    // 超大 count 必须在触碰指针数组前失败关闭，不越界读、不改变状态。
+    EngineAgentBatchCreateDesc oneCreate{};
+    std::strcpy(oneCreate.name, "One");
+    oneCreate.transform.scale[0] = 1.0f;
+    oneCreate.transform.scale[1] = 1.0f;
+    oneCreate.transform.scale[2] = 1.0f;
+    EngineAgentEntityHandle oneHandle{};
+    EXPECT_EQ(EngineAgent_BatchCreateEntities(
+                  session, &oneCreate, std::numeric_limits<uint32_t>::max(),
+                  &oneHandle),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_BatchCreateEntities(session, &oneCreate, 100001,
+                                              &oneHandle),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_BatchSetTransforms(
+                  session, &initialUpdate,
+                  std::numeric_limits<uint32_t>::max()),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_BatchSetProperties(
+                  session, &initialProp,
+                  std::numeric_limits<uint32_t>::max()),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_BatchAlignEntities(
+                  session, &sentinel.value,
+                  std::numeric_limits<uint32_t>::max(), 0, 9.0f),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    const float origin[3] = {0, 0, 0};
+    const float spacing[3] = {1, 1, 1};
+    EXPECT_EQ(EngineAgent_BatchScatterEntities(
+                  session, &sentinel.value,
+                  std::numeric_limits<uint32_t>::max(), origin, spacing, 4),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_GetEntityCount(session), 1);
+
+    // 未 NUL 终止的固定字符串输入整体拒绝。
+    EngineAgentBatchCreateDesc unterminatedCreate{};
+    std::memset(unterminatedCreate.name, 'A',
+                sizeof(unterminatedCreate.name));
+    unterminatedCreate.transform.scale[0] = 1.0f;
+    unterminatedCreate.transform.scale[1] = 1.0f;
+    unterminatedCreate.transform.scale[2] = 1.0f;
+    EXPECT_EQ(EngineAgent_BatchCreateEntities(session, &unterminatedCreate,
+                                              1, &oneHandle),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EngineAgentBatchPropertyItem unterminatedProp{};
+    unterminatedProp.handle = sentinel.value;
+    std::memset(unterminatedProp.key, 'K', sizeof(unterminatedProp.key));
+    std::strcpy(unterminatedProp.value, "v");
+    EXPECT_EQ(EngineAgent_BatchSetProperties(session, &unterminatedProp, 1),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    unterminatedProp = initialProp;
+    std::memset(unterminatedProp.value, 'V',
+                sizeof(unterminatedProp.value));
+    EXPECT_EQ(EngineAgent_BatchSetProperties(session, &unterminatedProp, 1),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(EngineAgent_GetEntityCount(session), 1);
+
+    // 恶意输入事件 count 超过 FIFO 容量前失败关闭。
+    EngineAgentInputEventDesc oneEvent{};
+    oneEvent.code = 1;
+    oneEvent.value = 1.0f;
+    oneEvent.device = 0;
+    oneEvent.action = 0;
+    EXPECT_EQ(EngineAgent_PieInjectInput(
+                  session, &oneEvent,
+                  std::numeric_limits<uint32_t>::max()),
+              ENGINE_AGENT_ERR_BUDGET_EXCEEDED);
+    EXPECT_EQ(EngineAgent_PieInjectInput(session, &oneEvent, 4097),
+              ENGINE_AGENT_ERR_BUDGET_EXCEEDED);
+    EngineAgentPieInfo pie{};
+    ASSERT_EQ(EngineAgent_GetPieInfo(session, &pie), ENGINE_AGENT_OK);
+    EXPECT_EQ(pie.input_pending, 0u);
+
+    // 人类抢占中断批量/PIE：拒绝且不产生部分修改；Rollback 可清理。
+    ASSERT_EQ(EngineAgent_ForkBranch(session), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_NotifyHumanInput(session), ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_BatchCreateEntities(session, &oneCreate, 1,
+                                              &oneHandle),
+              ENGINE_AGENT_ERR_PREEMPTED);
+    EXPECT_EQ(EngineAgent_BatchSetTransforms(session, &initialUpdate, 1),
+              ENGINE_AGENT_ERR_PREEMPTED);
+    EXPECT_EQ(EngineAgent_PiePlay(session), ENGINE_AGENT_ERR_PREEMPTED);
+    EXPECT_EQ(EngineAgent_PieInjectInput(session, &oneEvent, 1),
+              ENGINE_AGENT_ERR_PREEMPTED);
+    EXPECT_EQ(EngineAgent_StepFrames(session, 1), ENGINE_AGENT_ERR_PREEMPTED);
+    EXPECT_EQ(EngineAgent_GetEntityCount(session), 1);
+    ASSERT_EQ(EngineAgent_RollbackBranch(session), ENGINE_AGENT_OK);
+    ASSERT_EQ(EngineAgent_ClearPreemption(session), ENGINE_AGENT_OK);
+
+    EngineAgentTransform transform{};
+    ASSERT_EQ(EngineAgent_GetEntityTransform(session, sentinel, &transform),
+              ENGINE_AGENT_OK);
+    EXPECT_FLOAT_EQ(transform.position[0], 3.0f);
+    EXPECT_FLOAT_EQ(transform.position[1], 4.0f);
+    EXPECT_FLOAT_EQ(transform.position[2], 5.0f);
+    char prop[128]{};
+    ASSERT_EQ(EngineAgent_GetEntityProperty(session, sentinel, "keep", prop,
+                                            sizeof(prop)),
+              ENGINE_AGENT_OK);
+    EXPECT_STREQ(prop, "yes");
+    // 大 count 攻击后正常入口仍可用。
+    EXPECT_EQ(EngineAgent_BatchCreateEntities(session, &oneCreate, 1,
+                                              &oneHandle),
+              ENGINE_AGENT_OK);
+    EXPECT_NE(oneHandle.value, 0u);
+    EngineAgent_Destroy(session);
+}
+
+TEST(EngineAgentSecurity, ScriptInfiniteLoopGuardAbortsWithinBudget) {
+    Engine::Scripting::LuaEngine lua;
+    ASSERT_TRUE(lua.Init());
+    lua.SetInstructionBudget(100000);
+    const auto start = std::chrono::steady_clock::now();
+    const bool ran = lua.RunString("while true do end");
+    const double elapsedMs =
+        std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start)
+            .count();
+    EXPECT_FALSE(ran);
+    EXPECT_LT(elapsedMs, 2000.0);
+    EXPECT_EQ(lua.GetInstructionBudget(), 100000u);
+    lua.Shutdown();
 }
 
 }  // namespace
