@@ -1051,6 +1051,18 @@ cmake --build build --target AudioPhysicsSandbox
 
 - 测试：`test_viewport_gizmo` 新增测试 `EditorAnimationEditorTools.AuthoringParametersTransitionsAndPlaybackFailClosed` 与 `AnimationEditorPanel.ParametersGraphAndPlaybackStayConsistent`，总数 383→385；385/385 通过（117 个测试套件）。
 
+#### 新一轮审计对齐（9.596）
+
+审计发现 `MainMenuBar` 偏好设置窗口把 `Graphics/Audio/Physics` 待编辑副本放在文件级 `static` 全局量里，并用函数内 `static bool initialized` 控制装载：点击标题栏 X 关闭不会重置 `initialized`，再次打开会显示上次未保存的陈旧草稿；所有输入无范围校验（负窗口尺寸、非法 MSAA/级联数可直接落盘）；`Save & Apply` 忽略 `Save()` 失败返回值且写完文件后不通知宿主“应用”，只能等文件监视轮询；`ImGui::Begin()` 返回 false（折叠/关闭）时仍继续绘制控件；另有零调用者的 `SetToggleDemoCallback` 死 API。
+
+| 组件 | 说明 |
+|------|------|
+| `Editor/EditorPreferencesTools.h` · 纯逻辑 | 新增 `kEditorPreferencesPath`、`EditorPreferencesDraft` 与 `SanitizeEditorGraphics/Audio/PhysicsPreferences`：窗口 320..16384 × 240..16384、targetFPS 0..1000（0=不限）、renderScale 非有限/≤0 回退 1.0 后钳制 0.25..2.0、shadowMapSize 256..8192、MSAA 吸附 0/2/4/8、shadowCascades 1..4、shadowDistance 非有限回退 100 后钳制 0..500、音量非有限回退默认后钳制 0..1、audioChannels >0 取 min(512) 否则默认 32、物理迭代 1..64、gravityScale 非有限回退 1.0 后钳制 0..5；`LoadEditorPreferencesDraft` 读取并校验、`ApplyEditorPreferencesDraft` 校验后写回 `EngineSettings` 并返回洁净草稿 |
+| `MainMenuBar.h/.cpp` · 实例草稿与失败可见 | 删除静态待编辑全局量、`static initialized` 与死 API `ToggleDemoCallback/SetToggleDemoCallback`；草稿/状态成为每个 MenuBar 实例成员；`LoadPreferencesDraft(path)` 每次打开菜单重新从磁盘装载并校验；`ApplyPendingPreferences(path)` 先 `Load` 保留未知键，再校验草稿、写入、检查 `Save()` 返回值：成功清空状态并触发 `SettingsAppliedCallback`，失败保留窗口并显示错误状态；`Restore Defaults` 填充默认值并提示尚未保存，`Cancel`/标题栏 X 丢弃草稿与状态；`ImGui::Begin` 返回 false 时不再绘制控件但仍配对 `End()` |
+| `Editor/EngineEditor.cpp` · 即时应用 | `Init(Application*)` 通过 `SetSettingsAppliedCallback` 接线 `app->LoadEngineSettingsFile(kEditorPreferencesPath)`，使 Preferences 的 Save & Apply 写盘后立即重新加载并应用（不再等待文件监视轮询） |
+
+- 测试：`test_viewport_gizmo` 新增测试 `EditorPreferencesTools.SanitizesPreferencesToRuntimeRanges` 与 `MainMenuBar.PreferencesDraftPersistsSanitizedAndFailsClosed`，总数 385→387；387/387 通过（119 个测试套件）。
+
 #### 网格编辑增强（9.445–9.544 对象级延伸）
 
 | 组件 | 说明 |
@@ -1366,13 +1378,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.595）
+### Native / DCC 编辑器验证（本地 Debug，9.596）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **385/385** 通过（覆盖动画编辑器状态机参数唯一命名/过渡去重与节点删除重映射/默认状态保护/播放时钟循环与失败关闭、默认停靠布局切分/区域无重叠无缺口/非法尺寸与比例失败关闭/窗口停靠计数、性能分析器火焰图聚合/帧预算判定/模块页钳制与火焰图开关、共享基础层、检视器多目标归一化/混合值标记/变换偏移编辑与撤销小写快照键、层级批量删除/重挂撤销/Create Empty Parent 分组恢复/检视器修改回调、删除撤销整棵子树/变换/组件/顺序恢复、资产浏览器拖拽回调/列表拖拽源/资格失败关闭、视口回调接线/资产拖放落点与负载解析、层级面板颜色标签/选择去重/事件订阅生命周期、控制台焦点捕获/频道过滤/非法正则失败关闭、检视器锁定只读/组件过滤/头部活动与名称撤销快照、状态栏通知计时渲染/任务取消与进度钳制、撤销命令合并/组件增删撤销重做、性能分析器 GPU 通道聚合/物理步进统计/时间轴悬停映射、引擎资源浏览器分类扫描/搜索过滤/多类型网格、层级面板对象锁定/子树保护、PIE 播放克隆隔离/生命周期与失败关闭、场景面板中介选中/加载同步与单场景高亮与未知名称失败关闭、大纲隐藏子树剪枝/按名定位/选中监听自我注销、撤销栈分组复合命令、依赖追踪回调锁安全/确定性序列化/失败回滚/依赖面板修复、曲线编辑器求值/JSON 持久化/时间线事件手柄绘制、EditorCamera 网格/角度吸附与旋转锁定、场景查看器分类/搜索/热力图/高亮/叠加包围盒、资产数据库文件监视/元数据全字段持久化、VFX Block 搜索/上下文拖放/编译/预览/撤销、ShaderGraph 节点对齐/分布与快速搜索、资产浏览器 VFS 导航/挂载扫描/搜索过滤/列表视图、场景组编辑/校验/持久化、资产数据库复制与 UV 选区归一化、层级面板子树复制保留变换/组件与撤销、材质图 Min/Max/Append、时间线播放事件回调、ShaderGraph Reroute/Custom HLSL/Subgraph 与持久化、按材质选面纯函数、材质图 ComponentMask/Swizzle、标准视图清除 Roll、UV Pack 旋转岛、雕刻 Symmetrize、比例编辑 Connected Only、VFX 编译输出 Block 属性与 Spawn/Output 上下文、蒙皮全量权重归一化、网格边吸附、VFX 全类别 Block 注册与生成、网格 Recalculate Outside 与内部面清理、相机书签全状态恢复、UV 通道拷贝/交换/清空、岛平均缩放/球面投影、More/Less 与重叠/退化/合并选择、材质图含 Fresnel/Checker/Abs/Saturate/Step、雕刻遮罩 Grow/Shrink、VFX Vortex/Collision/Trail/Light 块编译与 JSON 往返、ShaderGraph Vector4/Gradient/TexelSize 与 Clone 默认值保留、时间线含关键帧/标记跳转/播放子区间/自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **387/387** 通过（覆盖偏好设置范围校验/草稿写入与保存失败关闭/即时应用回调、动画编辑器状态机参数唯一命名/过渡去重与节点删除重映射/默认状态保护/播放时钟循环与失败关闭、默认停靠布局切分/区域无重叠无缺口/非法尺寸与比例失败关闭/窗口停靠计数、性能分析器火焰图聚合/帧预算判定/模块页钳制与火焰图开关、共享基础层、检视器多目标归一化/混合值标记/变换偏移编辑与撤销小写快照键、层级批量删除/重挂撤销/Create Empty Parent 分组恢复/检视器修改回调、删除撤销整棵子树/变换/组件/顺序恢复、资产浏览器拖拽回调/列表拖拽源/资格失败关闭、视口回调接线/资产拖放落点与负载解析、层级面板颜色标签/选择去重/事件订阅生命周期、控制台焦点捕获/频道过滤/非法正则失败关闭、检视器锁定只读/组件过滤/头部活动与名称撤销快照、状态栏通知计时渲染/任务取消与进度钳制、撤销命令合并/组件增删撤销重做、性能分析器 GPU 通道聚合/物理步进统计/时间轴悬停映射、引擎资源浏览器分类扫描/搜索过滤/多类型网格、层级面板对象锁定/子树保护、PIE 播放克隆隔离/生命周期与失败关闭、场景面板中介选中/加载同步与单场景高亮与未知名称失败关闭、大纲隐藏子树剪枝/按名定位/选中监听自我注销、撤销栈分组复合命令、依赖追踪回调锁安全/确定性序列化/失败回滚/依赖面板修复、曲线编辑器求值/JSON 持久化/时间线事件手柄绘制、EditorCamera 网格/角度吸附与旋转锁定、场景查看器分类/搜索/热力图/高亮/叠加包围盒、资产数据库文件监视/元数据全字段持久化、VFX Block 搜索/上下文拖放/编译/预览/撤销、ShaderGraph 节点对齐/分布与快速搜索、资产浏览器 VFS 导航/挂载扫描/搜索过滤/列表视图、场景组编辑/校验/持久化、资产数据库复制与 UV 选区归一化、层级面板子树复制保留变换/组件与撤销、材质图 Min/Max/Append、时间线播放事件回调、ShaderGraph Reroute/Custom HLSL/Subgraph 与持久化、按材质选面纯函数、材质图 ComponentMask/Swizzle、标准视图清除 Roll、UV Pack 旋转岛、雕刻 Symmetrize、比例编辑 Connected Only、VFX 编译输出 Block 属性与 Spawn/Output 上下文、蒙皮全量权重归一化、网格边吸附、VFX 全类别 Block 注册与生成、网格 Recalculate Outside 与内部面清理、相机书签全状态恢复、UV 通道拷贝/交换/清空、岛平均缩放/球面投影、More/Less 与重叠/退化/合并选择、材质图含 Fresnel/Checker/Abs/Saturate/Step、雕刻遮罩 Grow/Shrink、VFX Vortex/Collision/Trail/Light 块编译与 JSON 往返、ShaderGraph Vector4/Gradient/TexelSize 与 Clone 默认值保留、时间线含关键帧/标记跳转/播放子区间/自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过（9.545 编译优化 + 9.546 头文件依赖收敛：全部 32 测试目标 / 36 sandbox 目标构建通过；`Scene.h`/`Config.h`/`UndoSystem.h`/`Prefab*`/`SceneSerializerV1.h`/`EngineEditor.h` 等公共头不再包含 `nlohmann/json.hpp`，`ViewportPanel.h` 已前置声明并移出网格辅助头） |

@@ -4,12 +4,6 @@
 
 namespace Engine {
 
-    // 用于在 Preferences 窗口中暂存的设置副本
-    // 只在 Preferences 打开时从 EngineSettings 加载一次，关闭时写回
-    static EngineSettings::Graphics s_PendingGraphics;
-    static EngineSettings::Audio    s_PendingAudio;
-    static EngineSettings::Physics  s_PendingPhysics;
-
     void MainMenuBar::OnImGui() {
         if (!ImGui::BeginMainMenuBar()) return;
         OnMenuBar();
@@ -119,6 +113,8 @@ namespace Engine {
             ImGui::Separator();
 
             if (ImGui::MenuItem("Preferences...")) {
+                // 每次打开都重新从磁盘装载并校验，避免显示上次 X 关闭留下的陈旧草稿。
+                LoadPreferencesDraft(kEditorPreferencesPath);
                 m_ShowPreferences = true;
             }
             ImGui::EndMenu();
@@ -295,90 +291,109 @@ namespace Engine {
     void MainMenuBar::DrawPreferencesWindow() {
         if (!m_ShowPreferences) return;
 
-        // Preferences 窗口打开时，从 EngineSettings 加载当前值
-        static bool initialized = false;
-        if (!initialized) {
-            EngineSettings settings;
-            settings.Load("assets/config/engine_settings.json");
-            s_PendingGraphics = settings.GetGraphics();
-            s_PendingAudio    = settings.GetAudio();
-            s_PendingPhysics  = settings.GetPhysics();
-            initialized = true;
+        const bool open = ImGui::Begin(
+            "Preferences", &m_ShowPreferences, ImGuiWindowFlags_AlwaysAutoResize);
+        if (open) {
+            auto& gfx = m_PendingPreferences.graphics;
+            auto& audio = m_PendingPreferences.audio;
+            auto& physics = m_PendingPreferences.physics;
+
+            ImGui::Text("Engine Settings");
+
+            // ── Graphics 设置 ──
+            if (ImGui::CollapsingHeader("Graphics", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::Indent();
+
+                ImGui::InputInt("Window Width",  &gfx.windowWidth);
+                ImGui::InputInt("Window Height", &gfx.windowHeight);
+                ImGui::Checkbox("Fullscreen", &gfx.fullscreen);
+                ImGui::Checkbox("VSync",      &gfx.vsync);
+                ImGui::InputInt("Target FPS", &gfx.targetFPS);
+                ImGui::SliderFloat("Render Scale", &gfx.renderScale, 0.25f, 2.0f, "%.2f");
+                ImGui::Checkbox("Enable PostFX", &gfx.enablePostFX);
+                ImGui::InputInt("Shadow Map Size", &gfx.shadowMapSize);
+                ImGui::InputInt("MSAA Samples", &gfx.msaaSamples);
+                ImGui::InputInt("Shadow Cascades", &gfx.shadowCascades);
+                ImGui::SliderFloat("Shadow Distance", &gfx.shadowDistance, 0.0f, 500.0f, "%.0f");
+
+                ImGui::Unindent();
+            }
+
+            // ── Audio 设置 ──
+            if (ImGui::CollapsingHeader("Audio", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::Indent();
+
+                ImGui::SliderFloat("Master Volume", &audio.masterVolume, 0.0f, 1.0f, "%.2f");
+                ImGui::SliderFloat("Music Volume",  &audio.musicVolume, 0.0f, 1.0f, "%.2f");
+                ImGui::SliderFloat("SFX Volume",    &audio.sfxVolume, 0.0f, 1.0f, "%.2f");
+                ImGui::InputInt("Audio Channels",   &audio.audioChannels);
+
+                ImGui::Unindent();
+            }
+
+            // ── Physics 设置 ──
+            if (ImGui::CollapsingHeader("Physics", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::Indent();
+
+                ImGui::InputInt("Velocity Iterations", &physics.velocityIterations);
+                ImGui::InputInt("Position Iterations", &physics.positionIterations);
+                ImGui::SliderFloat("Gravity Scale", &physics.gravityScale, 0.0f, 5.0f, "%.2f");
+
+                ImGui::Unindent();
+            }
+
+            ImGui::Separator();
+
+            // ── 操作按钮 ──
+            if (ImGui::Button("Save & Apply")) {
+                if (ApplyPendingPreferences(kEditorPreferencesPath)) {
+                    m_ShowPreferences = false;
+                }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Restore Defaults")) {
+                EngineSettings defaults;
+                defaults.RestoreDefaults();
+                m_PendingPreferences = LoadEditorPreferencesDraft(defaults);
+                m_PreferencesStatus = "Defaults restored - click Save & Apply to persist.";
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel")) {
+                m_ShowPreferences = false;
+                m_PreferencesStatus.clear();
+            }
+
+            if (!m_PreferencesStatus.empty()) {
+                ImGui::TextDisabled("%s", m_PreferencesStatus.c_str());
+            }
         }
-
-        ImGui::Begin("Preferences", &m_ShowPreferences, ImGuiWindowFlags_AlwaysAutoResize);
-        ImGui::Text("Engine Settings");
-
-        // ── Graphics 设置 ──
-        if (ImGui::CollapsingHeader("Graphics", ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::Indent();
-
-            ImGui::InputInt("Window Width",  &s_PendingGraphics.windowWidth);
-            ImGui::InputInt("Window Height", &s_PendingGraphics.windowHeight);
-            ImGui::Checkbox("Fullscreen", &s_PendingGraphics.fullscreen);
-            ImGui::Checkbox("VSync",      &s_PendingGraphics.vsync);
-            ImGui::InputInt("Target FPS", &s_PendingGraphics.targetFPS);
-            ImGui::SliderFloat("Render Scale", &s_PendingGraphics.renderScale, 0.5f, 2.0f, "%.2f");
-            ImGui::Checkbox("Enable PostFX", &s_PendingGraphics.enablePostFX);
-            ImGui::InputInt("Shadow Map Size", &s_PendingGraphics.shadowMapSize);
-            ImGui::InputInt("MSAA Samples", &s_PendingGraphics.msaaSamples);
-            ImGui::InputInt("Shadow Cascades", &s_PendingGraphics.shadowCascades);
-            ImGui::SliderFloat("Shadow Distance", &s_PendingGraphics.shadowDistance, 0.0f, 500.0f, "%.0f");
-
-            ImGui::Unindent();
-        }
-
-        // ── Audio 设置 ──
-        if (ImGui::CollapsingHeader("Audio", ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::Indent();
-
-            ImGui::SliderFloat("Master Volume", &s_PendingAudio.masterVolume, 0.0f, 1.0f, "%.2f");
-            ImGui::SliderFloat("Music Volume",  &s_PendingAudio.musicVolume, 0.0f, 1.0f, "%.2f");
-            ImGui::SliderFloat("SFX Volume",    &s_PendingAudio.sfxVolume,   0.0f, 1.0f, "%.2f");
-            ImGui::InputInt("Audio Channels",   &s_PendingAudio.audioChannels);
-
-            ImGui::Unindent();
-        }
-
-        // ── Physics 设置 ──
-        if (ImGui::CollapsingHeader("Physics", ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::Indent();
-
-            ImGui::InputInt("Velocity Iterations", &s_PendingPhysics.velocityIterations);
-            ImGui::InputInt("Position Iterations", &s_PendingPhysics.positionIterations);
-            ImGui::SliderFloat("Gravity Scale", &s_PendingPhysics.gravityScale, 0.0f, 5.0f, "%.2f");
-
-            ImGui::Unindent();
-        }
-
-        ImGui::Separator();
-
-        // ── 操作按钮 ──
-        if (ImGui::Button("Save & Apply")) {
-            EngineSettings settings;
-            settings.Load("assets/config/engine_settings.json");
-            settings.SetGraphics(s_PendingGraphics);
-            settings.SetAudio(s_PendingAudio);
-            settings.SetPhysics(s_PendingPhysics);
-            settings.Save("assets/config/engine_settings.json");
-            m_ShowPreferences = false;
-            initialized = false;
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Restore Defaults")) {
-            EngineSettings settings;
-            settings.RestoreDefaults();
-            s_PendingGraphics = settings.GetGraphics();
-            s_PendingAudio    = settings.GetAudio();
-            s_PendingPhysics  = settings.GetPhysics();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) {
-            m_ShowPreferences = false;
-            initialized = false;
-        }
-
         ImGui::End();
+
+        // 标题栏 X 关闭同样丢弃草稿与状态，下次打开重新装载。
+        if (!m_ShowPreferences) m_PreferencesStatus.clear();
+    }
+
+    bool MainMenuBar::LoadPreferencesDraft(const std::string& path) {
+        EngineSettings settings;
+        const bool loaded = settings.Load(path);
+        m_PendingPreferences = LoadEditorPreferencesDraft(settings);
+        m_PreferencesStatus.clear();
+        return loaded;
+    }
+
+    bool MainMenuBar::ApplyPendingPreferences(const std::string& path) {
+        EngineSettings settings;
+        (void)settings.Load(path);
+        const EditorPreferencesDraft clean =
+            ApplyEditorPreferencesDraft(settings, m_PendingPreferences);
+        if (!settings.Save(path)) {
+            m_PreferencesStatus = "Failed to save engine_settings.json";
+            return false;
+        }
+        m_PendingPreferences = clean;
+        m_PreferencesStatus.clear();
+        if (m_SettingsAppliedCallback) m_SettingsAppliedCallback();
+        return true;
     }
 
 } // namespace Engine

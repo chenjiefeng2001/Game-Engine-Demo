@@ -36,8 +36,11 @@
 #include "Engine/Editor/UndoSystem.h"
 #include "Engine/DockspaceBuilder.h"
 #include "Engine/Editor/EditorDockspaceLayoutTools.h"
+#include "Engine/Editor/EditorPreferencesTools.h"
+#include "Engine/Editor/MainMenuBar.h"
 #include "Engine/Core/GameObject/LightComponent.h"
 #include "Engine/Core/Scene/SceneManager.h"
+#include <filesystem>
 
 namespace {
 
@@ -6222,6 +6225,192 @@ TEST(AnimationEditorPanel, ParametersGraphAndPlaybackStayConsistent) {
     EXPECT_TRUE(panel.IsPlaying());
     EXPECT_GT(panel.GetPlayhead(), 1.9f);
     EXPECT_LT(panel.GetPlayhead(), 2.0f);
+}
+
+TEST(EditorPreferencesTools, SanitizesPreferencesToRuntimeRanges) {
+    using namespace Engine;
+
+    EngineSettings::Graphics low;
+    low.windowWidth = 0;
+    low.windowHeight = -1;
+    low.targetFPS = -5;
+    low.renderScale = 0.01f;
+    low.shadowMapSize = 1;
+    low.msaaSamples = 1;
+    low.shadowCascades = 0;
+    low.shadowDistance = -20.0f;
+    auto gfx = SanitizeEditorGraphicsPreferences(low);
+    EXPECT_EQ(gfx.windowWidth, 320);
+    EXPECT_EQ(gfx.windowHeight, 240);
+    EXPECT_EQ(gfx.targetFPS, 0);
+    EXPECT_FLOAT_EQ(gfx.renderScale, 0.25f);
+    EXPECT_EQ(gfx.shadowMapSize, 256);
+    EXPECT_EQ(gfx.msaaSamples, 0);
+    EXPECT_EQ(gfx.shadowCascades, 1);
+    EXPECT_FLOAT_EQ(gfx.shadowDistance, 0.0f);
+
+    EngineSettings::Graphics high;
+    high.windowWidth = 999999;
+    high.windowHeight = 999999;
+    high.targetFPS = 999999;
+    high.renderScale = 5.0f;
+    high.shadowMapSize = 99999;
+    high.shadowCascades = 99;
+    high.shadowDistance = 999.0f;
+    gfx = SanitizeEditorGraphicsPreferences(high);
+    EXPECT_EQ(gfx.windowWidth, 16384);
+    EXPECT_EQ(gfx.windowHeight, 16384);
+    EXPECT_EQ(gfx.targetFPS, 1000);
+    EXPECT_FLOAT_EQ(gfx.renderScale, 2.0f);
+    EXPECT_EQ(gfx.shadowMapSize, 8192);
+    EXPECT_EQ(gfx.shadowCascades, 4);
+    EXPECT_FLOAT_EQ(gfx.shadowDistance, 500.0f);
+
+    const int msaaIn[] = {-4, 0, 1, 2, 3, 4, 6, 7, 8, 99};
+    const int msaaOut[] = {0, 0, 0, 2, 2, 4, 4, 4, 8, 8};
+    for (size_t i = 0; i < 10; ++i) {
+        EngineSettings::Graphics sample;
+        sample.msaaSamples = msaaIn[i];
+        EXPECT_EQ(SanitizeEditorGraphicsPreferences(sample).msaaSamples, msaaOut[i])
+            << "msaa input " << msaaIn[i];
+    }
+
+    EngineSettings::Graphics badFloat;
+    badFloat.renderScale = std::numeric_limits<float>::quiet_NaN();
+    badFloat.shadowDistance = std::numeric_limits<float>::infinity();
+    gfx = SanitizeEditorGraphicsPreferences(badFloat);
+    EXPECT_FLOAT_EQ(gfx.renderScale, 1.0f);
+    EXPECT_FLOAT_EQ(gfx.shadowDistance, 100.0f);
+
+    EngineSettings::Audio audio;
+    audio.masterVolume = std::numeric_limits<float>::quiet_NaN();
+    audio.musicVolume = -2.0f;
+    audio.sfxVolume = 3.0f;
+    audio.audioChannels = 0;
+    auto cleanAudio = SanitizeEditorAudioPreferences(audio);
+    EXPECT_FLOAT_EQ(cleanAudio.masterVolume, 1.0f);
+    EXPECT_FLOAT_EQ(cleanAudio.musicVolume, 0.0f);
+    EXPECT_FLOAT_EQ(cleanAudio.sfxVolume, 1.0f);
+    EXPECT_EQ(cleanAudio.audioChannels, 32);
+    audio.audioChannels = -5;
+    EXPECT_EQ(SanitizeEditorAudioPreferences(audio).audioChannels, 32);
+    audio.audioChannels = 1000;
+    EXPECT_EQ(SanitizeEditorAudioPreferences(audio).audioChannels, 512);
+    audio.audioChannels = 64;
+    EXPECT_EQ(SanitizeEditorAudioPreferences(audio).audioChannels, 64);
+
+    EngineSettings::Physics physics;
+    physics.velocityIterations = 0;
+    physics.positionIterations = 999;
+    physics.gravityScale = std::numeric_limits<float>::quiet_NaN();
+    auto cleanPhysics = SanitizeEditorPhysicsPreferences(physics);
+    EXPECT_EQ(cleanPhysics.velocityIterations, 1);
+    EXPECT_EQ(cleanPhysics.positionIterations, 64);
+    EXPECT_FLOAT_EQ(cleanPhysics.gravityScale, 1.0f);
+    physics.velocityIterations = 999;
+    physics.positionIterations = -3;
+    physics.gravityScale = -1.0f;
+    cleanPhysics = SanitizeEditorPhysicsPreferences(physics);
+    EXPECT_EQ(cleanPhysics.velocityIterations, 64);
+    EXPECT_EQ(cleanPhysics.positionIterations, 1);
+    EXPECT_FLOAT_EQ(cleanPhysics.gravityScale, 0.0f);
+    physics.gravityScale = 9.0f;
+    EXPECT_FLOAT_EQ(SanitizeEditorPhysicsPreferences(physics).gravityScale, 5.0f);
+
+    EngineSettings settings;
+    EditorPreferencesDraft dirty;
+    dirty.graphics.windowWidth = 50;
+    dirty.graphics.msaaSamples = 3;
+    dirty.audio.masterVolume = 7.0f;
+    dirty.physics.gravityScale = std::numeric_limits<float>::quiet_NaN();
+    const EditorPreferencesDraft clean =
+        ApplyEditorPreferencesDraft(settings, dirty);
+    EXPECT_EQ(clean.graphics.windowWidth, 320);
+    EXPECT_EQ(clean.graphics.msaaSamples, 2);
+    EXPECT_FLOAT_EQ(clean.audio.masterVolume, 1.0f);
+    EXPECT_FLOAT_EQ(clean.physics.gravityScale, 1.0f);
+    const EngineSettings::Graphics stored = settings.GetGraphics();
+    const EngineSettings::Audio storedAudio = settings.GetAudio();
+    const EngineSettings::Physics storedPhysics = settings.GetPhysics();
+    EXPECT_EQ(stored.windowWidth, 320);
+    EXPECT_EQ(stored.msaaSamples, 2);
+    EXPECT_FLOAT_EQ(storedAudio.masterVolume, 1.0f);
+    EXPECT_FLOAT_EQ(storedPhysics.gravityScale, 1.0f);
+
+    const EditorPreferencesDraft fromSettings = LoadEditorPreferencesDraft(settings);
+    EXPECT_EQ(fromSettings.graphics.windowWidth, 320);
+    EXPECT_FLOAT_EQ(fromSettings.audio.masterVolume, 1.0f);
+}
+
+TEST(MainMenuBar, PreferencesDraftPersistsSanitizedAndFailsClosed) {
+    using namespace Engine;
+    namespace fs = std::filesystem;
+
+    const fs::path dir =
+        fs::temp_directory_path() / "engine_editor_preferences_tests";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    const std::string path = (dir / "engine_settings.json").string();
+
+    EngineSettings seed;
+    EngineSettings::Graphics seedGraphics = seed.GetGraphics();
+    seedGraphics.windowWidth = 50;
+    seedGraphics.shadowMapSize = 10;
+    seedGraphics.msaaSamples = 3;
+    seedGraphics.shadowCascades = 9;
+    seed.SetGraphics(seedGraphics);
+    EngineSettings::Audio seedAudio = seed.GetAudio();
+    seedAudio.masterVolume = 5.0f;
+    seedAudio.audioChannels = 0;
+    seed.SetAudio(seedAudio);
+    EngineSettings::Physics seedPhysics = seed.GetPhysics();
+    seedPhysics.velocityIterations = -4;
+    seedPhysics.positionIterations = 999;
+    seed.SetPhysics(seedPhysics);
+    ASSERT_TRUE(seed.Save(path));
+
+    MainMenuBar bar;
+    int applied = 0;
+    bar.SetSettingsAppliedCallback([&applied]() { ++applied; });
+    EXPECT_TRUE(bar.LoadPreferencesDraft(path));
+    EXPECT_EQ(applied, 0);
+    const EditorPreferencesDraft& pending = bar.GetPendingPreferences();
+    EXPECT_EQ(pending.graphics.windowWidth, 320);
+    EXPECT_EQ(pending.graphics.shadowMapSize, 256);
+    EXPECT_EQ(pending.graphics.msaaSamples, 2);
+    EXPECT_EQ(pending.graphics.shadowCascades, 4);
+    EXPECT_FLOAT_EQ(pending.audio.masterVolume, 1.0f);
+    EXPECT_EQ(pending.audio.audioChannels, 32);
+    EXPECT_EQ(pending.physics.velocityIterations, 1);
+    EXPECT_EQ(pending.physics.positionIterations, 64);
+
+    EditorPreferencesDraft dirty = pending;
+    dirty.graphics.windowHeight = 1;
+    dirty.graphics.renderScale = std::numeric_limits<float>::quiet_NaN();
+    dirty.physics.gravityScale = 99.0f;
+    bar.SetPendingPreferences(dirty);
+    EXPECT_TRUE(bar.ApplyPendingPreferences(path));
+    EXPECT_EQ(applied, 1);
+    EXPECT_TRUE(bar.GetPreferencesStatus().empty());
+    EXPECT_EQ(bar.GetPendingPreferences().graphics.windowHeight, 240);
+    EXPECT_FLOAT_EQ(bar.GetPendingPreferences().graphics.renderScale, 1.0f);
+    EXPECT_FLOAT_EQ(bar.GetPendingPreferences().physics.gravityScale, 5.0f);
+
+    EngineSettings persisted;
+    ASSERT_TRUE(persisted.Load(path));
+    EXPECT_EQ(persisted.GetGraphics().windowHeight, 240);
+    EXPECT_FLOAT_EQ(persisted.GetGraphics().renderScale, 1.0f);
+    EXPECT_FLOAT_EQ(persisted.GetPhysics().gravityScale, 5.0f);
+
+    // 保存失败：不触发应用回调、保留可见错误状态。
+    const std::string unwritable =
+        (dir / "missing_parent" / "engine_settings.json").string();
+    EXPECT_FALSE(bar.ApplyPendingPreferences(unwritable));
+    EXPECT_EQ(applied, 1);
+    EXPECT_FALSE(bar.GetPreferencesStatus().empty());
+
+    fs::remove_all(dir, ec);
 }
 
 } // namespace

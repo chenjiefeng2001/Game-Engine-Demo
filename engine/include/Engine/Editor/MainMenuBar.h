@@ -2,6 +2,7 @@
 
 #include "Engine/Types.h"
 #include "Engine/Editor/EditorDefs.h"
+#include "Engine/Editor/EditorPreferencesTools.h"
 #include <functional>
 #include <string>
 
@@ -84,10 +85,29 @@ namespace Engine {
         void SetExternalPlaybackMode(bool v) { m_IsExternalPlayback = v; }
 
         // ── ImGui Demo 窗口 ──
-        using ToggleDemoCallback = std::function<void()>;
-        void SetToggleDemoCallback(ToggleDemoCallback cb) { m_ToggleDemoCallback = std::move(cb); }
         bool IsDemoVisible() const { return m_ShowDemo; }
         void SetDemoVisible(bool v) { m_ShowDemo = v; }
+
+        // ── Preferences 偏好设置草稿（9.596）──
+        // 草稿是 MenuBar 实例成员而不是静态全局量：关闭/取消窗口后丢弃，
+        // 下次打开重新从磁盘加载；Save & Apply 先经纯校验器钳制再写盘。
+        using SettingsAppliedCallback = std::function<void()>;
+        void SetSettingsAppliedCallback(SettingsAppliedCallback cb) {
+            m_SettingsAppliedCallback = std::move(cb);
+        }
+        /** 从磁盘加载并校验设置到当前实例草稿；返回是否读入成功。 */
+        bool LoadPreferencesDraft(const std::string& path);
+        /** 校验草稿、写盘，成功后调用应用回调；保存失败返回 false 并保留窗口。 */
+        bool ApplyPendingPreferences(const std::string& path);
+        const EditorPreferencesDraft& GetPendingPreferences() const {
+            return m_PendingPreferences;
+        }
+        void SetPendingPreferences(const EditorPreferencesDraft& draft) {
+            m_PendingPreferences = draft;
+        }
+        const std::string& GetPreferencesStatus() const {
+            return m_PreferencesStatus;
+        }
 
         // ── 布局重置信号（由外部 EngineEditor 消费，在 View 菜单触发） ──
         // 刻意不提供 RequestResetLayout()：全仓零调用者。信号的唯一产生点是
@@ -116,6 +136,10 @@ namespace Engine {
         bool m_ShowPreferences = false;   // 偏好设置窗口
         bool m_ShowMetrics     = false;   // ImGui Metrics/Debugger
         bool m_ShowStackTool   = false;   // ImGui Stack Tool
+
+        // ── Preferences 实例内草稿与状态 ──
+        EditorPreferencesDraft m_PendingPreferences;
+        std::string m_PreferencesStatus;
 
         // ── 布局重置信号 ──
         bool m_ResetLayoutRequested = false;
@@ -148,8 +172,8 @@ namespace Engine {
         PauseCallback          m_PauseCallback;
         StepCallback           m_StepCallback;
 
-        // 工具
-        ToggleDemoCallback     m_ToggleDemoCallback;
+        // Preferences 保存并应用后的通知（宿主可立即热应用设置）
+        SettingsAppliedCallback m_SettingsAppliedCallback;
     };
 
 } // namespace Engine

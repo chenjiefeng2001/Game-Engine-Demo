@@ -332,6 +332,11 @@ namespace Engine {
         if (!app) return;
 
         m_Impl->m_MenuBar.SetPanelVisibility(&m_Impl->m_Visibility);
+        // Preferences 的 Save & Apply 写盘后立即经 Application 重新加载并应用，
+        // 不再依赖下一轮文件监视轮询（9.596）。
+        m_Impl->m_MenuBar.SetSettingsAppliedCallback([app]() {
+            app->LoadEngineSettingsFile(kEditorPreferencesPath);
+        });
 
         // ── 初始化主视口 OpenGL 上下文 ──
         {
