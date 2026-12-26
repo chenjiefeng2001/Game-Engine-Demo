@@ -1,0 +1,44 @@
+# Engine Agent SDK Ledger（AI-0 ~ AI-5 / 9.440–9.460）
+
+目标：原生进程内 AI Agent SDK（`EngineAgentCore` + 稳定 C ABI `EngineAgentABI` +
+C++20/C#/Python 一等 SDK），不做 MCP/HTTP/JSON-RPC 浅包装层。
+
+## 现有地基映射（只读侦察结论）
+
+| 工单引用 | 仓库实际资产 | 说明 |
+|---|---|---|
+| `RuntimeGuard` | `bridge/src/capi.cpp` 局部 `RuntimeGuard` 模板 | Agent 模块在 `agent/src/EngineAgentCapi.cpp` 建立同纪律的异常边界（捕获所有异常转稳定错误码） |
+| `CommandHistory` | `engine/include/Engine/Editor/UndoSystem.h`（`UndoManager`/`UndoCommand`），Nova C# `src/Nova.UI.Core/Commands/CommandHistory.cs` | 原生 Agent 分支提交后续接入原生 `UndoManager` |
+| `SceneDocument` | `Engine/Core/Scene/Scene.h` + `SceneSerializerV1` + Nova C# `SceneDocument` | 同名类型在 Nova C# 侧；原生侧以 `Scene` 为权威场景模型 |
+| `AuthoringLock` | 目前无同名 C++ 资产（Nova 编辑器侧授权锁/交互状态） | 9.441 先在 Agent 内核建立权限域/抢占门控，9.453 再接 Nova 编辑器 |
+| `LogRing` | `engine/include/Engine/Core/LogRing.h` | 已有 4096 条进程级环形日志，后续 DiffSummary 诊断复用 |
+| Object-ID 拾取 / PBO | `engine/src/Editor/PickingFBO.cpp` / `ViewportPanel` 读回路径 | 9.449 观测管线复用 |
+| 反射 | `engine/include/Engine/Editor/Reflect.h` + `Reflect.cpp` | 9.442 SchemaCatalog 从反射元数据导入 |
+| 路径沙箱 | `engine/include/Engine/Core/Content/ProjectPaths.h`（`ProjectRoot`） | 9.441 复用其 K4 规范化/越界/链接检查 |
+| EditorBridge ABI | `bridge/include/editor_bridge/capi.h`（`kFormatVersion=2` 体系） | 保持不动；`EngineAgentABI` 独立版本化（当前 v1.0） |
+
+## 切片台账
+
+| 切片 | 状态 | 产出 | 验证 |
+|---|---|---|---|
+| `9.440` EngineAgentABI C 契约与强类型句柄 | 完成 | `agent/include/engine_agent/capi.h`、`AgentHandles.h`、`agent/src/AgentCore.*`、`EngineAgentCapi.cpp`、独立 `EngineAgent` 静态库 + `test_engine_agent` | `test_engine_agent` 3/3 通过（ABI v1.0、结构尺寸/偏移静态断言、C TU 编译兼容、强类型句柄 kind/generation 注册表失败关闭、RuntimeGuard 异常边界、CreateDesc/KillSession 失败关闭、ActorTag 审计与 LastError） |
+| `9.441` 权限域/动作预算/路径沙箱/抢占令牌 | 待开始 | — | — |
+| `9.442` 反射驱动 SchemaCatalog & ActionRegistry | 待开始 | — | — |
+| `9.443` 确定性 Headless 步进控制器 | 待开始 | — | — |
+| `9.444` SpeculativeBranchSandbox | 待开始 | — | — |
+| `9.445` DiffSummary 与诊断反馈聚合 | 待开始 | — | — |
+| `9.446` Agent Trace 录制与确定性回放 | 待开始 | — | — |
+| `9.447` 3D 空间与几何语义 Oracle | 待开始 | — | — |
+| `9.448` 场景与资产健康诊断 Oracle | 待开始 | — | — |
+| `9.449` 零拷贝多通道帧观测 | 待开始 | — | — |
+| `9.450` 观测吞吐与内存压测 | 待开始 | — | — |
+| `9.451` 向量化批量操作原语 | 待开始 | — | — |
+| `9.452` Play/PIE 权威控制与输入注入 | 待开始 | — | — |
+| `9.453` Nova 人机共驾接线 | 待开始 | — | — |
+| `9.454` 安全对抗与故障隔离回归门禁 | 待开始 | — | — |
+| `9.455` UV & 材质节点图适配器 | 待开始 | — | — |
+| `9.456` 动画 & 绑定适配器 | 待开始 | — | — |
+| `9.457` 雕刻 & 程序化网格适配器 | 待开始 | — | — |
+| `9.458` C++20 Header-Only SDK | 待开始 | — | — |
+| `9.459` C# (.NET) SDK | 待开始 | — | — |
+| `9.460` Python 原生扩展 SDK + 端到端用例 | 待开始 | — | — |
