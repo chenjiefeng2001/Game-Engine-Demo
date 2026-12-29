@@ -211,6 +211,16 @@ else()
 endif()
 
 # =============================================================================
+# WAMR — WASM 第二运行时（U3.2，离线 vendoring，经典解释器 + 指令计量）
+# =============================================================================
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/wamr/CMakeLists.txt")
+    add_subdirectory(wamr)
+    message(STATUS "WAMR: integrated (vendored 2.4.3, classic interpreter, instruction metering)")
+else()
+    message(WARNING "WAMR vendored sources not found at ${CMAKE_CURRENT_SOURCE_DIR}/wamr")
+endif()
+
+# =============================================================================
 # IDE 目标组织 — 将所有第三方库归入文件夹，隐藏不需要的目标
 # =============================================================================
 
