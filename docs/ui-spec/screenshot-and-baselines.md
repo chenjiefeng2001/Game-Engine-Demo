@@ -8,7 +8,7 @@
 
 1. **布局快照回归**：`WorkspaceLayoutSerializer` + `LayoutSerializerTests` 固定 schema、默认值、归一化、损坏回退。
 2. **状态/交互基线**：Core、Controls 合约、Integration 测试覆盖稳定 ID、命令链、undo/redo、主题/布局切换。
-3. **性能 smoke**：见 `docs/benchmarks/nova-ui-baseline.md`。
+3. **性能 smoke**：基准记录仅保留在本地（不随仓库提交）。
 4. **手动窗口截图**：`tools/ui/capture_nova_screenshot.ps1`（Windows 交互桌面，使用 `PrintWindow` 避免被其他窗口遮挡，输出到 `artifacts/screenshots/`）。已用于发现并修复 `StyleKeyOverride` 缺失导致输入控件不可见的问题。
 
 ## 补齐计划（v0.2.x / v0.3）

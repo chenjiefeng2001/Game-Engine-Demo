@@ -1,7 +1,7 @@
 # ============================================================
 # integrity_gate.ps1 - Evidence Integrity Gate
 #
-# Gates (see docs/Evidence-Baseline.md):
+# Gates (baseline path is local-only by default; pass -BaselinePath):
 #   I1 Test Registration   : every tests/**/*Test.cpp must be in CMakeLists
 #   I2 Test Count Integrity: actual gtest discovery must match baseline
 #   I3 Dogfood Execution   : every DF smoke must be backed by an executed test
@@ -165,6 +165,11 @@ function Show-FailureTail {
 }
 
 # --- Parse baseline ---
+if (-not (Test-Path $BaselinePath)) {
+    Write-Host "ERROR: baseline file not found: $BaselinePath" -ForegroundColor Red
+    Write-Host "       Iteration evidence records are kept local-only; pass -BaselinePath <file>." -ForegroundColor Red
+    exit 1
+}
 $baselineText = Get-Content $BaselinePath -Raw -Encoding UTF8
 
 $inScope = @{}

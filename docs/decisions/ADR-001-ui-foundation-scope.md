@@ -2,7 +2,7 @@
 
 - 状态：Accepted
 - 日期：2026-08（v0.2 计划冻结）
-- 相关：`docs/Nova-UI-v0.2-Editor-Foundation.md`
+- 相关：`docs/ui-spec/README.md`
 
 ## 决策
 

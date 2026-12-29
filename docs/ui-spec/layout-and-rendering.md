@@ -157,4 +157,4 @@ Status
 | 10k 节点搜索过滤 P95 | < 16 ms | `InteractionBudgetTests.Hierarchy_search_filter_over_10k_nodes_p95_is_under_16ms` |
 | 10k 节点增量增删 P95 | < 16 ms | `InteractionBudgetTests.Hierarchy_incremental_add_and_remove_p95_is_under_16ms` |
 
-这些是回归门禁，不是目标硬件性能承诺。正式基准见 `docs/benchmarks/nova-ui-baseline.md`。
+这些是回归门禁，不是目标硬件性能承诺。正式基准记录仅保留在本地（不随仓库提交）。

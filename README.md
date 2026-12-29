@@ -24,7 +24,7 @@ Game Engine Demo 是一个使用 **C++20** 开发的实验性模块化游戏引�
 
 - **RHI 抽象层**：纯虚接口隔离渲染后端，统一下发资源、命令列表、交换链、管线状态与查询。
 - **OpenGL 4.6 后端**：2D 精灵批处理、3D 前向/延迟渲染、SSAO、GPU 可见性剔除、抗锯齿与调试可视化。
-- **Vulkan 1.3 后端**：Dynamic Rendering、VMA 显存管理、Bindless Descriptor、SPIR-V 反射与 PSO 缓存；离屏三角形与像素断言已在无头环境验证，完整场景路径仍在演进，详见 [Vulkan 无头验证文档](docs/Handoff-Vulkan-Headless-GPU-Verification.md)。
+- **Vulkan 1.3 后端**：Dynamic Rendering、VMA 显存管理、Bindless Descriptor、SPIR-V 反射与 PSO 缓存；离屏三角形与像素断言已在无头环境验证，完整场景路径仍在演进。
 - **D3D12 后端**：代码与实验性验证保留，当前非主力迭代与验证路径。
 
 ### 物理、动画与运行时基础
@@ -64,7 +64,7 @@ Game Engine Demo 是一个使用 **C++20** 开发的实验性模块化游戏引�
 - **能力覆盖**：类型化句柄、权限域、动作预算、路径沙箱、人类抢占门禁、Schema/Action 自省、确定性 Headless 步进、投机分支沙箱（嵌套回滚/单条 Undo 提交）、Diff/日志/Pass 计时、JSONL Trace 与离线回放、向量化批量操作、PIE 快照隔离与输入注入、零拷贝多通道帧观测（Color/Depth/ObjectId/Normal/Velocity，支持 ROI/降采样）、空间/健康诊断 Oracle，以及 UV、材质图、动画、绑定、雕刻、程序化网格领域适配器。
 - **多语言 SDK**：C++20 Header-Only SDK（`Result`/强类型句柄/`std::span`/`BranchScope`）、C# `.NET` SDK 与 `IAgentPreemptionSink` 接线、Python 原生扩展（pybind11，NumPy Buffer Protocol + DLPack）。
 
-详细切片与验证记录见 [AI Agent SDK 台账](docs/Engine-Agent-SDK-Ledger.md)。
+详细验证见 `tests/test_agent_eval` 与 `tests/Nova.Editor.IntegrationTests`。
 
 ## 架构概览
 
@@ -127,7 +127,7 @@ Game Engine Demo 是一个使用 **C++20** 开发的实验性模块化游戏引�
 ├── samples/                # Nova.UI.Playground 示例
 ├── sandbox/                # C++ 沙盒与演示可执行程序
 ├── tests/                  # GoogleTest 原生测试与 .NET 测试项目
-├── docs/                   # 架构、台账、ADR、UI 规范、子系统总结与验证记录
+├── docs/                   # ADR、UI 规范、迁移与第三方集成文档
 ├── third_party/            # 第三方依赖（git submodules）
 └── tools/                  # 辅助构建/验证工具
 ```
@@ -271,20 +271,10 @@ python -m pytest agent/python/tests/test_engine_agent_py.py -q
 
 | 文档 | 内容 |
 |---|---|
-| [docs/Engine-Agent-SDK-Ledger.md](docs/Engine-Agent-SDK-Ledger.md) | AI Agent SDK 切片台账、ABI 布局、多语言 SDK 与验证记录 |
-| [docs/Project-Gap-Register.md](docs/Project-Gap-Register.md) | 项目能力差距与未闭合项 |
-| [docs/Project-Delivery-Readiness.md](docs/Project-Delivery-Readiness.md) | 交付就绪度与集成基线 |
-| [docs/Physics-Subsystem-Summary.md](docs/Physics-Subsystem-Summary.md) | 2D/3D 物理 PAL、Box2D/Bare2D/Jolt 与同步管线 |
-| [docs/Animation-Subsystem-Summary.md](docs/Animation-Subsystem-Summary.md) | 动画运行时、混合、状态机与重定向 |
-| [docs/Rendering-Subsystem-Summary.md](docs/Rendering-Subsystem-Summary.md) | 渲染管线与 RHI 架构 |
-| [docs/Audio-Subsystem-Summary.md](docs/Audio-Subsystem-Summary.md) | OpenAL 音频子系统 |
-| [docs/Core-Infrastructure-Summary.md](docs/Core-Infrastructure-Summary.md) | 核心基础设施与调度 |
-| [docs/Editor-Subsystem-Summary.md](docs/Editor-Subsystem-Summary.md) | 原生编辑器与 3D 创作工具链 |
-| [docs/Nova-UI-v0.2-Editor-Foundation.md](docs/Nova-UI-v0.2-Editor-Foundation.md) | Nova 托管编辑器基础架构 |
 | [docs/ui-spec/README.md](docs/ui-spec/README.md) | Nova UI 规范、令牌、布局与交互契约 |
 | [docs/decisions/ADR-001-ui-foundation-scope.md](docs/decisions/ADR-001-ui-foundation-scope.md) | 架构决策记录（ADR）入口 |
 | [docs/migration/legacy-avalonia-to-nova.md](docs/migration/legacy-avalonia-to-nova.md) | Avalonia → Nova 迁移指南 |
-| [docs/Handoff-Vulkan-Headless-GPU-Verification.md](docs/Handoff-Vulkan-Headless-GPU-Verification.md) | Vulkan 无头 GPU 验证记录 |
+| [docs/3rdparty/jolt-integration.md](docs/3rdparty/jolt-integration.md) | Jolt Physics 集成说明 |
 | [agent/python/README.md](agent/python/README.md) | Python Agent SDK 构建、绑定与示例说明 |
 
 ## 第三方依赖
@@ -310,7 +300,7 @@ python -m pytest agent/python/tests/test_engine_agent_py.py -q
 - 新增或修改行为必须配备可复现测试；禁止占位、伪造数据或未接线功能进入主干。
 - 原生 UI 文本统一使用 `TextCatalog` 并保持零 Emoji；布局遵循 `docs/ui-spec/` 契约。
 - 跨语言边界（EditorBridge、EngineAgent ABI）保持 POD 契约与结构尺寸静态断言；ABI 变更采用增量版本化。
-- 项目当前不提供稳定发布 API；交付范围与已知缺口以 `docs/` 台账和 [docs/Project-Gap-Register.md](docs/Project-Gap-Register.md) 为准，不在本 README 中维护变更日志。
+- 项目当前不提供稳定发布 API；交付范围与已知缺口以代码与测试现状为准，不在本 README 中维护变更日志。
 
 ## 许可证
 

@@ -156,3 +156,6 @@ imgui.ini
 
 # D3D12 pipeline cache (regenerated at runtime, machine/driver specific)
 engine.psocache
+
+# Local-only iteration, evidence and report documents (never commit).
+/local-docs/

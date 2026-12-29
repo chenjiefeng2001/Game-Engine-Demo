@@ -224,8 +224,8 @@ jobs:
     #
     # Windows 上 Vulkan 后端此前**从未被编译过**：CI 不装 SDK，find_package(Vulkan)
     # 恒失败，于是 ENGINE_HAS_VULKAN 与 engine/src/Vulkan/* 一同被排除
-    # （见 docs/Handoff-Vulkan-Headless-GPU-Verification.md §1.9 的教训：那次把
-    # Windows 的链接错误归因成"runner 没有 VS"，真实原因其实是后端根本没参与编译）。
+    # （教训：此前那次把 Windows 的链接错误归因成"runner 没有 VS"，真实原因
+    # 其实是后端根本没参与编译）。
     # 下面这一步装上 SDK 之后，Windows 会第一次真正编译并链接 Vulkan 后端。
     # Windows 上给像素验证准备一个软件 Vulkan 设备，并且**先实测再接线**。
     #
