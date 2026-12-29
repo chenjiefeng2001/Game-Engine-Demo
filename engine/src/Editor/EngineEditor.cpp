@@ -1189,20 +1189,26 @@ namespace Engine {
         m_Impl->m_MenuBar.SetRedoCallback([]() { UndoManager::Get().GetGlobalStack().Redo(); });
 
         m_Impl->m_Toolbar.SetViewModeCallback([this](int m) {
-            if (auto* ctx = m_Impl->m_App ? m_Impl->m_App->GetRenderContext() : nullptr) {
-                switch (m) {
-                    case 0: ctx->SetViewMode(ViewMode::Normal);       break;
-                    case 1: ctx->SetViewMode(ViewMode::Wireframe);    break;
-                    case 2: ctx->SetViewMode(ViewMode::LightingOnly); break;
-                    default: ctx->SetViewMode(ViewMode::Normal);      break;
-                }
+            ViewMode mode = ViewMode::Normal;
+            switch (m) {
+                case 1: mode = ViewMode::Wireframe;    break;
+                case 2: mode = ViewMode::LightingOnly; break;
+                default: mode = ViewMode::Normal;      break;
             }
+            // Keep the Application production view mode and the render
+            // context in sync: Application::RenderProduction3DFrame feeds
+            // m_ProductionViewMode to the shader and would otherwise
+            // overwrite a context-only change on the next frame.
+            if (m_Impl->m_App) m_Impl->m_App->SetProductionViewMode(mode);
+            if (auto* ctx = m_Impl->m_App ? m_Impl->m_App->GetRenderContext() : nullptr)
+                ctx->SetViewMode(mode);
         });
 
         // The dedicated view-mode panel is opt-in from Renderer Debug; keep it
         // hidden until the user opens it so it cannot float over the editor.
         m_Impl->m_ViewModePanel.SetVisible(false);
         m_Impl->m_ViewModePanel.SetModeChangeCallback([this](ViewMode mode) {
+            if (m_Impl->m_App) m_Impl->m_App->SetProductionViewMode(mode);
             if (auto* ctx = m_Impl->m_App ? m_Impl->m_App->GetRenderContext() : nullptr)
                 ctx->SetViewMode(mode);
         });
