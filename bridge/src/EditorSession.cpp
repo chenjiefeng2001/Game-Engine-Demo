@@ -39,13 +39,16 @@
 #include <Engine/Core/RHI/RenderQueue.h>
 #include <Engine/Core/Physics/PhysicsRuntime2D.h>
 #include <Engine/Core/Physics/PhysicsRuntime3D.h>
+#include <Engine/Platform/PlatformUtils.h>
 #include <Engine/Core/EngineSettings.h>
 #include <Engine/Core/Scene/Scene.h>
 #include <Engine/Core/Log.h>
 #include <Engine/ConsoleCommandRegistry.h>
 #include <Engine/Scripting/GameplayAPI.h>
 #include <Engine/Scripting/LuaEngine.h>
+#include <Engine/Scripting/PluginSystem.h>
 #include <Engine/Scripting/ScriptAPI.h>
+#include <Engine/Wasm/WasmScriptInstance.h>
 
 #include <map>
 #include <unordered_set>
@@ -66,6 +69,239 @@ namespace fs = std::filesystem;
 
 namespace editor_bridge {
 
+namespace {
+
+/// Default editor runtime fixed-step size (Physics::fixedTimestep overrides it
+/// at Play). Matches the engine physics default 1/60 s.
+constexpr float kFixedStepSeconds = 1.0f / 60.0f;
+/// Hard cap on catch-up time per frame. The number of fixed steps allowed is
+/// derived from this window and the effective fixed step, so changing
+/// Physics::fixedTimestep keeps the same wall-clock catch-up budget (the
+/// default 1/60 step still yields the historical 4-step cap). Excess time is
+/// dropped, never queued without bound. Physics advances one substep per fixed
+/// tick (see RuntimeTick), so this cap is independent of the physics runtime's
+/// own batch limit; the upper bound 16 is a plain safety limit.
+constexpr float kFixedCatchUpWindowSeconds = 4.0f / 60.0f;
+constexpr int kFixedStepsPerTickCapLower = 1;
+constexpr int kFixedStepsPerTickCapUpper = 16;
+
+template <typename Record>
+nlohmann::json ScriptPluginRecordJson(const Record& entry) {
+    const auto& record = entry.record;
+    nlohmann::json item;
+    item["id"] = record.manifest.id;
+    item["name"] = record.manifest.name.empty() ? record.manifest.id
+                                                 : record.manifest.name;
+    item["kind"] = Engine::Plugin::PluginKindName(record.manifest.kind);
+    item["version"] = record.manifest.version;
+    item["state"] = record.StateName();
+    item["loaded"] = record.IsLoaded();
+    item["enabled"] = entry.enabled;
+    item["running"] = entry.running;
+    item["loadOrder"] = record.loadOrder;
+    item["loadMicros"] = record.loadMicros;
+    item["updateCalls"] = entry.updateCalls;
+    item["reloadCount"] = entry.reloadCount;
+    item["permissions"] = record.manifest.permissions;
+    item["dependencies"] = nlohmann::json::array();
+    for (const auto& dependency : record.manifest.dependencies) {
+        nlohmann::json dep;
+        dep["name"] = dependency.name;
+        dep["version"] = dependency.versionConstraint;
+        dep["optional"] = dependency.optional;
+        item["dependencies"].push_back(std::move(dep));
+    }
+    item["entry"] = record.entryPath;
+    item["diagnostic"] = record.diagnostic;
+    return item;
+}
+
+template <typename Record>
+void AppendScriptPluginSignature(std::string& out, const Record& entry) {
+    const auto& record = entry.record;
+    out += record.manifest.id;
+    out.push_back('|');
+    out += record.StateName();
+    out.push_back('|');
+    out += entry.enabled ? '1' : '0';
+    out += entry.running ? '1' : '0';
+    out.push_back('|');
+    out += std::to_string(record.loadOrder);
+    out.push_back('|');
+    out += std::to_string(record.loadMicros);
+    out.push_back('|');
+    out += record.diagnostic;
+    out.push_back('\n');
+}
+
+std::string ScriptPluginReportSignature(
+    const std::vector<Engine::Scripting::LuaScriptPluginHost::ScriptPluginRecord>& lua,
+    const std::vector<Engine::Scripting::WasmScriptPluginHost::ScriptPluginRecord>& wasm) {
+    std::string signature;
+    signature += "lua\n";
+    for (const auto& record : lua) AppendScriptPluginSignature(signature, record);
+    signature += "wasm\n";
+    for (const auto& record : wasm) AppendScriptPluginSignature(signature, record);
+    return signature;
+}
+
+bool ProjectHasNativeManifest(const fs::path& pluginsDir) {
+    std::error_code ec;
+    if (!fs::is_directory(pluginsDir, ec) || ec) return false;
+    for (const auto& item : fs::directory_iterator(pluginsDir, ec)) {
+        if (ec) break;
+        if (!item.is_directory(ec) || ec) continue;
+        const fs::path manifestPath = item.path() / "plugin.json";
+        if (!fs::exists(manifestPath, ec) || ec) continue;
+        std::ifstream in(manifestPath, std::ios::binary);
+        if (!in) continue;
+        std::ostringstream buffer;
+        buffer << in.rdbuf();
+        const auto manifest =
+            nlohmann::json::parse(buffer.str(), nullptr, false);
+        if (!manifest.is_object()) continue;
+        if (manifest.contains("kind") && manifest["kind"].is_string()) {
+            const auto kind = manifest["kind"].get<std::string>();
+            if (kind == "script" || kind == "wasm") continue;
+        }
+        return true;
+    }
+    return false;
+}
+
+struct CrossKindReservedPluginIds {
+    std::set<std::string> native;
+    std::set<std::string> lua;
+    std::set<std::string> wasm;
+};
+
+CrossKindReservedPluginIds ComputeCrossKindReservedPluginIds(
+    const fs::path& pluginsDir) {
+    CrossKindReservedPluginIds out;
+    std::error_code ec;
+    if (!fs::is_directory(pluginsDir, ec) || ec) return out;
+    struct ManifestInfo {
+        std::string dir;
+        std::string id;
+        std::string kind;
+    };
+    std::vector<ManifestInfo> manifests;
+    const auto lower = [](std::string text) {
+        for (char& c : text) {
+            if (c >= 'A' && c <= 'Z')
+                c = static_cast<char>(c - 'A' + 'a');
+        }
+        return text;
+    };
+    for (const auto& item : fs::directory_iterator(pluginsDir, ec)) {
+        if (ec) break;
+        if (!item.is_directory(ec) || ec) continue;
+        const fs::path manifestPath = item.path() / "plugin.json";
+        if (!fs::exists(manifestPath, ec) || ec) continue;
+        std::ifstream in(manifestPath, std::ios::binary);
+        if (!in) continue;
+        std::ostringstream buffer;
+        buffer << in.rdbuf();
+        const auto manifest =
+            nlohmann::json::parse(buffer.str(), nullptr, false);
+        if (!manifest.is_object()) continue;
+        std::string kind = "native";
+        if (manifest.contains("kind")) {
+            if (!manifest["kind"].is_string()) continue;
+            kind = manifest["kind"].get<std::string>();
+            if (kind != "native" && kind != "script" && kind != "wasm")
+                continue;
+        }
+        if (!manifest.contains("id") || !manifest["id"].is_string()) continue;
+        const std::string id = manifest["id"].get<std::string>();
+        if (id.empty()) continue;
+        manifests.push_back({lower(item.path().string()), id, kind});
+    }
+    std::sort(manifests.begin(), manifests.end(),
+              [](const ManifestInfo& a, const ManifestInfo& b) {
+                  return a.dir < b.dir;
+              });
+    std::map<std::string, std::string> ownerKind;
+    for (const auto& manifest : manifests) {
+        const auto [it, inserted] =
+            ownerKind.emplace(manifest.id, manifest.kind);
+        if (inserted || it->second == manifest.kind) continue;
+        if (manifest.kind == "native") out.native.insert(manifest.id);
+        else if (manifest.kind == "script") out.lua.insert(manifest.id);
+        else if (manifest.kind == "wasm") out.wasm.insert(manifest.id);
+    }
+    return out;
+}
+
+std::string ReportItemId(const nlohmann::json& item) {
+    if (item.contains("id") && item["id"].is_string())
+        return item["id"].get<std::string>();
+    if (item.contains("name") && item["name"].is_string())
+        return item["name"].get<std::string>();
+    return {};
+}
+
+void WriteScriptPluginReport(
+    const fs::path& pluginsDir,
+    const std::vector<Engine::Scripting::LuaScriptPluginHost::ScriptPluginRecord>& lua,
+    const std::vector<Engine::Scripting::WasmScriptPluginHost::ScriptPluginRecord>& wasm,
+    const std::set<std::string>& managedNativeIds,
+    const std::string& nativeReportJson) {
+    std::error_code ec;
+    fs::create_directories(pluginsDir, ec);
+    const fs::path reportPath = pluginsDir / "runtime-report.json";
+    nlohmann::json root;
+    root["format"] = 1;
+    root["plugins"] = nlohmann::json::array();
+    {
+        std::ifstream in(reportPath, std::ios::binary);
+        if (in) {
+            std::ostringstream buffer;
+            buffer << in.rdbuf();
+            const auto existing =
+                nlohmann::json::parse(buffer.str(), nullptr, false);
+            if (existing.is_object() && existing.contains("plugins") &&
+                existing["plugins"].is_array()) {
+                for (const auto& item : existing["plugins"]) {
+                    if (!item.is_object()) continue;
+                    const bool scriptKind =
+                        item.contains("kind") && item["kind"].is_string() &&
+                        (item["kind"].get<std::string>() == "script" ||
+                         item["kind"].get<std::string>() == "wasm");
+                    if (scriptKind) continue;
+                    const std::string id = ReportItemId(item);
+                    if (!id.empty() && managedNativeIds.count(id) != 0)
+                        continue;
+                    root["plugins"].push_back(item);
+                }
+            }
+        }
+    }
+    if (!nativeReportJson.empty()) {
+        const auto native =
+            nlohmann::json::parse(nativeReportJson, nullptr, false);
+        if (native.is_object() && native.contains("plugins") &&
+            native["plugins"].is_array()) {
+            for (const auto& item : native["plugins"]) {
+                if (item.is_object()) root["plugins"].push_back(item);
+            }
+        }
+    }
+    for (const auto& record : lua)
+        root["plugins"].push_back(ScriptPluginRecordJson(record));
+    for (const auto& record : wasm)
+        root["plugins"].push_back(ScriptPluginRecordJson(record));
+    const std::string text = root.dump(2) + "\n";
+    const auto written = Engine::Content::WriteFileAtomic(
+        Engine::Content::PathToUtf8(reportPath), text);
+    if (!written.ok) {
+        Engine::Log::Warn("[EditorBridge] plugin report write failed: {}",
+                          written.diagnostic);
+    }
+}
+
+} // namespace
+
 EditorSession::EditorSession()
     : m_OwnedGfx(std::make_unique<Engine::OpenGLGraphicsFactory>())
     , m_Gfx(m_OwnedGfx.get())
@@ -85,6 +321,8 @@ EditorSession::~EditorSession() {
     UnregisterEditorConsoleCommands();
     SetEventCallback(nullptr);
     if (m_Playing.load()) Stop();
+    ShutdownAuxiliaryScripts();
+    ResetProjectNativePlugins();
     if (m_Physics) {
         m_Physics->Stop();
         m_Physics.reset();
@@ -97,6 +335,34 @@ EditorSession::~EditorSession() {
 
 void EditorSession::RegisterEditorConsoleCommands() {
     auto& registry = Engine::ConsoleCommandRegistry::Instance();
+    registry.Register(Engine::ConsoleCommand(
+        "play", "Enter Play mode for the open project scene", "play", "Editor",
+        [this](const std::vector<std::string>&, std::string& out) {
+            if (m_Playing.load()) {
+                out = "^2Already playing^7";
+                return;
+            }
+            if (Play(-1)) {
+                out = "^2Play mode activated^7";
+                return;
+            }
+            out = "^1Play failed^7";
+            if (!m_LastError.empty()) {
+                out += ": " + m_LastError;
+            } else if (!m_RuntimeError.empty()) {
+                out += ": " + m_RuntimeError;
+            }
+        }));
+    registry.Register(Engine::ConsoleCommand(
+        "stop", "Stop Play mode and restore the edit scene", "stop", "Editor",
+        [this](const std::vector<std::string>&, std::string& out) {
+            if (!m_Playing.load()) {
+                out = "^3Not playing^7";
+                return;
+            }
+            Stop();
+            out = "^2Play mode stopped^7";
+        }));
     registry.Register(Engine::ConsoleCommand(
         "save", "Save the open project scene", "save [ignored-path]", "Editor",
         [this](const std::vector<std::string>& args, std::string& out) {
@@ -242,6 +508,8 @@ void EditorSession::RegisterEditorConsoleCommands() {
 
 void EditorSession::UnregisterEditorConsoleCommands() {
     auto& registry = Engine::ConsoleCommandRegistry::Instance();
+    registry.Unregister("play");
+    registry.Unregister("stop");
     registry.Unregister("save");
     registry.Unregister("load");
     registry.Unregister("undo");
@@ -1040,7 +1308,9 @@ bool EditorSession::OpenProjectInternal(const std::string& projectRoot,
         m_Warnings += w;
     }
 
+    ResetProjectNativePlugins();
     m_Root = std::move(root);
+    StartProjectNativePlugins();
     LoadMaterialEdits();
     m_Revisions = std::move(revisions);
     m_Reg = std::move(reg);
@@ -5216,6 +5486,16 @@ bool EditorSession::ScriptRead(int32_t assetIndex, std::string* out) {
     if (!AssetAt(assetIndex, &entry) ||
         entry.type != Engine::Content::AssetType::Script)
         return false;
+    std::string extension = std::filesystem::path(entry.path)
+                                .extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+                   [](unsigned char c) {
+                       return static_cast<char>(std::tolower(c));
+                   });
+    if (extension == ".wasm") {
+        Fail("script read: WASM modules are binary; script text operations are Lua-only");
+        return false;
+    }
     const auto resolved = ResolveContentPath(entry.path);
     if (!resolved.ok) {
         Fail("script read: path '" + entry.path + "' rejected: " +
@@ -5246,6 +5526,17 @@ bool EditorSession::ScriptSave(int32_t assetIndex, const std::string& text) {
                     std::to_string(assetIndex));
     if (entry.type != Engine::Content::AssetType::Script)
         return Fail("script save: asset is not a script");
+    {
+        std::string extension = std::filesystem::path(entry.path)
+                                    .extension().string();
+        std::transform(extension.begin(), extension.end(), extension.begin(),
+                       [](unsigned char c) {
+                           return static_cast<char>(std::tolower(c));
+                       });
+        if (extension == ".wasm") {
+            return Fail("script save: WASM modules are binary; script text operations are Lua-only");
+        }
+    }
     const auto resolved = ResolveContentPath(entry.path);
     if (!resolved.ok) {
         return Fail("script save: path '" + entry.path + "' rejected: " +
@@ -5276,12 +5567,243 @@ bool EditorSession::ScriptSave(int32_t assetIndex, const std::string& text) {
 //   （保留 _PERSIST 表 S4）。错误一律 pcall 捕获，Session 不崩溃。
 // ════════════════════════════════════════════════════════════
 
+void EditorSession::ShutdownAuxiliaryScripts() noexcept {
+    for (auto it = m_AuxScripts.rbegin(); it != m_AuxScripts.rend(); ++it) {
+        try {
+            if (it->isWasm && it->wasm)
+                it->wasm->Shutdown();
+            else if (it->lua)
+                it->lua->Shutdown();
+        } catch (...) {
+        }
+    }
+    m_AuxScripts.clear();
+}
+
+bool EditorSession::ReloadAuxiliaryScripts(std::string* error) {
+    for (auto& aux : m_AuxScripts) {
+        if (aux.isWasm) {
+            if (!aux.wasm || !aux.wasm->Reload()) {
+                if (error) {
+                    *error = aux.wasm ? aux.wasm->GetLastError()
+                                      : "invalid wasm auxiliary script";
+                }
+                return false;
+            }
+            if (!aux.wasm->OnCreate()) {
+                if (error) *error = aux.wasm->GetLastError();
+                return false;
+            }
+        } else {
+            if (!aux.lua || !aux.lua->Reload()) {
+                if (error) {
+                    *error = aux.lua ? ScriptError(*aux.lua)
+                                     : "invalid lua auxiliary script";
+                }
+                return false;
+            }
+            if (!aux.lua->OnCreate()) {
+                if (error) *error = ScriptError(*aux.lua);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+void EditorSession::SyncProjectPluginReport() noexcept {
+    if (m_ProjectPluginsRoot.empty()) return;
+    try {
+        const auto lua = m_LuaPlugins.GetRecords();
+        const auto wasm = m_WasmPlugins.GetRecords();
+        const std::string nativeReport =
+            m_ProjectNativePluginsOwned
+                ? Engine::Plugin::PluginManager::Get().SerializeReportJson()
+                : std::string();
+        m_ProjectPluginsSignature = ScriptPluginReportSignature(lua, wasm);
+        m_ProjectPluginsReportTimer = 0.0f;
+        WriteScriptPluginReport(fs::path(m_ProjectPluginsRoot), lua, wasm,
+                                m_ProjectNativePluginIds, nativeReport);
+    } catch (...) {
+    }
+}
+
+void EditorSession::StartProjectNativePlugins() {
+    StopProjectNativePlugins();
+    m_ProjectNativePluginIds.clear();
+    if (!m_Root.IsValid()) return;
+    std::error_code ec;
+    const fs::path pluginsDir = fs::path(m_Root.Path()) / "plugins";
+    if (!fs::is_directory(pluginsDir, ec) || ec) return;
+    if (!ProjectHasNativeManifest(pluginsDir)) return;
+    auto& manager = Engine::Plugin::PluginManager::Get();
+    manager.Init();
+    m_ProjectNativePluginsOwned = true;
+    const auto reserved = ComputeCrossKindReservedPluginIds(pluginsDir);
+    manager.LoadPluginsFromDirectory(pluginsDir.string(), true,
+                                     reserved.native);
+    for (const auto& record : manager.GetPluginRecords()) {
+        if (!record.manifest.id.empty())
+            m_ProjectNativePluginIds.insert(record.manifest.id);
+    }
+    m_ProjectPluginsRoot = pluginsDir.string();
+    SyncProjectPluginReport();
+}
+
+void EditorSession::StopProjectNativePlugins() noexcept {
+    if (!m_ProjectNativePluginsOwned) return;
+    try {
+        Engine::Plugin::PluginManager::Get().Shutdown();
+    } catch (...) {
+    }
+    m_ProjectNativePluginsOwned = false;
+}
+
+void EditorSession::ResetProjectNativePlugins() noexcept {
+    if (!m_ProjectNativePluginsOwned && m_ProjectNativePluginIds.empty())
+        return;
+    StopProjectNativePlugins();
+    if (!m_ProjectPluginsRoot.empty()) {
+        SyncProjectPluginReport();
+        if (!m_Playing.load()) {
+            m_LuaPlugins.Shutdown();
+            m_WasmPlugins.Shutdown();
+            m_ProjectPluginsRoot.clear();
+            m_ProjectPluginsSignature.clear();
+            m_ProjectPluginsReportTimer = 0.0f;
+        }
+    }
+    m_ProjectNativePluginIds.clear();
+}
+
+void EditorSession::StartProjectScriptPlugins() {
+    m_LuaPlugins.Shutdown();
+    m_WasmPlugins.Shutdown();
+    m_ProjectPluginsSignature.clear();
+    m_ProjectPluginsReportTimer = 0.0f;
+    if (!m_ProjectNativePluginsOwned) m_ProjectPluginsRoot.clear();
+    if (!m_Root.IsValid()) return;
+    std::error_code ec;
+    const fs::path pluginsDir = fs::path(m_Root.Path()) / "plugins";
+    if (!fs::is_directory(pluginsDir, ec) || ec) return;
+    const std::string pluginsRoot = pluginsDir.string();
+    const auto reserved = ComputeCrossKindReservedPluginIds(pluginsDir);
+    m_LuaPlugins.LoadFromDirectory(pluginsRoot, reserved.lua);
+    m_WasmPlugins.LoadFromDirectory(pluginsRoot, reserved.wasm);
+    if (!m_ProjectNativePluginsOwned)
+        StartProjectNativePlugins();
+    const auto lua = m_LuaPlugins.GetRecords();
+    const auto wasm = m_WasmPlugins.GetRecords();
+    if (lua.empty() && wasm.empty()) {
+        if (!m_ProjectNativePluginsOwned) {
+            m_LuaPlugins.Shutdown();
+            m_WasmPlugins.Shutdown();
+            m_ProjectPluginsRoot.clear();
+            return;
+        }
+        SyncProjectPluginReport();
+        return;
+    }
+    m_ProjectPluginsRoot = pluginsRoot;
+    SyncProjectPluginReport();
+}
+
+void EditorSession::UpdateProjectScriptPlugins(float dt) {
+    if (m_ProjectPluginsRoot.empty()) return;
+    if (m_ProjectNativePluginsOwned) {
+        try {
+            Engine::Plugin::PluginManager::Get().Update(dt);
+        } catch (...) {
+        }
+    }
+    m_LuaPlugins.Update(dt);
+    m_WasmPlugins.Update(dt);
+    try {
+        const auto lua = m_LuaPlugins.GetRecords();
+        const auto wasm = m_WasmPlugins.GetRecords();
+        const bool hasProjectPlugins =
+            !lua.empty() || !wasm.empty() || m_ProjectNativePluginsOwned;
+        if (hasProjectPlugins && std::isfinite(dt) && dt > 0.0f)
+            m_ProjectPluginsReportTimer += dt;
+        const bool stateChanged =
+            ScriptPluginReportSignature(lua, wasm) !=
+            m_ProjectPluginsSignature;
+        // Fault/state changes publish immediately; update/reload counters are
+        // refreshed at most once per second so the UI stays live without
+        // rewriting runtime-report.json on every frame.
+        if (stateChanged ||
+            (hasProjectPlugins && m_ProjectPluginsReportTimer >= 1.0f)) {
+            SyncProjectPluginReport();
+        }
+    } catch (...) {
+    }
+}
+
+void EditorSession::UpdateProjectScriptPluginsFixed(float fixedDt) {
+    if (m_ProjectPluginsRoot.empty()) return;
+    m_LuaPlugins.UpdateFixed(fixedDt);
+    m_WasmPlugins.UpdateFixed(fixedDt);
+}
+
+bool EditorSession::StepFixedSceneScripts(float fixedDt) {
+    const bool wasmValid = m_WasmInst.IsValid();
+    const bool directorOk =
+        wasmValid ? m_WasmInst.OnFixedUpdate(fixedDt)
+                  : m_Inst.OnFixedUpdate(fixedDt);
+    if (!directorOk) {
+        m_RuntimeError =
+            wasmValid ? m_WasmInst.GetLastError() : ScriptError(m_Inst);
+        return false;
+    }
+    for (auto& aux : m_AuxScripts) {
+        const bool auxOk =
+            aux.isWasm ? (aux.wasm && aux.wasm->OnFixedUpdate(fixedDt))
+                       : (aux.lua && aux.lua->OnFixedUpdate(fixedDt));
+        if (!auxOk) {
+            m_RuntimeError =
+                aux.isWasm
+                    ? (aux.wasm ? aux.wasm->GetLastError()
+                                : "invalid wasm auxiliary script")
+                    : (aux.lua ? ScriptError(*aux.lua)
+                               : "invalid lua auxiliary script");
+            return false;
+        }
+    }
+    try {
+        UpdateProjectScriptPluginsFixed(fixedDt);
+    } catch (...) {
+    }
+    ++m_FixedStepCount;
+    return true;
+}
+
+void EditorSession::StopProjectScriptPlugins() {
+    m_LuaPlugins.Shutdown();
+    m_WasmPlugins.Shutdown();
+    m_ProjectPluginsReportTimer = 0.0f;
+    if (m_ProjectPluginsRoot.empty()) return;
+    // Drop only script entries; native plugins loaded at project-open stay
+    // resident until another project is opened or the session is destroyed.
+    SyncProjectPluginReport();
+    if (!m_ProjectNativePluginsOwned) {
+        m_ProjectPluginsRoot.clear();
+        m_ProjectPluginsSignature.clear();
+        m_ProjectNativePluginIds.clear();
+    }
+}
+
 bool EditorSession::Play(int32_t assetIndex) {
     m_RuntimeError.clear();
     if (m_RecoveryRequired)
         return Fail("play blocked: RecoveryRequired (explicit recovery required)");
     if (m_Playing.load()) return Fail("play: already playing (stop first)");
     if (!m_EditScene) return Fail("play: no project loaded");
+    ShutdownAuxiliaryScripts();
+    m_LuaPlugins.Shutdown();
+    m_WasmPlugins.Shutdown();
+    if (!m_ProjectNativePluginsOwned) m_ProjectPluginsRoot.clear();
+    m_ProjectPluginsSignature.clear();
+    m_ProjectPluginsReportTimer = 0.0f;
 
     RealignBindings();
     Engine::Content::SceneSnapshot live =
@@ -5312,11 +5834,50 @@ bool EditorSession::Play(int32_t assetIndex) {
     }
     m_RuntimeScriptPath = scriptResolved.path;
 
+    std::vector<std::string> auxiliaryPaths;
+    if (assetIndex < 0) {
+        std::set<std::string> seenPaths;
+        for (const auto& binding : m_Bindings) {
+            if (binding.scriptGuid.IsNull()) continue;
+            const std::string candidate =
+                m_Reg.ResolvePath(binding.scriptGuid);
+            if (candidate.empty()) continue;
+            const auto resolved = ResolveContentPath(candidate);
+            if (!resolved.ok) {
+                return Fail("play: auxiliary script path '" + candidate +
+                            "' rejected: " + DescribePathError(resolved));
+            }
+            if (resolved.path == m_RuntimeScriptPath) continue;
+            if (seenPaths.insert(resolved.path).second)
+                auxiliaryPaths.push_back(resolved.path);
+        }
+    }
+
     // ── 克隆编辑场景为新建运行场景 ──
     auto rollback = [this]() noexcept {
         try {
+            ShutdownAuxiliaryScripts();
+        } catch (...) {
+        }
+        try {
             m_Inst.Shutdown();
         } catch (...) {
+        }
+        try {
+            m_WasmInst.Shutdown();
+        } catch (...) {
+        }
+        try {
+            StopProjectScriptPlugins();
+        } catch (...) {
+            m_LuaPlugins.Shutdown();
+            m_WasmPlugins.Shutdown();
+            if (!m_ProjectPluginsRoot.empty()) SyncProjectPluginReport();
+            if (!m_ProjectNativePluginsOwned) {
+                m_ProjectPluginsRoot.clear();
+                m_ProjectPluginsSignature.clear();
+                m_ProjectPluginsReportTimer = 0.0f;
+            }
         }
         Engine::Scripting::GameplayAPI::Reset();
         Engine::Scripting::ScriptAPI::Reset();
@@ -5349,23 +5910,58 @@ bool EditorSession::Play(int32_t assetIndex) {
             return Fail("play: scene clone failed");
         }
 
-        // Physics settings (9.254): read the canonical settings file
-        // when present; a missing file uses built-in defaults WITHOUT
-        // Load()'s create-template side effect.
+        // Physics settings (9.254): read the canonical settings file when
+        // present; a missing file uses built-in defaults WITHOUT Load()'s
+        // create-template side effect. The project-root copy wins over the
+        // process-relative path so a project can pin its own fixed timestep.
         Engine::EngineSettings engineSettings;
-        const std::string physicsSettingsPath =
+        std::string physicsSettingsPath =
             "assets/config/engine_settings.json";
+        const auto projectSettings = ResolveContentPath(physicsSettingsPath);
+        if (projectSettings.ok) {
+            std::error_code settingsEc;
+            if (std::filesystem::is_regular_file(projectSettings.path,
+                                                 settingsEc)
+                && !settingsEc) {
+                physicsSettingsPath = projectSettings.path;
+            }
+        }
         if (std::filesystem::exists(physicsSettingsPath)) {
             engineSettings.Load(physicsSettingsPath);
         }
         const Engine::EngineSettings::Physics physicsSettings =
             engineSettings.GetPhysics();
 
+        // Fixed step: one project/editor value drives the physics substep and
+        // the script OnFixedUpdate scheduler so both observe the same delta.
+        // Sanitized here because the settings file is user-editable.
+        float fixedTimestep = physicsSettings.fixedTimestep;
+        if (!std::isfinite(fixedTimestep)) fixedTimestep = kFixedStepSeconds;
+        fixedTimestep = std::clamp(fixedTimestep, 1.0f / 240.0f, 0.1f);
+        m_FixedStepSeconds = fixedTimestep;
+        // Catch-up cap: an explicit project setting wins (clamped to
+        // [1, 16]); 0 derives it from the same 4/60 s wall-clock window, so
+        // smaller steps allow proportionally more catch-up steps and larger
+        // steps fewer. Either way excess time is dropped and counted, never
+        // queued. Each dispatched tick steps physics once, so this cap is not
+        // coupled to the physics runtime's batch substep limit.
+        if (physicsSettings.maxCatchUpSteps > 0) {
+            m_FixedStepsPerTickCap = std::clamp(
+                static_cast<int>(physicsSettings.maxCatchUpSteps),
+                kFixedStepsPerTickCapLower, kFixedStepsPerTickCapUpper);
+        } else {
+            m_FixedStepsPerTickCap = std::clamp(
+                static_cast<int>(std::floor(kFixedCatchUpWindowSeconds /
+                                            fixedTimestep)),
+                kFixedStepsPerTickCapLower, kFixedStepsPerTickCapUpper);
+        }
+
         // T-1-C：在运行场景上建立 2D 物理 World；失败则不进入 Play。
         Engine::PhysicsRuntime2D::Config physicsConfig2d;
         physicsConfig2d.velocityIterations = physicsSettings.velocityIterations;
         physicsConfig2d.positionIterations = physicsSettings.positionIterations;
         physicsConfig2d.gravityScale = physicsSettings.gravityScale;
+        physicsConfig2d.fixedTimestep = fixedTimestep;
         auto physics = std::make_unique<Engine::PhysicsRuntime2D>();
         std::string physicsError;
         if (!physics->Start(*rt, &physicsError, physicsConfig2d)) {
@@ -5380,6 +5976,7 @@ bool EditorSession::Play(int32_t assetIndex) {
         physicsConfig3d.velocityIterations = physicsSettings.velocityIterations;
         physicsConfig3d.positionIterations = physicsSettings.positionIterations;
         physicsConfig3d.gravityScale = physicsSettings.gravityScale;
+        physicsConfig3d.fixedTimestep = fixedTimestep;
         auto physics3d = std::make_unique<Engine::PhysicsRuntime3D>();
         if (!physics3d->Start(*rt, &physicsError, physicsConfig3d)) {
             m_RuntimeError = physicsError;
@@ -5408,22 +6005,100 @@ bool EditorSession::Play(int32_t assetIndex) {
         }
 
         // ── 加载并执行导演脚本（指令预算防死循环，沙箱已开）──
-        Engine::Scripting::ScriptInstance::Config cfg;
-        if (!m_Inst.Initialize(m_RuntimeScriptPath, cfg)) {
-            m_RuntimeError = ScriptError(m_Inst);
-            rollback();
-            return Fail("play: director init failed: " + m_RuntimeError);
+        std::string scriptExt = std::filesystem::path(m_RuntimeScriptPath)
+                                    .extension().string();
+        std::transform(scriptExt.begin(), scriptExt.end(), scriptExt.begin(),
+                       [](unsigned char c) {
+                           return static_cast<char>(std::tolower(c));
+                       });
+        m_RuntimeScriptIsWasm = (scriptExt == ".wasm");
+        if (m_RuntimeScriptIsWasm) {
+            Engine::Wasm::WasmScriptInstance::Config wasmCfg;
+            if (!m_WasmInst.Initialize(m_RuntimeScriptPath, wasmCfg)) {
+                m_RuntimeError = m_WasmInst.GetLastError();
+                rollback();
+                return Fail("play: wasm director init failed: " +
+                            m_RuntimeError);
+            }
+            if (!m_WasmInst.OnCreate()) {
+                m_RuntimeError = m_WasmInst.GetLastError();
+                rollback();
+                return Fail("play: wasm OnCreate failed: " + m_RuntimeError);
+            }
+        } else {
+            Engine::Scripting::ScriptInstance::Config cfg;
+            if (!m_Inst.Initialize(m_RuntimeScriptPath, cfg)) {
+                m_RuntimeError = ScriptError(m_Inst);
+                rollback();
+                return Fail("play: director init failed: " + m_RuntimeError);
+            }
+            const bool onCreateOk = m_Inst.OnCreate();
+            if (!onCreateOk) {
+                m_RuntimeError = ScriptError(m_Inst);
+                rollback();
+                return Fail("play: OnCreate failed: " + m_RuntimeError);
+            }
         }
-        const bool onCreateOk = m_Inst.OnCreate();
-        if (!onCreateOk) {
-            m_RuntimeError = ScriptError(m_Inst);
-            rollback();
-            return Fail("play: OnCreate failed: " + m_RuntimeError);
+
+        // Additional scene script bindings run after the director OnCreate and
+        // before project-level script plugins. Play(-1) dispatches every
+        // distinct bound script asset; explicit Play(assetIndex) runs only the
+        // requested director asset.
+        for (const auto& path : auxiliaryPaths) {
+            auto entry = std::make_unique<AuxiliaryRuntimeScript>();
+            entry->path = path;
+            std::string ext = std::filesystem::path(path)
+                                  .extension().string();
+            std::transform(ext.begin(), ext.end(), ext.begin(),
+                           [](unsigned char c) {
+                               return static_cast<char>(std::tolower(c));
+                           });
+            entry->isWasm = (ext == ".wasm");
+            if (entry->isWasm) {
+                entry->wasm = std::make_unique<Engine::Wasm::WasmScriptInstance>();
+                Engine::Wasm::WasmScriptInstance::Config auxCfg;
+                if (!entry->wasm->Initialize(path, auxCfg)) {
+                    m_RuntimeError = entry->wasm->GetLastError();
+                    rollback();
+                    return Fail("play: auxiliary wasm init failed: " +
+                                m_RuntimeError);
+                }
+                if (!entry->wasm->OnCreate()) {
+                    m_RuntimeError = entry->wasm->GetLastError();
+                    rollback();
+                    return Fail("play: auxiliary wasm OnCreate failed: " +
+                                m_RuntimeError);
+                }
+            } else {
+                entry->lua =
+                    std::make_unique<Engine::Scripting::ScriptInstance>();
+                Engine::Scripting::ScriptInstance::Config auxCfg;
+                if (!entry->lua->Initialize(path, auxCfg)) {
+                    m_RuntimeError = ScriptError(*entry->lua);
+                    rollback();
+                    return Fail("play: auxiliary lua init failed: " +
+                                m_RuntimeError);
+                }
+                if (!entry->lua->OnCreate()) {
+                    m_RuntimeError = ScriptError(*entry->lua);
+                    rollback();
+                    return Fail("play: auxiliary lua OnCreate failed: " +
+                                m_RuntimeError);
+                }
+            }
+            m_AuxScripts.push_back(std::move(*entry));
         }
+
+        // Project-level script plugins share the runtime GameplayAPI scene and
+        // update before physics on every RuntimeTick.
+        StartProjectScriptPlugins();
 
         m_Runtime = std::move(rt);
         m_Physics = std::move(physics);
         m_Physics3D = std::move(physics3d);
+        m_FixedStepAccumulator = 0.0f;
+        m_FixedStepCount = 0;
+        m_FixedStepDropped = 0;
         m_Playing.store(true);
         PublishRuntimeState();
         // The embedded Application is headless: this only updates the legacy
@@ -5448,9 +6123,60 @@ bool EditorSession::Reload() {
     m_RuntimeError.clear();
     if (m_RecoveryRequired)
         return Fail("reload blocked: RecoveryRequired (explicit recovery required)");
-    if (!m_Playing.load() || !m_Inst.IsValid())
+    if (!m_Playing.load() || m_RuntimeScriptPath.empty())
         return Fail("reload: not playing");
-    if (!m_Inst.Reload()) {
+    // A reload re-phases the fixed-step scheduler so the fresh instance never
+    // receives a step accumulated by the previous one.
+    m_FixedStepAccumulator = 0.0f;
+    std::string scriptExt = std::filesystem::path(m_RuntimeScriptPath)
+                                .extension().string();
+    std::transform(scriptExt.begin(), scriptExt.end(), scriptExt.begin(),
+                   [](unsigned char c) {
+                       return static_cast<char>(std::tolower(c));
+                   });
+    const bool wasmDirector = (scriptExt == ".wasm");
+    m_RuntimeScriptIsWasm = wasmDirector;
+    if (wasmDirector) {
+        Engine::Wasm::WasmScriptInstance::Config wasmCfg;
+        const bool reloaded =
+            m_WasmInst.IsValid()
+                ? m_WasmInst.Reload()
+                : m_WasmInst.Initialize(m_RuntimeScriptPath, wasmCfg);
+        if (!reloaded) {
+            m_RuntimeError = m_WasmInst.GetLastError();
+            if (m_Application) Stop();
+            PublishRuntimeState();
+            return Fail("reload failed: " + m_RuntimeError);
+        }
+        if (!m_WasmInst.OnCreate()) {
+            m_RuntimeError = m_WasmInst.GetLastError();
+            Stop();
+            PublishRuntimeState();
+            return Fail("reload OnCreate failed: " + m_RuntimeError);
+        }
+        std::string auxiliaryError;
+        if (!ReloadAuxiliaryScripts(&auxiliaryError)) {
+            m_RuntimeError = auxiliaryError;
+            Stop();
+            PublishRuntimeState();
+            return Fail("reload auxiliary script failed: " +
+                        m_RuntimeError);
+        }
+        PublishRuntimeState();
+        Engine::Log::Info("[EditorBridge] RELOAD ok (wasm): {}",
+                          m_RuntimeScriptPath);
+        return true;
+    }
+    // A failed Lua reload releases the broken VM (fail closed). Retrying after
+    // the file is fixed re-initializes from the runtime script path.
+    bool reloaded = false;
+    if (m_Inst.IsValid()) {
+        reloaded = m_Inst.Reload();
+    } else {
+        Engine::Scripting::ScriptInstance::Config cfg;
+        reloaded = m_Inst.Initialize(m_RuntimeScriptPath, cfg);
+    }
+    if (!reloaded) {
         m_RuntimeError = ScriptError(m_Inst);
         if (m_Application) Stop();
         PublishRuntimeState();
@@ -5463,6 +6189,13 @@ bool EditorSession::Reload() {
         PublishRuntimeState();
         return Fail("reload OnCreate failed: " + m_RuntimeError);
     }
+    std::string auxiliaryError;
+    if (!ReloadAuxiliaryScripts(&auxiliaryError)) {
+        m_RuntimeError = auxiliaryError;
+        Stop();
+        PublishRuntimeState();
+        return Fail("reload auxiliary script failed: " + m_RuntimeError);
+    }
     PublishRuntimeState();
     Engine::Log::Info("[EditorBridge] RELOAD ok (persist preserved): {}",
                       m_RuntimeScriptPath);
@@ -5472,7 +6205,21 @@ bool EditorSession::Reload() {
 void EditorSession::Stop() {
     if (!m_Playing.load()) return;
     m_StopCount.fetch_add(1);
+    ShutdownAuxiliaryScripts();
     m_Inst.Shutdown();
+    m_WasmInst.Shutdown();
+    try {
+        StopProjectScriptPlugins();
+    } catch (...) {
+        m_LuaPlugins.Shutdown();
+        m_WasmPlugins.Shutdown();
+        if (!m_ProjectPluginsRoot.empty()) SyncProjectPluginReport();
+        if (!m_ProjectNativePluginsOwned) {
+            m_ProjectPluginsRoot.clear();
+            m_ProjectPluginsSignature.clear();
+            m_ProjectPluginsReportTimer = 0.0f;
+        }
+    }
     Engine::Scripting::GameplayAPI::Reset();
     Engine::Scripting::GameplayAPI::SetScene(m_EditScene.get());
     Engine::Scripting::ScriptAPI::Reset();
@@ -5493,17 +6240,11 @@ void EditorSession::Stop() {
     Emit(EV_PLAY_STOPPED, "");
 }
 
-bool EditorSession::RuntimeTick(float dt) {
-    if (!m_Playing.load() || !m_Inst.IsValid()) return false;
-    const bool updated = m_Inst.OnUpdate(dt);
-    if (!updated) {
-        m_RuntimeError = ScriptError(m_Inst);
-        PublishRuntimeState();
-        return false;
-    }
+bool EditorSession::StepRuntimePhysics(int32_t substeps) {
+    if (substeps <= 0) return true;
     if (m_Physics) {
         std::string physicsError;
-        if (!m_Physics->Step(dt, &physicsError)) {
+        if (!m_Physics->StepSubsteps(substeps, &physicsError)) {
             m_RuntimeError = "physics: " + physicsError;
             Stop();
             return false;
@@ -5511,11 +6252,91 @@ bool EditorSession::RuntimeTick(float dt) {
     }
     if (m_Physics3D) {
         std::string physicsError;
-        if (!m_Physics3D->Step(dt, &physicsError)) {
+        if (!m_Physics3D->StepSubsteps(substeps, &physicsError)) {
             m_RuntimeError = "physics3D: " + physicsError;
             Stop();
             return false;
         }
+    }
+    return true;
+}
+
+bool EditorSession::RuntimeTick(float dt) {
+    if (!m_Playing.load()) return false;
+    const bool wasmValid = m_WasmInst.IsValid();
+    if (!wasmValid && !m_Inst.IsValid()) return false;
+    if (!std::isfinite(dt) || dt < 0.0f) {
+        m_RuntimeError = "invalid runtime delta";
+        PublishRuntimeState();
+        return false;
+    }
+    // Console phys_speed / TimeScale must affect the Play runtime like it
+    // affects Application's OnUpdate/subsystems. A non-positive or non-finite
+    // scale freezes simulation (the caller's clock is paused) without an
+    // error; the frame is still valid.
+    const float timeScale = Engine::Time::GetTimeScale();
+    if (!std::isfinite(timeScale) || timeScale <= 0.0f) {
+        PublishRuntimeState();
+        return true;
+    }
+    dt *= timeScale;
+
+    // Fixed-step pass: each dispatched tick runs the fixed script callbacks
+    // (director, auxiliary scripts, project script plugins) and then exactly
+    // one physics substep, keeping script OnFixedUpdate and physics 1:1.
+    // Script tick k observes physics through substep k-1 and its kinematic
+    // writes are consumed by substep k; variable OnUpdate below runs after
+    // the loop and observes the final post-physics state. A stalled frame is
+    // capped at m_FixedStepsPerTickCap steps (derived from the fixed step,
+    // keeping a 4/60 s catch-up window); the excess is dropped (and counted)
+    // instead of snowballing into a catch-up spiral.
+    m_FixedStepAccumulator += dt;
+    int fixedSteps = 0;
+    while (m_FixedStepAccumulator >= m_FixedStepSeconds &&
+           fixedSteps < m_FixedStepsPerTickCap) {
+        m_FixedStepAccumulator -= m_FixedStepSeconds;
+        ++fixedSteps;
+        if (!StepFixedSceneScripts(m_FixedStepSeconds)) {
+            PublishRuntimeState();
+            return false;
+        }
+        if (!StepRuntimePhysics(1)) {
+            return false;
+        }
+    }
+    if (m_FixedStepAccumulator >= m_FixedStepSeconds) {
+        const auto dropped = static_cast<uint32_t>(std::floor(
+            m_FixedStepAccumulator / m_FixedStepSeconds));
+        m_FixedStepDropped += dropped;
+        m_FixedStepAccumulator -=
+            static_cast<float>(dropped) * m_FixedStepSeconds;
+    }
+
+    const bool updated = wasmValid ? m_WasmInst.OnUpdate(dt)
+                                   : m_Inst.OnUpdate(dt);
+    if (!updated) {
+        m_RuntimeError = wasmValid ? m_WasmInst.GetLastError()
+                                   : ScriptError(m_Inst);
+        PublishRuntimeState();
+        return false;
+    }
+    for (auto& aux : m_AuxScripts) {
+        const bool auxOk = aux.isWasm
+                               ? (aux.wasm && aux.wasm->OnUpdate(dt))
+                               : (aux.lua && aux.lua->OnUpdate(dt));
+        if (!auxOk) {
+            m_RuntimeError = aux.isWasm
+                                 ? (aux.wasm ? aux.wasm->GetLastError()
+                                             : "invalid wasm auxiliary script")
+                                 : (aux.lua ? ScriptError(*aux.lua)
+                                            : "invalid lua auxiliary script");
+            PublishRuntimeState();
+            return false;
+        }
+    }
+    try {
+        UpdateProjectScriptPlugins(dt);
+    } catch (...) {
     }
     PublishRuntimeState();
     return true;
@@ -5523,6 +6344,8 @@ bool EditorSession::RuntimeTick(float dt) {
 
 int32_t EditorSession::RuntimePersistInt(const std::string& key, int32_t def) {
     if (!m_Playing.load() || !m_Inst.IsValid() || !m_Inst.GetEngine()) return def;
+    // WASM has no Lua _PERSIST table; returning def keeps the probe contract
+    // honest for WASM directors instead of borrowing Lua state.
     if (key.empty()) return def;
     // 探针：`__p3d_persist_probe = _PERSIST[key] or nil`（key 按安全标识符/裸键引用）
     const std::string code =
@@ -6089,11 +6912,18 @@ void EditorSession::Emit(int32_t type, const std::string& payload) {
 void EditorSession::PublishRuntimeState() noexcept {
     std::lock_guard<std::mutex> lock(m_ProofMutex);
     m_RuntimeScenePresent.store(static_cast<bool>(m_Runtime));
-    m_ScriptValid.store(m_Inst.IsValid());
+    const bool wasmValid = m_WasmInst.IsValid();
+    const bool useWasmStats =
+        wasmValid || (m_RuntimeScriptIsWasm && !m_Inst.IsValid());
+    m_ScriptValid.store(m_Inst.IsValid() || wasmValid);
     m_PlayingSnapshot.store(m_Playing.load());
     m_LastStats.stopCount = m_StopCount.load();
-    m_LastStats.onCreateCount = m_Inst.GetOnCreateCount();
-    m_LastStats.onDestroyCount = m_Inst.GetOnDestroyCount();
+    m_LastStats.onCreateCount = useWasmStats
+                                    ? m_WasmInst.GetOnCreateCount()
+                                    : m_Inst.GetOnCreateCount();
+    m_LastStats.onDestroyCount = useWasmStats
+                                     ? m_WasmInst.GetOnDestroyCount()
+                                     : m_Inst.GetOnDestroyCount();
     m_LastStats.gameplayHandleCount = Engine::Scripting::GameplayAPI::HandleCount();
     m_LastStats.playing = m_PlayingSnapshot.load();
     m_LastStats.runtimeScenePresent = m_RuntimeScenePresent.load();
@@ -6101,6 +6931,11 @@ void EditorSession::PublishRuntimeState() noexcept {
     m_LastStats.callbackAttached = m_CallbackAttached.load();
     m_LastStats.gameplayScenePresent = Engine::Scripting::GameplayAPI::HasScene();
     m_LastStats.hudDirty = Engine::Scripting::ScriptAPI::HasHudText();
+    m_LastStats.fixedStepCount = m_FixedStepCount;
+    m_LastStats.fixedStepDropped = m_FixedStepDropped;
+    m_LastStats.fixedStepSeconds = m_FixedStepSeconds;
+    m_LastStats.fixedStepCap =
+        static_cast<uint32_t>(m_FixedStepsPerTickCap);
 }
 
 bool EditorSession::GetRuntimeStats(RuntimeStats* out) const {

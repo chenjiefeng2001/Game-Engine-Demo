@@ -11,6 +11,7 @@
 #include "Engine/OpenGL/OpenGLFramebuffer.h"
 #include "Engine/OpenGL/OpenGLGraphicsFactory.h"
 #include "Engine/Core/JobSystem.h"
+#include "Engine/Core/EngineSettings.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Core/LogRing.h"
 #include "Engine/Core/Resources/FileWatcher.h"
@@ -39,6 +40,7 @@
 #include <charconv>
 #include <algorithm>
 #include <cstddef>
+#include <filesystem>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -773,6 +775,38 @@ void EngineHost::SetMeshGpuUploadFailureStageForTesting(int32_t stage) {
         static_cast<Engine::MeshGpuUploadStage>(stage));
 }
 
+void EngineHost::ApplyProjectEngineSettings() {
+    if (!m_Application) return;
+    m_Application->ResetEngineSettingsToDefaults();
+    m_ProjectSettingsPath.clear();
+    m_ProjectSettingsLastWrite = {};
+    m_ProjectSettingsPollCounter = 0;
+    if (!m_Session) return;
+    const auto* root = m_Session->GetProjectRootForRuntime();
+    if (!root) return;
+    const auto resolved = root->Resolve("assets/config/engine_settings.json");
+    if (!resolved.ok) return;
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(resolved.path, ec) || ec) return;
+    m_Application->LoadEngineSettingsSnapshot(resolved.path);
+    const auto writeTime = std::filesystem::last_write_time(resolved.path, ec);
+    if (!ec) {
+        m_ProjectSettingsPath = resolved.path;
+        m_ProjectSettingsLastWrite = writeTime;
+    }
+}
+
+void EngineHost::PollProjectEngineSettings() {
+    if (!m_Application || m_ProjectSettingsPath.empty()) return;
+    if (!Engine::EngineSettingsFileChanged(m_ProjectSettingsPath,
+                                           m_ProjectSettingsLastWrite)) {
+        return;
+    }
+    m_Application->LoadEngineSettingsSnapshot(m_ProjectSettingsPath);
+    Engine::Log::Info("[EditorBridge] project settings reloaded from {}",
+                      m_ProjectSettingsPath);
+}
+
 void EngineHost::RefreshMeshRuntime() {
     m_MeshRuntimeScene.reset();
     m_MeshResolver.reset();
@@ -871,6 +905,9 @@ int32_t EngineHost::InitializeRuntimeResources(RuntimeResult* result) {
         if (!m_Application->InitializeHeadless()) {
             throw std::runtime_error("headless Application initialization failure");
         }
+        // The headless Application has no IWindow; expose the host-owned GL
+        // context so draw-call budgets, sinks and stats resolve to it.
+        m_Application->SetExternalRenderContext(m_RenderContext.get());
         m_ApplicationReady = true;
 
         // ── HRC-3 P1：production presentation target + render 资源 ──
@@ -959,6 +996,7 @@ bool EngineHost::TeardownRuntimeResources() noexcept {
     } catch (...) {
         success = false;
     }
+    m_SharedTextureGenerationBase = 0;
     m_SharedTextureProbeAttempted = false;
     if (m_OffscreenFbo) {
     try {
@@ -1130,6 +1168,14 @@ int32_t EngineHost::FetchPresentationSharedTexture(
         !m_SharedTextureProbeAttempted) {
         if (m_GraphicsFactory->MakePersistentContextCurrent()) {
             auto& gl = m_GraphicsFactory->GetGLContext();
+            // Keep reported generations monotonic across producer recreation
+            // (device lost / resize fallback) so consumers cannot alias a stale
+            // imported handle with a fresh producer.
+            if (m_SharedTextureProducer) {
+                m_SharedTextureGenerationBase +=
+                    m_SharedTextureProducer->Generation();
+                m_SharedTextureProducer.reset();
+            }
             m_SharedTextureProducer =
                 EngineHostBridge::SharedTextureProducerD3D11::Create(
                     gl, targetWidth, targetHeight);
@@ -1145,7 +1191,8 @@ int32_t EngineHost::FetchPresentationSharedTexture(
         state.width = m_SharedTextureProducer->Width();
         state.height = m_SharedTextureProducer->Height();
         state.format = m_SharedTextureProducer->Format();
-        state.generation = m_SharedTextureProducer->Generation();
+        state.generation = m_SharedTextureGenerationBase +
+                           m_SharedTextureProducer->Generation();
         state.frame_id = m_SharedTextureProducer->FrameId();
         state.status = 0u;
     } else {
@@ -1154,7 +1201,10 @@ int32_t EngineHost::FetchPresentationSharedTexture(
         state.handle = 0;
         state.width = targetWidth;
         state.height = targetHeight;
-        state.generation = m_PresentSurfaceGeneration;
+        state.generation = m_SharedTextureProducer
+                               ? m_SharedTextureGenerationBase +
+                                     m_SharedTextureProducer->Generation()
+                               : m_PresentSurfaceGeneration;
         state.frame_id = m_FrameId.load();
         state.status = m_SharedTextureProducer
                            ? m_SharedTextureProducer->Status()
@@ -1496,6 +1546,7 @@ int32_t EngineHost::SubmitOpenProject(const char* projectRoot,
         }
         m_LastDuplicatedEntityId.store(0);
         m_LastInstantiatedEntityId.store(0);
+        ApplyProjectEngineSettings();
         TeardownMeshRuntime();
         RefreshMeshRuntime();
         if (!m_GraphicsFactory->UncurrentPersistentContext()) {
@@ -1735,6 +1786,10 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
                                "runtime resources are not ready");
             return -1;
         }
+        if (++m_ProjectSettingsPollCounter >= 120) {
+            m_ProjectSettingsPollCounter = 0;
+            PollProjectEngineSettings();
+        }
         // ── Slice E：在 current-context 窗口内、渲染**之前**应用 viewport 尺寸 ──
         // 顺序保证：FBO 尺寸 → 渲染 viewport → 读回 → frame header 全部同帧一致，
         // 因此不存在"新元数据 + 旧像素"。失败时本帧不发布（fail-closed）。
@@ -1794,7 +1849,19 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
                                "Application frame pump failed");
             return -1;
         }
-        if (m_Session && m_Session->IsPlaying()) {
+        // Console phys_pause / phys_speed and Application pause reasons must
+        // gate the editor Play runtime too, not just Application's own
+        // subsystem updates. Application::InternalUpdate already applies the
+        // same rules to its OnUpdate/subsystems; mirror them for the session.
+        const bool simulationPaused =
+            m_Application && m_Application->IsSimulationPaused();
+        const float timeScale = Engine::Time::GetTimeScale();
+        const bool timeRunning =
+            std::isfinite(timeScale) && timeScale > 0.0f;
+        if (m_Session && m_Session->IsPlaying() && !simulationPaused &&
+            timeRunning) {
+            // EditorSession::RuntimeTick applies Time::GetTimeScale() exactly
+            // once; pass the raw frame delta so EngineHost does not square it.
             const bool tickInjected = TestFailure("EDITOR_BRIDGE_FAIL_RUNTIME_TICK");
             if (tickInjected || !m_Session->RuntimeTick(effectiveDt)) {
                 const std::string error = tickInjected
@@ -2489,6 +2556,10 @@ int32_t EngineHost::CloseProject(RuntimeResult* result) {
         m_SessionAttached = false;
         PublishSessionProofState();
         m_TickCount = 0;
+        if (m_Application) m_Application->ResetEngineSettingsToDefaults();
+        m_ProjectSettingsPath.clear();
+        m_ProjectSettingsLastWrite = {};
+        m_ProjectSettingsPollCounter = 0;
         if (!m_GraphicsFactory->UncurrentPersistentContext()) {
             FillRejectedResult(result,
                                ENGINE_HOST_STATUS_GL_FAILED,
@@ -3325,6 +3396,27 @@ int32_t EngineHost::GetRuntimeProofState(
 // ================================================================
 EditorSession* EngineHost::SessionForTesting() const { return m_Session.get(); }
 
+float EngineHost::ProductionExposureForTesting() const {
+    auto* renderer =
+        m_Application ? m_Application->GetProduction3DMeshRenderer() : nullptr;
+    return renderer ? renderer->GetExposure() : 1.0f;
+}
+
+void EngineHost::PollProjectEngineSettingsForTesting() {
+    PollProjectEngineSettings();
+}
+
+void EngineHost::SetRuntimePauseForTesting(bool paused) {
+    if (m_Application) {
+        m_Application->GetPauseController().SetReason(
+            Engine::PauseReason::Physics, paused);
+    }
+}
+
+void EngineHost::SetTimeScaleForTesting(float scale) {
+    Engine::Time::SetTimeScale(scale);
+}
+
 int32_t EngineHost::PresentationTargetWidth() const {
     return m_PresentationFbo ? static_cast<int32_t>(m_PresentationFbo->GetWidth()) : 0;
 }
@@ -3660,7 +3752,9 @@ int32_t EngineHost::MinFetchCapacityForOp(int32_t op) noexcept {
     case ENGINE_HOST_OP_GET_NAVMESH_STATE:
         return static_cast<int32_t>(sizeof(NavMeshStateV1));
     case ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT:
-        return 65536;
+        // Legacy full fetch still requires capacity >= payload; chunked fetch
+        // (strArg != nullptr, arg0 = byte offset) accepts any non-empty chunk.
+        return 1;
     case ENGINE_HOST_OP_GET_SHADOW_STATE:
         return static_cast<int32_t>(sizeof(ShadowStateV1));
     case ENGINE_HOST_OP_GET_OP_CAPABILITIES:
@@ -3756,6 +3850,8 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
                                      const char* strArg3,
                                      const float* floatArg,
                                      RuntimeResult* result) {
+    constexpr size_t kMaxEditorScriptResultBytes =
+        4ull * 1024ull * 1024ull;
     const std::string text = strArg ? strArg : "";
 
     auto fail = [&](const char* fallback) {
@@ -5074,10 +5170,18 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
             seedY = floatArg[1];
             seedZ = floatArg[2];
         }
+        EditorScriptProfile profile;
         const bool ok = host.Execute(path, seedName, seedX, seedY, seedZ,
-                                     strArg3 ? strArg3 : "", &ops, &error);
+                                     strArg3 ? strArg3 : "", &ops, &error,
+                                     &profile);
         nlohmann::json doc;
         doc["ok"] = ok;
+        doc["profile"] = {
+            {"elapsedMicros", profile.elapsedMicros},
+            {"instructions", profile.instructions},
+            {"memoryPeakBytes", profile.memoryPeakBytes},
+            {"allocatedBytes", profile.allocatedBytes},
+        };
         if (ok) {
             nlohmann::json arr = nlohmann::json::array();
             for (const auto& op : ops) {
@@ -5101,16 +5205,28 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
             }
             doc["ops"] = std::move(arr);
             m_EditorScriptResultJson = doc.dump();
-            if (m_EditorScriptResultJson.size() > 65000) {
-                m_EditorScriptResultJson =
-                    "{\"ok\":false,\"error\":\"script result exceeds 64KiB\"}";
-                return fail("execute editor script: result exceeds 64KiB");
+            if (m_EditorScriptResultJson.size() > kMaxEditorScriptResultBytes) {
+                const std::string message = "script result exceeds 4 MiB";
+                nlohmann::json failure;
+                failure["ok"] = false;
+                failure["ops"] = nlohmann::json::array();
+                failure["error"] = message;
+                m_EditorScriptResultJson = failure.dump();
+                return fail(("execute editor script: " + message).c_str());
             }
             return 0;
         }
         doc["error"] = error;
         doc["ops"] = nlohmann::json::array();
         m_EditorScriptResultJson = doc.dump();
+        if (m_EditorScriptResultJson.size() > kMaxEditorScriptResultBytes) {
+            const std::string message = "script error exceeds 4 MiB";
+            nlohmann::json failure;
+            failure["ok"] = false;
+            failure["ops"] = nlohmann::json::array();
+            failure["error"] = message;
+            m_EditorScriptResultJson = failure.dump();
+        }
         return fail(("execute editor script: " + error).c_str());
     }
     case ENGINE_HOST_OP_SET_WEIGHT_BONE: {
@@ -5484,15 +5600,30 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
                                     count * sizeof(AnimationClipEntryV1));
     }
     case ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT: {
-        const int32_t bytes =
+        const int32_t total =
             static_cast<int32_t>(m_EditorScriptResultJson.size());
-        if (capacity < bytes)
-            return fail("get editor script result: output buffer too small");
-        if (bytes > 0) {
-            std::memcpy(outBuffer, m_EditorScriptResultJson.data(),
-                        static_cast<size_t>(bytes));
+        if (strArg == nullptr) {
+            if (capacity < total)
+                return fail("get editor script result: output buffer too small");
+            if (total > 0) {
+                std::memcpy(outBuffer, m_EditorScriptResultJson.data(),
+                            static_cast<size_t>(total));
+            }
+            return total;
         }
-        return bytes;
+        // Chunked fetch: arg0 is the byte offset; returns the total payload
+        // length and copies min(capacity, total - offset) bytes.
+        const int32_t offset = arg0 >= 0 ? arg0 : 0;
+        if (offset > total)
+            return fail("get editor script result: offset out of range");
+        const int32_t remaining = total - offset;
+        const int32_t copy = std::min(capacity, remaining);
+        if (copy > 0) {
+            std::memcpy(outBuffer,
+                        m_EditorScriptResultJson.data() + offset,
+                        static_cast<size_t>(copy));
+        }
+        return total;
     }
     case ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE: {
         if (capacity < static_cast<int32_t>(sizeof(SceneProjectionStateV1)))
@@ -7684,6 +7815,12 @@ bool EngineHost::ConsumeSharedTextureForTest() {
            m_SharedTextureProducer->ConsumeForTest();
 }
 
+void EngineHost::SimulateSharedTextureDeviceLostForTest() {
+    if (m_SharedTextureProducer) {
+        m_SharedTextureProducer->SimulateDeviceLostForTest();
+    }
+}
+
 Engine::Application::ScreenGizmoProbe
 EngineHost::ScreenGizmoProbeForTest() const {
     return m_Application ? m_Application->ScreenGizmoProbeForTesting()
@@ -8003,6 +8140,10 @@ int32_t EngineHost::ApplyPendingViewportSize(RuntimeResult* result) {
                 m_PresentationFbo->GetWidth(),
                 m_PresentationFbo->GetHeight());
         if (!resized) {
+            if (m_SharedTextureProducer) {
+                m_SharedTextureGenerationBase +=
+                    m_SharedTextureProducer->Generation();
+            }
             m_SharedTextureProducer.reset();
             m_SharedTextureProbeAttempted = false;
         }

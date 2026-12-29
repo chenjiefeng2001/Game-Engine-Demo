@@ -1055,7 +1055,10 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// dispatch failure and records nothing.
     ENGINE_HOST_OP_EXECUTE_EDITOR_SCRIPT = 107,
     /// v1.52 additive Fetch-only: UTF-8 JSON of the last execution result
-    /// ({ok, ops[], error}) from EXECUTE_EDITOR_SCRIPT.
+    /// ({ok, ops[], error}) from EXECUTE_EDITOR_SCRIPT. Additive chunk mode:
+    /// when strArg != nullptr, arg0 is a byte offset and Fetch copies
+    /// min(capacity, total - offset) bytes while returning total bytes (up to
+    /// 4 MiB); strArg == nullptr keeps the legacy full-buffer contract.
     ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT = 108,
     /// v1.53 additive Dispatch: arg0 = 0/1 toggles production shadow
     /// mapping (single-cascade depth pass from the fixed production light

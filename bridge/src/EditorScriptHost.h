@@ -6,6 +6,8 @@
 // returned as JSON and applied there as one undoable transaction; a script
 // error discards every recorded op.
 
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -19,12 +21,20 @@ class LuaEngine;
 namespace editor_bridge {
 
 struct EditorScriptOp {
-    std::string kind;    // "select" | "setPosition" | "moveSelected" | "frameSelected" | "log"
+    std::string kind;    // "select" | "setPosition" | "moveSelected" | "frameSelected" |
+                         // "createEntity" | "deleteEntity" | "log"
     std::string name;    // select / setPosition target node name
     std::string message; // log payload
     double x = 0.0;
     double y = 0.0;
     double z = 0.0;
+};
+
+struct EditorScriptProfile {
+    uint64_t elapsedMicros = 0;
+    uint64_t instructions = 0;
+    size_t memoryPeakBytes = 0;
+    uint64_t allocatedBytes = 0;
 };
 
 class EditorScriptHost {
@@ -44,7 +54,8 @@ public:
     bool Execute(const std::string& absolutePath,
                  const std::string& seedName, double seedX, double seedY,
                  double seedZ, const std::string& seedChunk,
-                 std::vector<EditorScriptOp>* ops, std::string* error);
+                 std::vector<EditorScriptOp>* ops, std::string* error,
+                 EditorScriptProfile* profile = nullptr);
 };
 
 } // namespace editor_bridge

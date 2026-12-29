@@ -212,6 +212,14 @@ bool CreateSharedTexture(SharedTextureProducerD3D11::Impl& impl,
     return true;
 }
 
+uint32_t FailureStatus(SharedTextureProducerD3D11::Impl& impl) {
+    if (impl.device) {
+        const HRESULT removed = impl.device->GetDeviceRemovedReason();
+        if (FAILED(removed)) return 2u;
+    }
+    return 1u;
+}
+
 void ReleaseTexture(SharedTextureProducerD3D11::Impl& impl) {
     if (impl.interopObject && impl.interopDevice) {
         impl.api.unregisterObject(impl.interopDevice, impl.interopObject);
@@ -283,6 +291,10 @@ uint32_t SharedTextureProducerD3D11::Status() const noexcept {
     return m_Impl ? m_Impl->status : 1;
 }
 
+void SharedTextureProducerD3D11::SimulateDeviceLostForTest() noexcept {
+    if (m_Impl && m_Impl->status == 0) m_Impl->status = 2;
+}
+
 bool SharedTextureProducerD3D11::Resize(GladGLContext& gl, uint32_t width,
                                         uint32_t height) {
     if (!m_Impl)
@@ -297,6 +309,7 @@ bool SharedTextureProducerD3D11::Resize(GladGLContext& gl, uint32_t width,
     ReleaseTexture(impl);
     impl.status = 1;
     if (!CreateSharedTexture(impl, width, height)) {
+        impl.status = FailureStatus(impl);
         impl.frameId = 0;
         return false;
     }
@@ -322,7 +335,7 @@ bool SharedTextureProducerD3D11::Publish(GladGLContext& gl,
         if (acquire == static_cast<HRESULT>(WAIT_TIMEOUT))
             return false;
         if (FAILED(acquire)) {
-            impl.status = 1;
+            impl.status = FailureStatus(impl);
             return false;
         }
         impl.keyedMutex->ReleaseSync(0);
@@ -330,7 +343,7 @@ bool SharedTextureProducerD3D11::Publish(GladGLContext& gl,
 
     if (!impl.api.lockObjects(impl.interopDevice, 1,
                               &impl.interopObject)) {
-        impl.status = 1;
+        impl.status = FailureStatus(impl);
         return false;
     }
 
@@ -341,13 +354,13 @@ bool SharedTextureProducerD3D11::Publish(GladGLContext& gl,
                             static_cast<GLsizei>(height), 1);
     } else {
         impl.api.unlockObjects(impl.interopDevice, 1, &impl.interopObject);
-        impl.status = 1;
+        impl.status = FailureStatus(impl);
         return false;
     }
 
     if (!impl.api.unlockObjects(impl.interopDevice, 1,
                                 &impl.interopObject)) {
-        impl.status = 1;
+        impl.status = FailureStatus(impl);
         return false;
     }
 
@@ -358,7 +371,7 @@ bool SharedTextureProducerD3D11::Publish(GladGLContext& gl,
     if (impl.keyedMutex) {
         HRESULT handoff = impl.keyedMutex->AcquireSync(0, 0);
         if (FAILED(handoff)) {
-            impl.status = 1;
+            impl.status = FailureStatus(impl);
             return false;
         }
         impl.keyedMutex->ReleaseSync(1);
@@ -420,6 +433,7 @@ SharedTextureProducerD3D11::~SharedTextureProducerD3D11() = default;
 
 bool SharedTextureProducerD3D11::IsAvailable() const noexcept { return false; }
 uint32_t SharedTextureProducerD3D11::Status() const noexcept { return 0; }
+void SharedTextureProducerD3D11::SimulateDeviceLostForTest() noexcept {}
 bool SharedTextureProducerD3D11::Resize(GladGLContext&, uint32_t, uint32_t) {
     return false;
 }

@@ -88,6 +88,7 @@ void ScriptSandboxApp::OnStartup() {
     if (!g_inputOwner)
         g_inputOwner = std::make_unique<GLFWScriptInputProvider>();
     Scripting::GameplayAPI::SetInputProvider(g_inputOwner.get());
+    Scripting::GameplayAPI::SetScene(&m_Scene);
 
     if (m_Ed->registry->LoadManifest(m_Ed->manifestFile))
         AppendLog("[registry] manifest loaded (" + std::to_string(m_Ed->registry->Count()) + ")");
@@ -107,13 +108,32 @@ void ScriptSandboxApp::OnStartup() {
         AppendLog("Welcome! Empty scene ready.");
         AppendLog("Hierarchy: Create Entity | AssetBrowser: Import assets");
     }
+
+    const std::string defaultScript = "assets/scripts/sandbox_player.lua";
+    if (std::filesystem::exists(defaultScript)) {
+        Scripting::ScriptInstance::Config cfg;
+        if (m_Player.Initialize(defaultScript, cfg)) {
+            m_Ed->scriptPath = defaultScript;
+            if (!m_Player.OnCreate())
+                AppendLog("[script] OnCreate failed: " + m_Player.GetLastError());
+            else
+                AppendLog("[script] sandbox_player.lua loaded");
+        } else {
+            AppendLog("[script] load failed: " + m_Player.GetLastError());
+        }
+    }
 }
 
 void ScriptSandboxApp::NewScene() {
+    m_Player.Shutdown();
     for (auto& [h, b] : m_Ed->bindings)
         Scripting::GameplayAPI::HandleDestroy(h);
     m_Ed->bindings.clear(); m_Scene.Clear(); m_Ed->selected = 0;
-    m_Player.Shutdown(); m_Ed->sceneLoaded = false;
+    Scripting::GameplayAPI::Reset();
+    Scripting::GameplayAPI::SetScene(&m_Scene);
+    if (g_inputOwner)
+        Scripting::GameplayAPI::SetInputProvider(g_inputOwner.get());
+    m_Ed->sceneLoaded = false;
     AppendLog("[scene] New empty scene");
 }
 
@@ -283,10 +303,14 @@ void ScriptSandboxApp::DrawScriptEditor() {
         m_Ed->scriptDirty=false;AppendLog("[editor] saved");
     }
     ImGui::Separator();
-    const auto& lastErr=m_Player.GetEngine()->GetLastError();
-    if(!lastErr.message.empty()){
+    std::string lastErr=m_Player.GetLastError();
+    if(lastErr.empty()){
+        const auto* engine=m_Player.GetEngine();
+        if(engine) lastErr=engine->GetLastError().message;
+    }
+    if(!lastErr.empty()){
         ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(1.f,.3f,.3f,1.f));
-        ImGui::TextWrapped("Error: %s",lastErr.message.c_str());
+        ImGui::TextWrapped("Error: %s",lastErr.c_str());
         ImGui::PopStyleColor();
     }
     ImGui::End();
@@ -316,28 +340,55 @@ void ScriptSandboxApp::DrawConsolePanel() {
     ImGui::Begin("Console");
     ImGui::Text("api=%.1f entities=%u sel=%u",
         Scripting::ScriptAPI::GetApiVersion(),
-        Scripting::GameplayAPI::HandleCount(),m_Ed->selected);
+        Scripting::GameplayAPI::HandleCount(), m_Ed->selected);
     ImGui::Separator();
-    ImGui::BeginChild("#log",ImVec2(0,-ImGui::GetFrameHeightWithSpacing()),false,                          ImGuiWindowFlags_HorizontalScrollbar);    for(auto&l:m_Ed->scrollback)ImGui::TextUnformatted(l.c_str());    if(ImGui::GetScrollY()>=ImGui::GetScrollMaxY())ImGui::SetScrollHereY(1.f);    ImGui::EndChild();    bool exec=ImGui::InputText("##cmd",m_Ed->cmdBuf,sizeof(m_Ed->cmdBuf),                                 ImGuiInputTextFlags_EnterReturnsTrue);    ImGui::SameLine();    exec|=ImGui::Button("Run");    if(exec&&m_Ed->cmdBuf[0]){        AppendLog("> "+std::string(m_Ed->cmdBuf));        if(m_Player.Execute(m_Ed->cmdBuf))AppendLog("[ok]");        else AppendLog("[err] "+m_Player.GetEngine()->GetLastError().message);        m_Ed->cmdBuf[0]=0;    }    ImGui::End();}void ScriptSandboxApp::OnImGui() {
+    ImGui::BeginChild("#log", ImVec2(0, -ImGui::GetFrameHeightWithSpacing()),
+                      false, ImGuiWindowFlags_HorizontalScrollbar);
+    for (auto& line : m_Ed->scrollback)
+        ImGui::TextUnformatted(line.c_str());
+    if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY())
+        ImGui::SetScrollHereY(1.f);
+    ImGui::EndChild();
+    bool exec = ImGui::InputText("##cmd", m_Ed->cmdBuf, sizeof(m_Ed->cmdBuf),
+                                 ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine();
+    exec |= ImGui::Button("Run");
+    if (exec && m_Ed->cmdBuf[0]) {
+        AppendLog("> " + std::string(m_Ed->cmdBuf));
+        if (m_Player.Execute(m_Ed->cmdBuf)) {
+            AppendLog("[ok]");
+        } else {
+            std::string error = m_Player.GetLastError();
+            if (error.empty()) {
+                const auto* engine = m_Player.GetEngine();
+                if (engine) error = engine->GetLastError().message;
+            }
+            AppendLog("[err] " + (error.empty() ? "script player not initialized" : error));
+        }
+        m_Ed->cmdBuf[0] = 0;
+    }
+    ImGui::End();
+}
+
+void ScriptSandboxApp::OnImGui() {
     DrawHierarchyPanel();
     DrawInspectorPanel();
 
     ImGui::Begin("Scene");
-    if(ImGui::Button("Save Scene"))SaveScene();
+    if (ImGui::Button("Save Scene")) SaveScene();
     ImGui::SameLine();
-    if(ImGui::Button("Load Scene"))LoadScene();
+    if (ImGui::Button("Load Scene")) LoadScene();
     ImGui::SameLine();
-    if(ImGui::Button("New Scene"))NewScene();
+    if (ImGui::Button("New Scene")) NewScene();
     ImGui::Separator();
     ImGui::Text("WASD move | F5 reload | Restart restores saved scene");
     ImGui::End();
 
     DrawAssetBrowser();
     DrawConsolePanel();
+    DrawScriptEditor();
     DrawHudOverlay();
 }
-
-// ============ Save / Load ============
 
 void ScriptSandboxApp::SaveScene() {
     std::vector<Content::EntityContentBinding> ord;
@@ -360,9 +411,14 @@ void ScriptSandboxApp::LoadScene() {
         AppendLog("[scene] LOAD FAILED: "+err);return;}
     m_Ed->registry->LoadManifest(m_Ed->manifestFile);
 
+    m_Player.Shutdown();
     for(auto&[h,b]:m_Ed->bindings)
         Scripting::GameplayAPI::HandleDestroy(h);
     m_Ed->bindings.clear();m_Scene.Clear();m_Ed->selected=0;
+    Scripting::GameplayAPI::Reset();
+    Scripting::GameplayAPI::SetScene(&m_Scene);
+    if (g_inputOwner)
+        Scripting::GameplayAPI::SetInputProvider(g_inputOwner.get());
 
     auto r=Content::InstantiateScene(snap,m_Scene,*m_TexMgr,*m_Ed->registry);
     if(!r.ok){AppendLog("[scene] FAILED");return;}

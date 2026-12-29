@@ -13,6 +13,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <future>
 #include <map>
@@ -226,6 +227,9 @@ public:
     /// v1.41: takes and releases the consumer side of the keyed mutex, proving
     /// the producer released the frame it published. D3D11-only, no GL access.
     ENGINE_HOST_P1_TEST_SEAM bool ConsumeSharedTextureForTest();
+    /// U3.1: forces the live producer into device-lost status (2) so tests can
+    /// verify the readback fallback and recovery on the next resize/probe.
+    ENGINE_HOST_P1_TEST_SEAM void SimulateSharedTextureDeviceLostForTest();
     /// M2.2: the depth-aware gizmo the last presentation frame actually
     /// submitted (two passes, world-space geometry, drain of the probe is the
     /// application's own report, never a reconstruction).
@@ -238,6 +242,31 @@ public:
     /// "宿主上报的视口尺寸驱动了 presentation target"——而那是 P1.5 的全部内容。
     /// 沿用既有的 P1 test seam 约定，不做成 C 导出（那会要求 ABI 版本递增）。
     ENGINE_HOST_P1_TEST_SEAM EditorSession* SessionForTesting() const;
+    /// Test seam: true when the embedded headless Application resolves the
+    /// host-owned render context (draw-call budget, sinks and stats).
+    ENGINE_HOST_P1_TEST_SEAM bool ProductionRenderContextBoundForTesting() const {
+        return m_Application && m_Application->GetRenderContext() != nullptr;
+    }
+    /// Test seam: applies the Application draw-call budget through the same
+    /// path as the `r_drawcalls` console command.
+    ENGINE_HOST_P1_TEST_SEAM void SetDrawCallLimitForTesting(int32_t limit) {
+        if (m_Application) m_Application->SetProductionDrawCallLimit(limit);
+    }
+    /// Test seam: exposure currently applied on the production MeshRenderer.
+    ENGINE_HOST_P1_TEST_SEAM float ProductionExposureForTesting() const;
+    /// Test seam: target FPS cap applied on the embedded Application.
+    ENGINE_HOST_P1_TEST_SEAM int32_t ProductionTargetFpsCapForTesting() const {
+        return m_Application ? m_Application->ProductionTargetFpsCap() : 0;
+    }
+    /// Test seam: poll the project engine_settings.json for external edits
+    /// immediately (same path the frame pump uses every 120 frames).
+    ENGINE_HOST_P1_TEST_SEAM void PollProjectEngineSettingsForTesting();
+    /// Test seam: toggles the same PauseReason::Physics gate used by the
+    /// `phys_pause` console command on the embedded headless Application.
+    ENGINE_HOST_P1_TEST_SEAM void SetRuntimePauseForTesting(bool paused);
+    /// Test seam: sets the DLL-side Engine::Time scale used by the embedded
+    /// runtime (test binaries also link a separate static EngineCore copy).
+    ENGINE_HOST_P1_TEST_SEAM void SetTimeScaleForTesting(float scale);
     /// 上一次 production render 绘制的 renderable 数量（0 = 没有真实内容 / 未渲染）。
     uint32_t LastProductionRenderableCount() const {
         return m_LastProductionRenderableCount.load();
@@ -460,6 +489,8 @@ private:
     void UpdateGlobalProofState() noexcept;
     void PublishSessionProofState() noexcept;
     bool EnsureRuntimeSession();
+    void ApplyProjectEngineSettings();
+    void PollProjectEngineSettings();
     void RefreshMeshRuntime();
     void SyncMeshRuntime();
     Engine::Scene* PresentationScene() const noexcept;
@@ -731,6 +762,7 @@ private:
     // interop allocate nothing and keep the PBO readback path untouched.
     std::unique_ptr<EngineHostBridge::SharedTextureProducerD3D11>
         m_SharedTextureProducer;
+    uint32_t m_SharedTextureGenerationBase = 0;
     bool m_SharedTextureProbeAttempted = false;
     // EC-ALIGN v1.28: independent Game View / PiP surface. It never shares the
     // editor selection/highlight/pick output.
@@ -979,6 +1011,9 @@ private:
     std::atomic<uint64_t> m_LastMakeCurrentCount{0};
     std::atomic<uint64_t> m_LastUncurrentCount{0};
     std::atomic<uint64_t> m_TickCount{0};
+    std::string m_ProjectSettingsPath;
+    std::filesystem::file_time_type m_ProjectSettingsLastWrite{};
+    uint64_t m_ProjectSettingsPollCounter = 0;
     std::atomic<uint32_t> m_FboId{0};
     std::atomic<uint32_t> m_FboWidth{0};
     std::atomic<uint32_t> m_FboHeight{0};

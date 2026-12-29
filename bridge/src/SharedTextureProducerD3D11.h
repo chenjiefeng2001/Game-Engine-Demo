@@ -37,7 +37,13 @@ public:
     SharedTextureProducerD3D11& operator=(const SharedTextureProducerD3D11&) = delete;
 
     bool IsAvailable() const noexcept;
+    /// 0 = available, 1 = unavailable (unsupported or transient failure),
+    /// 2 = D3D11 device removed/lost; managed fallback keeps CPU readback.
     uint32_t Status() const noexcept;
+
+    /// Deterministic test seam: marks the producer device-lost so op 92 reports
+    /// status 2 and the editor falls back to the PBO path.
+    void SimulateDeviceLostForTest() noexcept;
 
     /// Recreates the texture at a new size while a GL context is current.
     /// The generation increments and the published frame id resets to 0.

@@ -41,6 +41,9 @@
 #include <Engine/Core/RenderResources/TextureManager.h>
 #include <Engine/OpenGL/OpenGLGraphicsFactory.h>
 #include <Engine/Scripting/ScriptInstance.h>
+#include <Engine/Scripting/LuaScriptPluginHost.h>
+#include <Engine/Scripting/WasmScriptPluginHost.h>
+#include <Engine/Wasm/WasmScriptInstance.h>
 
 namespace Engine {
 class Application;
@@ -244,6 +247,14 @@ public:
         bool callbackAttached = false;
         bool gameplayScenePresent = false;
         bool hudDirty = false;
+        /// Number of OnFixedUpdate steps dispatched since Play started.
+        uint32_t fixedStepCount = 0;
+        /// Fixed steps dropped because a frame stalled past the catch-up cap.
+        uint32_t fixedStepDropped = 0;
+        /// Effective fixed step (seconds) read from Physics::fixedTimestep.
+        float fixedStepSeconds = 1.0f / 60.0f;
+        /// Max catch-up steps allowed per frame for that fixed step.
+        uint32_t fixedStepCap = 4;
     };
     bool GetRuntimeStats(RuntimeStats* out) const;
     /// 运行态探针：执行 `<probe> = _PERSIST[key]` 并返回整数值（D3b _PERSIST 验证）。
@@ -403,6 +414,34 @@ private:
                              const std::string& fwd, bool absolute,
                              const std::string& reattachHex,
                              bool forceReimport = false);
+    /// Project-level script plugins (`<projectRoot>/plugins`) loaded for Play:
+    /// Lua and WASM hosts share GameplayAPI scene context, update before
+    /// physics each RuntimeTick, and publish runtime-report.json for the
+    /// editor Plugins panel.
+    struct AuxiliaryRuntimeScript {
+        std::string path;
+        bool isWasm = false;
+        std::unique_ptr<Engine::Scripting::ScriptInstance> lua;
+        std::unique_ptr<Engine::Wasm::WasmScriptInstance> wasm;
+    };
+    void ShutdownAuxiliaryScripts() noexcept;
+    bool ReloadAuxiliaryScripts(std::string* error);
+
+    void StartProjectScriptPlugins();
+    void UpdateProjectScriptPlugins(float dt);
+    /// Fixed-step dispatch for the director, scene auxiliary scripts and
+    /// project script plugins (Lua coroutines advance on these steps).
+    bool StepFixedSceneScripts(float fixedDt);
+    /// Advance the live 2D/3D physics runtimes by exactly `substeps` fixed
+    /// steps and sync results to the runtime scene. On failure records
+    /// m_RuntimeError, stops Play and returns false.
+    bool StepRuntimePhysics(int32_t substeps);
+    void UpdateProjectScriptPluginsFixed(float fixedDt);
+    void StopProjectScriptPlugins();
+    void StartProjectNativePlugins();
+    void StopProjectNativePlugins() noexcept;
+    void ResetProjectNativePlugins() noexcept;
+    void SyncProjectPluginReport() noexcept;
 
     std::thread::id m_CreationThreadId = std::this_thread::get_id();
     std::unique_ptr<Engine::OpenGLGraphicsFactory> m_OwnedGfx;
@@ -433,11 +472,26 @@ private:
     /// 最近一次运行时动作的 Lua 诊断文本（Play/Reload/Tick 失败原因）
     std::string m_RuntimeError;
     Engine::Scripting::ScriptInstance m_Inst;   ///< 运行态导演脚本实例
+    Engine::Wasm::WasmScriptInstance m_WasmInst; ///< 运行态 WASM 导演脚本实例
+    std::vector<AuxiliaryRuntimeScript> m_AuxScripts; ///< 场景额外脚本绑定实例
+    Engine::Scripting::LuaScriptPluginHost m_LuaPlugins; ///< 运行态 Lua 脚本插件宿主
+    Engine::Scripting::WasmScriptPluginHost m_WasmPlugins; ///< 运行态 WASM 脚本插件宿主
+    std::string m_ProjectPluginsRoot;            ///< 当前 Play 加载的插件目录（空=无）
+    std::string m_ProjectPluginsSignature;       ///< 已发布插件报告的同步签名
+    float m_ProjectPluginsReportTimer = 0.0f;    ///< 运行报告周期刷新计时（秒）
+    float m_FixedStepAccumulator = 0.0f;         ///< 固定步累加器（秒，仅 Play 期有效）
+    float m_FixedStepSeconds = 1.0f / 60.0f;      ///< 生效固定步长（Play 时读 Physics 设置）
+    int m_FixedStepsPerTickCap = 4;               ///< 每帧追帧上限（由固定步长推导）
+    uint32_t m_FixedStepCount = 0;               ///< Play 期已派发的固定步数
+    uint32_t m_FixedStepDropped = 0;             ///< 追帧上限外丢弃的固定步数
+    std::set<std::string> m_ProjectNativePluginIds; ///< 本次 Play 由会话管理的 native 插件 id
+    bool m_ProjectNativePluginsOwned = false;    ///< 本会话是否调用过 PluginManager 加载 native 插件
     std::shared_ptr<Engine::Scene> m_Runtime;    ///< 运行态场景（编辑场景克隆）
     std::unique_ptr<Engine::PhysicsRuntime2D> m_Physics; ///< 运行态 2D 物理（Play 生命周期）
     std::unique_ptr<Engine::PhysicsRuntime3D> m_Physics3D; ///< 运行态 3D 物理（Play 生命周期）
     bool m_PhysicsDebugDrawEnabled = false; ///< phys_debug 开关（跨 Play 保值，Play 开始时注入运行时）
     std::string m_RuntimeScriptPath;             ///< 当前运行脚本的绝对路径
+    bool m_RuntimeScriptIsWasm = false;          ///< 当前/最近导演脚本是否为 WASM
     std::atomic<bool> m_Playing{false};
     std::atomic<bool> m_RuntimeScenePresent{false};
     std::atomic<bool> m_ScriptValid{false};
