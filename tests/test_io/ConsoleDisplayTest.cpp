@@ -475,6 +475,42 @@ TEST(ConsoleDisplay, VersionOutputUsesSingleSourceVersionAndPhysicsStack) {
     EXPECT_NE(out.find("Jolt Physics"), std::string::npos) << out;
 }
 
+TEST(ConsoleDisplay, CoreEditorBuiltinsDoNotFakeStateChanges) {
+    std::string out;
+    ASSERT_TRUE(Execute("play", out));
+    EXPECT_NE(out.find("requires an active editor session"), std::string::npos)
+        << out;
+    EXPECT_EQ(out.find("Play mode activated"), std::string::npos) << out;
+
+    ASSERT_TRUE(Execute("stop", out));
+    EXPECT_NE(out.find("Not in Play mode"), std::string::npos) << out;
+    EXPECT_NE(out.find("requires an editor session"), std::string::npos) << out;
+    EXPECT_EQ(out.find("Play mode stopped"), std::string::npos) << out;
+
+    ASSERT_TRUE(Execute("save", out));
+    EXPECT_NE(out.find("Scene save unavailable"), std::string::npos) << out;
+    EXPECT_EQ(out.find("Scene saved"), std::string::npos) << out;
+    ASSERT_TRUE(Execute("save some/path.scene", out));
+    EXPECT_NE(out.find("Scene save unavailable"), std::string::npos) << out;
+    EXPECT_NE(out.find("some/path.scene"), std::string::npos) << out;
+    EXPECT_EQ(out.find("Scene saved"), std::string::npos) << out;
+
+    ASSERT_TRUE(Execute("load", out));
+    EXPECT_NE(out.find("Usage:"), std::string::npos) << out;
+    ASSERT_TRUE(Execute("load some/scene.scene", out));
+    EXPECT_NE(out.find("Scene load unavailable"), std::string::npos) << out;
+    EXPECT_EQ(out.find("Loading scene"), std::string::npos) << out;
+
+    ASSERT_TRUE(Execute("undo", out));
+    EXPECT_NE(out.find("Undo unavailable"), std::string::npos) << out;
+    ASSERT_TRUE(Execute("redo", out));
+    EXPECT_NE(out.find("Redo unavailable"), std::string::npos) << out;
+
+    ASSERT_TRUE(Execute("crash", out));
+    EXPECT_NE(out.find("disabled"), std::string::npos) << out;
+    EXPECT_NE(out.find("M1FCrashHarness"), std::string::npos) << out;
+}
+
 TEST(ConsoleDisplay, TextureDebugPanelRequiresRealConsumer) {
     FakeRenderContext context;
     EXPECT_FALSE(PerformanceWindow::IsTextureDebugPanelExposed(nullptr));

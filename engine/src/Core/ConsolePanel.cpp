@@ -1,6 +1,7 @@
 #include "Engine/ConsolePanel.h"
 #include "Engine/ConsoleCommandRegistry.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Editor/EditorConsoleTools.h"
 #include "Engine/Editor/IconsFontAwesome6.h"
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -158,13 +159,28 @@ namespace Engine {
                         // 去掉尾部换行
                         while (!text.empty() && (text.back() == '\n' || text.back() == '\r'))
                             text.pop_back();
-                        ConsoleLogSink::Write(text, lvl, "Engine");
+                        const std::string_view loggerName =
+                            msg.logger_name.size() == 0
+                                ? std::string_view{}
+                                : std::string_view(msg.logger_name.data(),
+                                                   msg.logger_name.size());
+                        const std::string channel =
+                            ClassifyConsoleChannel(loggerName);
+                        ConsoleLogSink::Write(text, lvl, channel.c_str());
                     }
                     void flush_() override {}
                 };
                 auto sink = std::make_shared<PanelBridgeSink>();
                 sink->set_level(spdlog::level::trace);
                 logger->sinks().push_back(sink);
+                // Category loggers created before the Console first opened
+                // copied the old sink list; attach the bridge to them too so
+                // Graphics/Physics/Audio/AI/Network logs are not dropped and
+                // the Channels toggles filter real entries.
+                spdlog::apply_all([&](std::shared_ptr<spdlog::logger> existing) {
+                    if (existing && existing != logger)
+                        existing->sinks().push_back(sink);
+                });
             }
         }
 

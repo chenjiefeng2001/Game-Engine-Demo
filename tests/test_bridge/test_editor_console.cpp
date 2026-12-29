@@ -25,7 +25,8 @@ TEST(EditorConsole, BuiltinStubsShownWithoutSession) {
     // balance their register/unregister pairs).
     std::string out;
     ASSERT_TRUE(Execute("undo", out));
-    EXPECT_NE(out.find("NYI: editor action history"), std::string::npos) << out;
+    EXPECT_NE(out.find("Undo unavailable"), std::string::npos) << out;
+    EXPECT_NE(out.find("no editor session"), std::string::npos) << out;
 }
 
 TEST(EditorConsole, SessionShadowsStubsAndUnregistersAfter) {
@@ -55,17 +56,21 @@ TEST(EditorConsole, SessionShadowsStubsAndUnregistersAfter) {
     // Session destroyed: builtin stubs restored by Unregister.
     std::string out;
     ASSERT_TRUE(Execute("undo", out));
-    EXPECT_NE(out.find("NYI: editor action history"), std::string::npos) << out;
+    EXPECT_NE(out.find("Undo unavailable"), std::string::npos) << out;
     ASSERT_TRUE(Execute("save", out));
-    EXPECT_NE(out.find("NYI: serialization"), std::string::npos) << out;
+    EXPECT_NE(out.find("Scene save unavailable"), std::string::npos) << out;
+    EXPECT_EQ(out.find("Scene saved"), std::string::npos) << out;
 }
 
 TEST(EditorConsole, PlayStopShadowLifecycle) {
     std::string out;
     ASSERT_TRUE(Execute("play", out));
+    EXPECT_NE(out.find("requires an active editor session"), std::string::npos) << out;
     EXPECT_NE(out.find("Click the Play button"), std::string::npos) << out;
+    EXPECT_EQ(out.find("Play mode activated"), std::string::npos) << out;
     ASSERT_TRUE(Execute("stop", out));
-    EXPECT_NE(out.find("returned to Editor"), std::string::npos) << out;
+    EXPECT_NE(out.find("Not in Play mode"), std::string::npos) << out;
+    EXPECT_NE(out.find("requires an editor session"), std::string::npos) << out;
 
     {
         editor_bridge::EditorSession session;
@@ -80,9 +85,10 @@ TEST(EditorConsole, PlayStopShadowLifecycle) {
     }
     // Session destroyed: builtin stubs restored by Unregister.
     ASSERT_TRUE(Execute("play", out));
+    EXPECT_NE(out.find("requires an active editor session"), std::string::npos) << out;
     EXPECT_NE(out.find("Click the Play button"), std::string::npos) << out;
     ASSERT_TRUE(Execute("stop", out));
-    EXPECT_NE(out.find("returned to Editor"), std::string::npos) << out;
+    EXPECT_NE(out.find("Not in Play mode"), std::string::npos) << out;
 }
 
 TEST(EditorConsole, PhysGravityShadowLifecycle) {

@@ -1181,39 +1181,40 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
 
     Register({
         "play",
-        "进入游戏运行模式（编辑器内点击 Play）",
+        "进入游戏运行模式（需编辑器会话，内点 Play）",
         "play",
         [](const std::vector<std::string>&, std::string& out) {
-            out = "^2> Play mode activated^7\n"
-                  "  Click the Play button in Editor toolbar, or Scene → Play";
+            // The editor bridge shadows this with a real Play handler; the
+            // core-layer builtin must not claim the mode was activated.
+            out = "^3Play mode requires an active editor session^7\n"
+                  "  Click the Play button in Editor toolbar, or Scene -> Play";
         }
     });
 
     Register({
         "stop",
-        "停止游戏运行模式，返回编辑器",
+        "停止游戏运行模式，返回编辑器（需编辑器会话）",
         "stop",
         [](const std::vector<std::string>&, std::string& out) {
-            out = "^2< Play mode stopped^7, returned to Editor";
+            out = "^3Not in Play mode^7 (Play mode requires an editor session; "
+                  "nothing to stop)";
         }
     });
 
     Register({
         "save",
-        "保存当前场景",
+        "保存当前场景（需编辑器会话）",
         "save [file_path]",
         [](const std::vector<std::string>& args, std::string& out) {
-            if (args.size() < 2) {
-                out = "^5Scene saved^7 (default path) ^3(NYI: serialization)^7";
-            } else {
-                out = "^5Scene saved to^7 " + args[1] + " ^3(NYI: serialization)^7";
-            }
+            out = "^3Scene save unavailable^7";
+            if (args.size() >= 2) out += " for '" + args[1] + "'";
+            out += " (no editor session; use the editor's Save Scene action)";
         }
     });
 
     Register({
         "load",
-        "加载场景文件",
+        "加载场景文件（需编辑器会话）",
         "load <file_path>",
         [](const std::vector<std::string>& args, std::string& out) {
             if (args.size() < 2) {
@@ -1221,25 +1222,28 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
                       "  e.g. 'load scenes/test_scene.json'";
                 return;
             }
-            out = "^5Loading scene:^7 " + args[1] + " ^3(NYI: deserialization)^7";
+            out = "^3Scene load unavailable^7 for '" + args[1] +
+                  "' (no editor session; use the editor's Open Project action)";
         }
     });
 
     Register({
         "undo",
-        "撤销上一步操作",
+        "撤销上一步操作（需编辑器会话）",
         "undo",
         [](const std::vector<std::string>&, std::string& out) {
-            out = "^5Undo^7 ^3(NYI: editor action history)^7";
+            out = "^3Undo unavailable^7 (no editor session; use the editor's "
+                  "Undo action)";
         }
     });
 
     Register({
         "redo",
-        "重做已撤销的操作",
+        "重做已撤销的操作（需编辑器会话）",
         "redo",
         [](const std::vector<std::string>&, std::string& out) {
-            out = "^5Redo^7 ^3(NYI: editor action history)^7";
+            out = "^3Redo unavailable^7 (no editor session; use the editor's "
+                  "Redo action)";
         }
     });
 
@@ -1374,12 +1378,12 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
 
     Register({
         "crash",
-        "触发一次崩溃（用于测试崩溃报告系统）",
-        "crash [nullptr|assert|stack]",
-        [](const std::vector<std::string>& args, std::string& out) {
-            out = "^1Crash test trigger^7\n"
-                  "  Usage: crash nullptr|assert|stack\n"
-                  "  ^3(Use the 'Trigger Nullptr Crash' button in SystemTest)^7";
+        "显示崩溃报告测试说明（控制台不直接触发崩溃）",
+        "crash",
+        [](const std::vector<std::string>&, std::string& out) {
+            out = "^3Console crash triggering is disabled^7\n"
+                  "  Crash report capture is exercised by the crash harness "
+                  "(tests/test_bridge/M1FCrashHarness.cpp).";
         }
     });
 

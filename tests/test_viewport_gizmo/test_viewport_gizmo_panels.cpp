@@ -4628,6 +4628,32 @@ TEST(InspectorPanel, ModifyCallbackNotifiesPropertyChanges) {
     EXPECT_EQ(events.size(), 2u);
 }
 
+TEST(EditorConsoleTools, LoggerCategoriesMapToChannelBuckets) {
+    using namespace Engine;
+    EXPECT_EQ(ClassifyConsoleChannel("Physics"), "Physics");
+    EXPECT_EQ(ClassifyConsoleChannel("JoltPhysics"), "Physics");
+    EXPECT_EQ(ClassifyConsoleChannel("Audio"), "Audio");
+    EXPECT_EQ(ClassifyConsoleChannel("OpenAL"), "Audio");
+    EXPECT_EQ(ClassifyConsoleChannel("Network"), "Network");
+    EXPECT_EQ(ClassifyConsoleChannel("Socket"), "Network");
+    EXPECT_EQ(ClassifyConsoleChannel("AI"), "AI");
+    EXPECT_EQ(ClassifyConsoleChannel("LuaScript"), "AI");
+    EXPECT_EQ(ClassifyConsoleChannel("WasmRuntime"), "AI");
+    EXPECT_EQ(ClassifyConsoleChannel("Graphics"), "Graphics");
+    EXPECT_EQ(ClassifyConsoleChannel("OpenGLTexture"), "Graphics");
+    EXPECT_EQ(ClassifyConsoleChannel("ShaderCompiler"), "Graphics");
+    EXPECT_EQ(ClassifyConsoleChannel("Engine"), "Engine");
+    EXPECT_EQ(ClassifyConsoleChannel("SystemTest"), "Engine");
+    EXPECT_EQ(ClassifyConsoleChannel(""), "Engine");
+
+    ConsoleChannelFilter filter;
+    filter.showGraphics = false;
+    EXPECT_FALSE(IsConsoleChannelVisible(
+        ClassifyConsoleChannel("OpenGLContext"), filter));
+    EXPECT_TRUE(IsConsoleChannelVisible(
+        ClassifyConsoleChannel("Physics"), filter));
+}
+
 TEST(EditorConsoleTools, ChannelsAndRegexCompileFailClosed) {
     using namespace Engine;
     ConsoleChannelFilter filter;
