@@ -1,5 +1,7 @@
 # 迁移指南：legacy `editor_avalonia` → Nova v0.2
 
+> **归档状态（2026-12-27，Wave U1）**：`editor_avalonia/` 与 `tests/EditorAvalonia.IntegrationTests/` 已从 `master` 主干移除，并归档到本地标签 `archive/editor-avalonia-legacy`（指向提交 `26a1bffd`）。`Nova.sln` 内的 `Nova.Editor.*` 与 `src/Nova.Editor.Native/EditorBridgeApi.cs` 是唯一维护中的托管编辑器与 ABI 事实源；本文仅作历史迁移记录。
+
 ## 原则
 
 `editor_avalonia/` 仍承担 native bridge、pick、viewport 等既有验证；v0.2 **不整体替换**它。迁移按垂直切片进行，避免同时改 UI、命令层和 native 生命周期。

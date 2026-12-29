@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(GameEngineDemo LANGUAGES C CXX)
+project(GameEngineDemo VERSION 0.1.0 LANGUAGES C CXX)
 
 # Position-independent code: on Linux the static EngineCore library is linked
 # into the shared EditorBridge library, and a non-PIC thread_local produces an
@@ -56,11 +56,15 @@ if(MSVC)
 
     
     # 使用 UTF-8 源码编码
-    add_compile_options(/utf-8)
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>")
     # 多处理器编译
-    add_compile_options(/MP)
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/MP>")
     # 禁用部分非关键警告
-    add_compile_options(/wd4201 /wd4100 /wd4189 /wd4505)
+    add_compile_options(
+        "$<$<COMPILE_LANGUAGE:C,CXX>:/wd4201>"
+        "$<$<COMPILE_LANGUAGE:C,CXX>:/wd4100>"
+        "$<$<COMPILE_LANGUAGE:C,CXX>:/wd4189>"
+        "$<$<COMPILE_LANGUAGE:C,CXX>:/wd4505>")
 
     # ── AddressSanitizer (ASan) ──
     # 所有目标（包括第三方静态库）统一启用 ASan，避免 STL 标注
@@ -75,7 +79,7 @@ if(MSVC)
     #       添加 /fsanitize=address 后编译器会自动禁用冲突的 /RTC 标志。
     if(ENABLE_ASAN)
         add_compile_options(
-            "$<$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>:/fsanitize=address>"
+            "$<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>>:/fsanitize=address>"
         )
         # B5-RD: MSVC 链接器不支持 /INCREMENTAL 与 /fsanitize=address 共存，
         # 会报 LNK4300: /INCREMENTAL ASAN。对 ASan 配置显式关闭增量链接，
@@ -87,6 +91,11 @@ if(MSVC)
     else()
         message(STATUS "[ASan] AddressSanitizer disabled (ENABLE_ASAN=OFF)")
     endif()
+endif()
+
+# ── WAMR x64 native invoke trampoline (MASM/SSE args + returns) ──
+if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64|AARCH64)$")
+    enable_language(ASM_MASM)
 endif()
 
 # ── 测试框架选项 ──

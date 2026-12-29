@@ -30,6 +30,10 @@ on:
       - '**/*.csproj'
       - 'third_party/**'
 
+  schedule:
+    # Nightly agent eval + full native suite (U4.3).
+    - cron: '0 3 * * *'
+
   workflow_dispatch:
 
 # ── 自动创建 Release 的权限 ──
@@ -757,6 +761,25 @@ jobs:
           # 开发机/专用 runner 上仍必须运行。
           ctest --build-config ${{ matrix.build_type }} --output-on-failure \
             -E "^(test_renderer|test_content|test_bridge|test_ibl|test_pick_transport|test_viewport_resize|test_pick|test_hrc|test_debugdraw|test_assetimport|test_mesh_pixel)$"
+        fi
+
+    - name: Agent Eval Suite (U4.3)
+      shell: bash
+      working-directory: ${{ steps.strings.outputs.build-output-dir }}
+      run: |
+        BIN="$(find tests -maxdepth 3 -type f \
+                 \( -name 'test_agent_eval' -o -name 'test_agent_eval.exe' \) \
+                 2>/dev/null | head -1)"
+        if [[ -z "$BIN" ]]; then
+          echo "test_agent_eval executable was not produced"
+          exit 1
+        fi
+        echo "using test_agent_eval: $BIN"
+        if [[ "${{ runner.os }}" == "Linux" ]]; then
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            env LIBGL_ALWAYS_SOFTWARE=1 XDG_SESSION_TYPE=x11 "$BIN"
+        else
+          "$BIN"
         fi
 
     # ctest 只在失败时打印用例输出，而 SKIP 计入 Passed。因此上面一行

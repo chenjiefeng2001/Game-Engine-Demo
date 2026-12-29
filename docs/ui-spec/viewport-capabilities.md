@@ -103,4 +103,4 @@ public interface ISceneViewportCapabilities
 - `tests/test_bridge/test_mesh_runtime_host.cpp`（v1.26 ops 78..82 的 native 行为）
 - `tests/test_bridge/test_scene_projection.cpp`（v1.27 ops 83..85、exact ids、async readback；v1.28 ops 86..87 Game View 尺寸/帧号/无新帧/独立 surface）
 - `tests/Nova.Editor.IntegrationTests/ScenePersistenceTests.cs`（v1.28 / 88 managed mirror pin）
-- `tests/EditorAvalonia.IntegrationTests/ViewportCameraAbiTests.cs`（op/版本 pin）
+- `tests/Nova.Editor.IntegrationTests/SceneViewportWiringTests.cs`（当前 op/版本 pin；legacy `EditorAvalonia` 测试已归档移除）
