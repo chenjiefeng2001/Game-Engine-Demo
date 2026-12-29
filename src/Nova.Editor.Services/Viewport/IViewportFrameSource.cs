@@ -30,6 +30,16 @@ public interface IViewportFrameSource
 
     bool TryFetchFrame(out ViewportFrame? frame);
 
+    /// <summary>
+    /// Borrowing variant with an explicit frame-buffer generation lease. Sources
+    /// that return a reusable shared buffer implement this so consumers can
+    /// detect a stale read; the default wraps <see cref="TryFetchFrame"/>.
+    /// </summary>
+    ViewportFrameLease? TryFetchFrameLease()
+        => TryFetchFrame(out var frame) && frame is not null
+            ? frame.AcquireLease()
+            : null;
+
     bool TryFetchFrameAsync(out ViewportFrame? frame, out bool pending)
     {
         pending = false;

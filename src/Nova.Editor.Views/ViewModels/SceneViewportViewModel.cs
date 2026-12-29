@@ -17,7 +17,6 @@ using Avalonia.Platform;
 using Avalonia.Threading;
 using System.Collections.ObjectModel;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
@@ -32,6 +31,8 @@ namespace Nova.Editor.Views.ViewModels;
 public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 {
     private readonly EditorWorkspace _workspace;
+    private readonly ViewportCameraController _cameraController;
+    private readonly ViewportScriptRunner _scriptRunner;
     private readonly EventHandler _onSceneProjectionChanged;
     private readonly EventHandler<SelectionChangedEventArgs> _onSelectionChanged;
     private readonly EventHandler _onDocumentChanged;
@@ -182,6 +183,11 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     public SceneViewportViewModel(EditorWorkspace workspace)
     {
         _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
+        _cameraController = new ViewportCameraController(
+            workspace, () => _activeViewportSlot);
+        _scriptRunner = new ViewportScriptRunner(
+            workspace, SetDelta, AppendScriptLog,
+            () => ResolveActiveSceneNode(), FocusSelected);
         _onSceneProjectionChanged = (_, _) =>
         {
             Raise(nameof(SupportsSceneSelectionMapping));
@@ -2065,68 +2071,20 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     // write full snapshots through the additive no-op ABI exports.
 
     private bool TryReadActiveCamera(out ViewportCameraState camera)
-    {
-        camera = default;
-        if (_workspace.ViewportFrameSource is not { } source)
-            return false;
-        if (_activeViewportSlot <= 1)
-            return source.TryGetCamera(out camera);
-        if (!source.TryGetViewportCameraSnapshot(_activeViewportSlot,
-                out var snapshot))
-        {
-            return false;
-        }
-        camera = SnapshotToCameraState(snapshot);
-        return true;
-    }
+        => _cameraController.TryReadActiveCamera(out camera);
 
     private bool TryWriteActiveCamera(ViewportCameraState camera)
-    {
-        if (_workspace.ViewportFrameSource is not { } source)
-            return false;
-        if (_activeViewportSlot <= 1)
-            return source.TrySetCamera(camera);
-        if (!source.TryGetViewportCameraSnapshot(_activeViewportSlot,
-                out var snapshot))
-        {
-            return false;
-        }
-        return source.TrySetViewportCameraSnapshot(_activeViewportSlot,
-            snapshot with
-            {
-                Projection = camera.Projection,
-                FieldOfView = camera.FieldOfView,
-                OrthographicSize = camera.OrthographicSize,
-                Yaw = camera.Yaw,
-                Pitch = camera.Pitch,
-                Distance = camera.Distance,
-                Roll = camera.Roll,
-            });
-    }
+        => _cameraController.TryWriteActiveCamera(camera);
 
     private bool TryReadActiveCameraSnapshot(out ViewportCameraSnapshot snapshot)
-    {
-        snapshot = default;
-        if (_workspace.ViewportFrameSource is not { } source)
-            return false;
-        return _activeViewportSlot <= 1
-            ? source.TryGetCameraSnapshot(out snapshot)
-            : source.TryGetViewportCameraSnapshot(_activeViewportSlot,
-                out snapshot);
-    }
+        => _cameraController.TryReadActiveCameraSnapshot(out snapshot);
 
     private bool TryWriteActiveCameraSnapshot(ViewportCameraSnapshot snapshot)
-        => _workspace.ViewportFrameSource is { } source &&
-           (_activeViewportSlot <= 1
-               ? source.TrySetCameraSnapshot(snapshot)
-               : source.TrySetViewportCameraSnapshot(_activeViewportSlot,
-                   snapshot));
+        => _cameraController.TryWriteActiveCameraSnapshot(snapshot);
 
     private static ViewportCameraState SnapshotToCameraState(
         ViewportCameraSnapshot snapshot)
-        => new(snapshot.Projection, snapshot.FieldOfView,
-            snapshot.OrthographicSize, snapshot.Yaw, snapshot.Pitch,
-            snapshot.Distance, snapshot.Roll);
+        => ViewportCameraController.SnapshotToCameraState(snapshot);
 
     public float OrthographicSize
     {
@@ -3941,328 +3899,15 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     public bool SupportsEditorScripts => Capabilities.SupportsEditorScripts;
 
     /// <summary>
-    /// Runs a Lua editor script by project-relative asset path: the native
-    /// host records its editor operations in a sandbox, then this method
-    /// applies them to the managed document as one transaction (selection
-    /// changes are editor state; transforms join a single undo entry). A
-    /// script error applies nothing.
+    /// Runs a Lua editor script by project-relative asset path and applies the
+    /// recorded operation list as one managed transaction.
     /// </summary>
     public bool RunEditorScript(string relativePath)
-    {
-        var source = _workspace.ViewportFrameSource;
-        var record = _workspace.AssetCatalog?.FindByRelativePath(relativePath);
-        if (source is null || !source.Capabilities.SupportsEditorScripts ||
-            record is null)
-        {
-            SetDelta(NovaStrings.Get("viewport.script.failed"));
-            return false;
-        }
+        => _scriptRunner.Run(relativePath);
 
-        var active = ResolveActiveSceneNode();
-        var seedName = active?.Name;
-        Vector3? seedPosition = active is null
-            ? null
-            : TransformGizmoMath.WorldTransform(active).Position;
-        if (!source.ExecuteEditorScript(record.FullPath, seedName, seedPosition,
-                BuildScriptSnapshotChunk()))
-        {
-            // Surface the script's own error text when the host recorded one.
-            if (source.TryGetEditorScriptResult(out var errorJson) &&
-                TryReadScriptError(errorJson, out var errorText))
-                SetDelta(errorText);
-            else
-                SetDelta(NovaStrings.Get("viewport.script.failed"));
-            return false;
-        }
-        if (!source.TryGetEditorScriptResult(out var json))
-        {
-            SetDelta(NovaStrings.Get("viewport.script.failed"));
-            return false;
-        }
-        return ApplyEditorScriptResult(json);
-    }
-
-    /// <summary>
-    /// Builds the read-only `editor_snapshot` Lua table (node name -> world
-    /// position) seeded before the script runs, so scripts can branch on
-    /// current scene state without a synchronous query channel. Oversized
-    /// snapshots are dropped (the script then sees no table).
-    /// </summary>
-    private string BuildScriptSnapshotChunk()
-    {
-        var builder = new System.Text.StringBuilder("editor_snapshot = {");
-        foreach (var node in _workspace.Document.Root.Descendants())
-        {
-            var position = TransformGizmoMath.WorldTransform(node).Position;
-            builder.Append('[')
-                .Append(JsonSerializer.Serialize(node.Name))
-                .Append("]={x=")
-                .Append(position.X.ToString("R", CultureInfo.InvariantCulture))
-                .Append(",y=")
-                .Append(position.Y.ToString("R", CultureInfo.InvariantCulture))
-                .Append(",z=")
-                .Append(position.Z.ToString("R", CultureInfo.InvariantCulture))
-                .Append('}');
-            builder.Append(',');
-            if (builder.Length > 60000)
-                return string.Empty;
-        }
-        builder.Append('}');
-        return builder.ToString();
-    }
-
-    private static bool TryReadScriptError(string json, out string error)
-    {
-        error = string.Empty;
-        try
-        {
-            using var parsed = JsonDocument.Parse(json);
-            if (parsed.RootElement.TryGetProperty("error", out var element) &&
-                element.ValueKind == JsonValueKind.String)
-            {
-                error = element.GetString() ?? string.Empty;
-                return error.Length > 0;
-            }
-        }
-        catch (JsonException)
-        {
-            // Fall through with no readable error.
-        }
-        return false;
-    }
-
-    /// <summary>
-    /// Applies a recorded editor-script result. All node references are
-    /// resolved before anything mutates, so an unknown name aborts the whole
-    /// script instead of half-applying it.
-    /// </summary>
+    /// <summary>Applies a recorded editor-script JSON result transactionally.</summary>
     public bool ApplyEditorScriptResult(string json)
-    {
-        var document = _workspace.Document;
-        try
-        {
-            using var parsed = JsonDocument.Parse(json);
-            var root = parsed.RootElement;
-            if (!root.TryGetProperty("ok", out var ok) || !ok.GetBoolean() ||
-                !root.TryGetProperty("ops", out var ops) ||
-                ops.ValueKind != JsonValueKind.Array)
-            {
-                SetDelta(NovaStrings.Get("viewport.script.failed"));
-                return false;
-            }
-
-            static string? OpKind(JsonElement op) =>
-                op.TryGetProperty("op", out var kindElement) &&
-                kindElement.ValueKind == JsonValueKind.String
-                    ? kindElement.GetString()
-                    : null;
-
-            static string? OpName(JsonElement op) =>
-                op.TryGetProperty("name", out var nameElement) &&
-                nameElement.ValueKind == JsonValueKind.String
-                    ? nameElement.GetString()
-                    : null;
-
-            bool FailScript()
-            {
-                SetDelta(NovaStrings.Get("viewport.script.failed"));
-                return false;
-            }
-
-            // Pass 1: validate every op against a simulated name set (creates
-            // add, deletes remove) so an unknown target aborts the whole
-            // script before anything mutates.
-            var knownNames = new HashSet<string>(
-                document.Root.Descendants().Select(node => node.Name),
-                StringComparer.Ordinal);
-            foreach (var op in ops.EnumerateArray())
-            {
-                switch (OpKind(op))
-                {
-                    case "select":
-                    case "setPosition":
-                        if (OpName(op) is not { } target ||
-                            !knownNames.Contains(target))
-                            return FailScript();
-                        break;
-                    case "createEntity":
-                        if (OpName(op) is not { Length: > 0 } created ||
-                            !knownNames.Add(created))
-                            return FailScript();
-                        break;
-                    case "deleteEntity":
-                        if (OpName(op) is not { } deleted ||
-                            !knownNames.Remove(deleted))
-                            return FailScript();
-                        break;
-                    case "moveSelected":
-                    case "frameSelected":
-                    case "log":
-                        break;
-                    default:
-                        return FailScript();
-                }
-            }
-
-            // Pass 2: apply in order. Structural ops execute immediately so
-            // later ops can reference created nodes; transforms join one
-            // composite undo entry at the end.
-            SceneNode? FindByName(string name) =>
-                document.Root.Descendants().FirstOrDefault(
-                    node => string.Equals(node.Name, name,
-                        StringComparison.Ordinal));
-
-            var createdNodes = new Dictionary<string, SceneNode>(
-                StringComparer.Ordinal);
-            SceneNode? Resolve(string name) =>
-                createdNodes.TryGetValue(name, out var createdNode)
-                    ? createdNode
-                    : FindByName(name);
-
-            var commands = new List<IUndoableCommand>();
-            var selections = new List<SceneNode>();
-            var frameSelected = false;
-            string? lastLog = null;
-            var applied = 0;
-            foreach (var op in ops.EnumerateArray())
-            {
-                switch (OpKind(op))
-                {
-                    case "select":
-                        selections.Add(Resolve(OpName(op)!)!);
-                        applied++;
-                        break;
-                    case "createEntity":
-                        {
-                            var name = OpName(op)!;
-                            var node = SceneNodeSchema.CreateNode(
-                                new UiId("entity." + Guid.NewGuid().ToString("N")),
-                                name, "Entity");
-                            _workspace.History.Execute(new AddNodeCommand(
-                                document, document.Root, node));
-                            createdNodes[name] = node;
-                            applied++;
-                            break;
-                        }
-                    case "deleteEntity":
-                        {
-                            var node = Resolve(OpName(op)!)!;
-                            createdNodes.Remove(node.Name);
-                            _workspace.DeleteNode(node.Id);
-                            applied++;
-                            break;
-                        }
-                    case "setPosition":
-                        {
-                            var node = Resolve(OpName(op)!)!;
-                            AddPositionCommands(node,
-                                op.GetProperty("x").GetDouble(),
-                                op.GetProperty("y").GetDouble(),
-                                op.GetProperty("z").GetDouble(), commands);
-                            applied++;
-                            break;
-                        }
-                    case "moveSelected":
-                        {
-                            var delta = new Vector3(
-                                (float)op.GetProperty("dx").GetDouble(),
-                                (float)op.GetProperty("dy").GetDouble(),
-                                (float)op.GetProperty("dz").GetDouble());
-                            foreach (var id in _workspace.Selection.SelectedIds)
-                            {
-                                var node = document.Find(id);
-                                if (node is null ||
-                                    ReferenceEquals(node, document.Root))
-                                    continue;
-                                AddTransformCommands(node,
-                                    TransformGizmoMath.TranslateWorld(node, delta),
-                                    commands);
-                            }
-                            applied++;
-                            break;
-                        }
-                    case "frameSelected":
-                        frameSelected = true;
-                        applied++;
-                        break;
-                    case "log":
-                        lastLog = op.TryGetProperty("message", out var message)
-                            ? message.GetString()
-                            : null;
-                        if (lastLog is not null)
-                        {
-                            _workspace.Log.Info(lastLog);
-                            AppendScriptLog(lastLog);
-                        }
-                        break;
-                    default:
-                        return FailScript();
-                }
-            }
-
-            if (selections.Count > 0)
-            {
-                _workspace.Selection.SetSelection(
-                    selections.Select(node => node.Id),
-                    selections[^1].Id);
-            }
-            if (commands.Count > 0)
-            {
-                _workspace.History.Execute(new CompositeCommand(
-                    "Editor Script", document.ContextId, commands));
-            }
-            if (frameSelected)
-                FocusSelected();
-
-            var text = NovaStrings.Format("viewport.script.applied", applied);
-            SetDelta(lastLog is null ? text : text + " · " + lastLog);
-            return true;
-        }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException
-                                       or FormatException or OverflowException)
-        {
-            SetDelta(NovaStrings.Get("viewport.script.failed"));
-            return false;
-        }
-    }
-
-    private void AddPositionCommands(SceneNode node, double x, double y,
-        double z, List<IUndoableCommand> commands)
-    {
-        AddPositionCommand(node, "position.x", x, commands);
-        AddPositionCommand(node, "position.y", y, commands);
-        AddPositionCommand(node, "position.z", z, commands);
-    }
-
-    private void AddPositionCommand(SceneNode node, string key, double value,
-        List<IUndoableCommand> commands)
-    {
-        if (!node.HasProperty(key) ||
-            Math.Abs((double)(node.GetProperty(key) ?? 0d) - value) < 1e-9)
-            return;
-        commands.Add(new EditPropertyCommand(
-            _workspace.Document, node, key, value));
-    }
-
-    private void AddTransformCommands(SceneNode node,
-        TransformSnapshot end, List<IUndoableCommand> commands)
-    {
-        var start = TransformGizmoMath.ReadTransform(node);
-        string[] keys =
-        [
-            "position.x", "position.y", "position.z",
-            "rotation.x", "rotation.y", "rotation.z",
-            "scale.x", "scale.y", "scale.z",
-        ];
-        for (var index = 0; index < keys.Length; index++)
-        {
-            if (!start.HasProperty(index) || !end.HasProperty(index)) continue;
-            var finish = end[index];
-            if (Math.Abs(start[index] - finish) < 1e-9) continue;
-            commands.Add(new EditPropertyCommand(
-                _workspace.Document, node, keys[index], finish));
-        }
-    }
+        => _scriptRunner.ApplyResult(json);
 
     /// <summary>
     /// Renders the preview sphere for a committed Material asset through the

@@ -10,6 +10,17 @@ using Nova.UI.Core.Viewport;
 
 namespace Nova.UI.Avalonia.Viewport;
 
+/// <summary>Explicit lifecycle state of the shared-texture compositor path.</summary>
+public enum SharedTexturePresenterState
+{
+    Created,
+    Importing,
+    Active,
+    Retiring,
+    Disposed,
+    Failed,
+}
+
 /// <summary>
 /// Imports the native D3D11 keyed-mutex presentation texture into Avalonia's
 /// compositor. The import is deliberately capability-driven: the compositor
@@ -21,11 +32,13 @@ namespace Nova.UI.Avalonia.Viewport;
 /// release key 0 for each new frame. Only a frame id that advanced is submitted,
 /// so a stale poll can never block the render thread on the keyed mutex.
 /// </summary>
-public sealed class SharedTexturePresenter : IDisposable
+public sealed class SharedTexturePresenter : IDisposable, IAsyncDisposable
 {
     private const string SharedHandleType =
         KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureGlobalSharedHandle;
 
+    private readonly object _gate = new();
+    private readonly List<Task> _retiringTasks = [];
     private Control? _host;
     private ICompositionGpuInterop? _interop;
     private CompositionDrawingSurface? _surface;
@@ -34,19 +47,48 @@ public sealed class SharedTexturePresenter : IDisposable
     private uint _importedGeneration;
     private ulong _importedHandle;
     private ulong _lastPresentedFrameId;
-    private bool _initializing;
-    private bool _disposed;
-    private volatile bool _failed;
+    private int _stateValue;
     private int _updateInFlight;
+    private long _compositionGeneration;
+    private Task? _initializeTask;
+    private Task? _updateTask;
     private string? _failureReason;
+    private string? _lastDiagnostic;
+
+    public SharedTexturePresenterState State
+        => (SharedTexturePresenterState)Volatile.Read(ref _stateValue);
+
+    /// <summary>Timeout applied while <see cref="DisposeAsync"/> drains GPU work.</summary>
+    public TimeSpan DisposeTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>Optional diagnostic sink (for tests and host logging).</summary>
+    public Action<string>? DiagnosticLog { get; set; }
+
+    public string? LastDiagnostic => Volatile.Read(ref _lastDiagnostic);
 
     public bool IsReady
-        => !_disposed && !_failed && _interop is not null && _surface is not null
-           && _visual is not null;
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return State == SharedTexturePresenterState.Active &&
+                       _interop is not null && _surface is not null &&
+                       _visual is not null;
+            }
+        }
+    }
 
-    public bool IsFailed => _failed;
+    public bool IsFailed => State == SharedTexturePresenterState.Failed;
 
-    public string? FailureReason => _failureReason;
+    public string? FailureReason
+    {
+        get
+        {
+            lock (_gate)
+                return _failureReason;
+        }
+    }
 
     public ulong DisplayedFrameId => _lastPresentedFrameId;
 
@@ -84,47 +126,53 @@ public sealed class SharedTexturePresenter : IDisposable
     public bool TryStart(Control host)
     {
         ArgumentNullException.ThrowIfNull(host);
-        if (_disposed || _failed || IsReady || _initializing)
-            return false;
         if (!Dispatcher.UIThread.CheckAccess())
             return false;
         if (host.GetVisualRoot() is null)
             return false;
 
-        _host = host;
-        _initializing = true;
-        _ = InitializeAsync(host);
+        lock (_gate)
+        {
+            if (State != SharedTexturePresenterState.Created)
+                return false;
+            _host = host;
+            var generation = ++_compositionGeneration;
+            TransitionTo(SharedTexturePresenterState.Importing);
+            var task = InitializeAsync(host, generation);
+            _initializeTask = task;
+            ObserveFaults(task);
+        }
         return true;
     }
 
-    private async Task InitializeAsync(Control host)
+    private void TransitionTo(SharedTexturePresenterState state)
+        => Volatile.Write(ref _stateValue, (int)state);
+
+    private async Task InitializeAsync(Control host, long generation)
     {
         try
         {
             var element = ElementComposition.GetElementVisual(host);
             if (element is null)
             {
-                _failureReason = "host has no composition visual";
-                _failed = true;
+                FailIfCurrent(generation, "host has no composition visual");
                 return;
             }
 
             var compositor = element.Compositor;
             var interop = await compositor.TryGetCompositionGpuInterop();
-            if (_disposed)
+            if (!IsCurrentGeneration(generation))
                 return;
 
             if (interop is null)
             {
-                _failureReason = "compositor has no GPU interop";
-                _failed = true;
+                FailIfCurrent(generation, "compositor has no GPU interop");
                 return;
             }
 
             if (interop.IsLost)
             {
-                _failureReason = "GPU interop device is lost";
-                _failed = true;
+                FailIfCurrent(generation, "GPU interop device is lost");
                 return;
             }
 
@@ -132,8 +180,8 @@ public sealed class SharedTexturePresenter : IDisposable
                     interop.SupportedImageHandleTypes,
                     interop.GetSynchronizationCapabilities(SharedHandleType)))
             {
-                _failureReason = "compositor cannot import keyed-mutex D3D11 textures";
-                _failed = true;
+                FailIfCurrent(generation,
+                    "compositor cannot import keyed-mutex D3D11 textures");
                 return;
             }
 
@@ -144,20 +192,78 @@ public sealed class SharedTexturePresenter : IDisposable
                 Math.Max(1d, host.Bounds.Width),
                 Math.Max(1d, host.Bounds.Height));
 
-            _interop = interop;
-            _surface = surface;
-            _visual = visual;
+            var committed = false;
+            lock (_gate)
+            {
+                if (IsCurrentGenerationLocked(generation) &&
+                    State == SharedTexturePresenterState.Importing)
+                {
+                    _interop = interop;
+                    _surface = surface;
+                    _visual = visual;
+                    _failureReason = null;
+                    TransitionTo(SharedTexturePresenterState.Active);
+                    committed = true;
+                }
+            }
+            if (!committed)
+            {
+                surface.Dispose();
+                return;
+            }
             ElementComposition.SetElementChildVisual(host, visual);
         }
         catch (Exception ex)
         {
-            _failureReason = ex.GetType().Name;
-            _failed = true;
+            FailIfCurrent(generation, ex.GetType().Name);
         }
-        finally
+    }
+
+    private bool IsCurrentGeneration(long generation)
+    {
+        lock (_gate)
+            return IsCurrentGenerationLocked(generation);
+    }
+
+    private bool IsCurrentGenerationLocked(long generation)
+        => _compositionGeneration == generation &&
+           State is not (SharedTexturePresenterState.Retiring or
+               SharedTexturePresenterState.Disposed or
+               SharedTexturePresenterState.Failed);
+
+    private void FailIfCurrent(long generation, string reason)
+    {
+        var apply = false;
+        lock (_gate)
         {
-            _initializing = false;
+            if (IsCurrentGenerationLocked(generation) &&
+                State != SharedTexturePresenterState.Failed)
+            {
+                _failureReason = reason;
+                TransitionTo(SharedTexturePresenterState.Failed);
+                apply = true;
+            }
         }
+        if (apply)
+            ReportDiagnostic("shared texture failed: " + reason);
+    }
+
+    private void Fail(string reason)
+    {
+        var apply = false;
+        lock (_gate)
+        {
+            if (State is SharedTexturePresenterState.Created
+                or SharedTexturePresenterState.Importing
+                or SharedTexturePresenterState.Active)
+            {
+                _failureReason = reason;
+                TransitionTo(SharedTexturePresenterState.Failed);
+                apply = true;
+            }
+        }
+        if (apply)
+            ReportDiagnostic("shared texture failed: " + reason);
     }
 
     /// <summary>
@@ -170,7 +276,7 @@ public sealed class SharedTexturePresenter : IDisposable
         PresentationSharedTextureSnapshot snapshot,
         double renderScaling)
     {
-        if (_disposed || _failed || !IsReady)
+        if (State != SharedTexturePresenterState.Active || !IsReady)
             return false;
         if (!IsUsableSnapshot(snapshot))
             return false;
@@ -200,7 +306,8 @@ public sealed class SharedTexturePresenter : IDisposable
             {
                 var previous = _image;
                 _image = null;
-                DisposeImported(previous);
+                if (previous is not null)
+                    StartDisposeImported(previous);
 
                 _image = _interop!.ImportImage(
                     new SharedHandle((nint)(long)snapshot.Handle),
@@ -224,6 +331,8 @@ public sealed class SharedTexturePresenter : IDisposable
             Interlocked.Exchange(ref _updateInFlight, 1);
             _lastPresentedFrameId = snapshot.FrameId;
             var task = _surface!.UpdateWithKeyedMutexAsync(_image!, 1u, 0u);
+            lock (_gate)
+                _updateTask = task;
             task.ContinueWith(
                 ObserveUpdate,
                 CancellationToken.None,
@@ -234,8 +343,7 @@ public sealed class SharedTexturePresenter : IDisposable
         catch (Exception ex)
         {
             Interlocked.Exchange(ref _updateInFlight, 0);
-            _failureReason = ex.GetType().Name;
-            _failed = true;
+            Fail(ex.GetType().Name);
             return false;
         }
     }
@@ -243,27 +351,143 @@ public sealed class SharedTexturePresenter : IDisposable
     private void ObserveUpdate(Task task)
     {
         Interlocked.Exchange(ref _updateInFlight, 0);
+        lock (_gate)
+        {
+            if (ReferenceEquals(_updateTask, task))
+                _updateTask = null;
+        }
         if (task.IsCompletedSuccessfully)
             return;
 
-        _failureReason = task.Exception?.GetBaseException().GetType().Name
+        var reason = task.Exception?.GetBaseException().GetType().Name
             ?? "composition update was canceled";
-        _failed = true;
         _ = task.Exception;
+        if (State is SharedTexturePresenterState.Retiring
+            or SharedTexturePresenterState.Disposed)
+        {
+            ReportDiagnostic("shared texture update faulted during retire: " + reason);
+            return;
+        }
+        Fail(reason);
     }
 
     public void Dispose()
     {
-        if (_disposed)
-            return;
-        if (!Dispatcher.UIThread.CheckAccess())
+        var task = DisposeAsync().AsTask();
+        if (task.IsFaulted)
+            _ = task.Exception;
+        else if (!task.IsCompleted)
+            ObserveFaults(task);
+    }
+
+    public ValueTask DisposeAsync() => new(DisposeAsyncCore());
+
+    private async Task DisposeAsyncCore()
+    {
+        Task? initializeTask;
+        Task? updateTask;
+        Task[] retiring;
+        lock (_gate)
         {
-            Dispatcher.UIThread.Post(Dispose);
-            return;
+            if (State == SharedTexturePresenterState.Disposed)
+                return;
+            if (State != SharedTexturePresenterState.Retiring)
+            {
+                _compositionGeneration++;
+                TransitionTo(SharedTexturePresenterState.Retiring);
+            }
+            initializeTask = _initializeTask;
+            updateTask = _updateTask;
+            retiring = _retiringTasks.ToArray();
         }
 
-        _disposed = true;
-        FreeComposition();
+        var pending = new List<Task>();
+        if (initializeTask is not null)
+            pending.Add(initializeTask);
+        if (updateTask is not null)
+            pending.Add(updateTask);
+        pending.AddRange(retiring);
+        if (pending.Count > 0)
+            await WaitWithTimeoutAsync(pending, "pending GPU work").ConfigureAwait(false);
+
+        if (HasCompositionResources() && !Dispatcher.UIThread.CheckAccess())
+            await InvokeOnUiThreadAsync(FinishDisposeOnUiAsync).ConfigureAwait(false);
+        else
+            await FinishDisposeOnUiAsync().ConfigureAwait(false);
+    }
+
+    private bool HasCompositionResources()
+    {
+        lock (_gate)
+            return _host is not null || _visual is not null ||
+                   _image is not null || _surface is not null;
+    }
+
+    private static async Task InvokeOnUiThreadAsync(Func<Task> action)
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            await action().ConfigureAwait(false);
+            return;
+        }
+        var completion = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        Dispatcher.UIThread.Post(async () =>
+        {
+            try
+            {
+                await action();
+                completion.TrySetResult();
+            }
+            catch (Exception ex)
+            {
+                completion.TrySetException(ex);
+            }
+        });
+        await completion.Task.ConfigureAwait(false);
+    }
+
+    private async Task FinishDisposeOnUiAsync()
+    {
+        var detached = DetachComposition();
+        DetachVisual(detached.Host, detached.Visual);
+        var pending = new List<Task>();
+        if (detached.Image is not null)
+        {
+            var imageTask = StartDisposeImported(detached.Image);
+            if (imageTask is not null)
+                pending.Add(imageTask);
+        }
+        try
+        {
+            detached.Surface?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            ReportDiagnostic("shared texture surface dispose failed: " +
+                ex.GetType().Name);
+        }
+
+        lock (_gate)
+        {
+            foreach (var task in _retiringTasks)
+            {
+                if (!pending.Contains(task))
+                    pending.Add(task);
+            }
+            _retiringTasks.Clear();
+        }
+        if (pending.Count > 0)
+            await WaitWithTimeoutAsync(pending, "imported texture disposal")
+                .ConfigureAwait(false);
+
+        lock (_gate)
+        {
+            _initializeTask = null;
+            _updateTask = null;
+            _compositionGeneration++;
+            TransitionTo(SharedTexturePresenterState.Disposed);
+        }
     }
 
     /// <summary>
@@ -274,52 +498,163 @@ public sealed class SharedTexturePresenter : IDisposable
     /// </summary>
     public void Reset()
     {
-        if (_disposed)
-            return;
         if (!Dispatcher.UIThread.CheckAccess())
         {
             Dispatcher.UIThread.Post(Reset);
             return;
         }
+        lock (_gate)
+        {
+            if (State is SharedTexturePresenterState.Disposed
+                or SharedTexturePresenterState.Retiring)
+                return;
+            _compositionGeneration++;
+            TransitionTo(SharedTexturePresenterState.Retiring);
+        }
 
-        FreeComposition();
-        _failed = false;
-        _failureReason = null;
-    }
-
-    private void FreeComposition()
-    {
-        var host = _host;
-        var visual = _visual;
-        _visual = null;
-        if (host is not null && visual is not null)
-            ElementComposition.SetElementChildVisual(host, null);
-
-        var image = _image;
-        _image = null;
-        DisposeImported(image);
-
-        _surface?.Dispose();
-        _surface = null;
-        _interop = null;
-        _host = null;
-        _importedGeneration = 0;
-        _importedHandle = 0;
-        _lastPresentedFrameId = 0;
-    }
-
-    private void DisposeImported(ICompositionImportedGpuImage? image)
-    {
-        if (image is null)
-            return;
+        var detached = DetachComposition();
+        DetachVisual(detached.Host, detached.Visual);
+        if (detached.Image is not null)
+            StartDisposeImported(detached.Image);
         try
         {
-            _ = image.DisposeAsync().AsTask();
+            detached.Surface?.Dispose();
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // A lost device or a detached compositor is already terminal for
-            // this import; the PBO path remains the honest fallback.
+            ReportDiagnostic("shared texture surface dispose failed: " +
+                ex.GetType().Name);
+        }
+
+        lock (_gate)
+        {
+            _initializeTask = null;
+            _updateTask = null;
+            _failureReason = null;
+            TransitionTo(SharedTexturePresenterState.Created);
+        }
+    }
+
+    private (Control? Host, CompositionSurfaceVisual? Visual,
+        ICompositionImportedGpuImage? Image,
+        CompositionDrawingSurface? Surface) DetachComposition()
+    {
+        lock (_gate)
+        {
+            var result = (_host, _visual, _image, _surface);
+            _visual = null;
+            _image = null;
+            _surface = null;
+            _interop = null;
+            _host = null;
+            _importedGeneration = 0;
+            _importedHandle = 0;
+            _lastPresentedFrameId = 0;
+            return result;
+        }
+    }
+
+    private static void DetachVisual(
+        Control? host, CompositionSurfaceVisual? visual)
+    {
+        if (host is not null && visual is not null)
+            ElementComposition.SetElementChildVisual(host, null);
+    }
+
+    private Task? StartDisposeImported(ICompositionImportedGpuImage? image)
+    {
+        if (image is null)
+            return null;
+        Task disposeTask;
+        try
+        {
+            disposeTask = image.DisposeAsync().AsTask();
+        }
+        catch (Exception ex)
+        {
+            ReportDiagnostic("shared texture import dispose failed: " +
+                ex.GetType().Name);
+            return null;
+        }
+        lock (_gate)
+            _retiringTasks.Add(disposeTask);
+        ObserveFaults(disposeTask);
+        _ = disposeTask.ContinueWith(
+            completed =>
+            {
+                lock (_gate)
+                    _retiringTasks.Remove(completed);
+                if (completed.IsFaulted)
+                {
+                    ReportDiagnostic("shared texture import dispose faulted: " +
+                        (completed.Exception?.GetBaseException().GetType().Name
+                         ?? "unknown"));
+                }
+                else if (completed.IsCanceled)
+                {
+                    ReportDiagnostic("shared texture import dispose was canceled");
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        return disposeTask;
+    }
+
+    private async Task WaitWithTimeoutAsync(
+        IReadOnlyList<Task> tasks, string description)
+    {
+        if (tasks.Count == 0)
+            return;
+        var all = Task.WhenAll(tasks);
+        ObserveFaults(all);
+        if (!all.IsCompleted)
+        {
+            var timeout = DisposeTimeout > TimeSpan.Zero
+                ? DisposeTimeout
+                : TimeSpan.FromSeconds(5);
+            var delay = Task.Delay(timeout);
+            var completed = await Task.WhenAny(all, delay).ConfigureAwait(false);
+            if (completed != all)
+            {
+                ReportDiagnostic(
+                    $"shared texture dispose timed out after {timeout.TotalMilliseconds:0}ms waiting for {description}");
+                return;
+            }
+        }
+        try
+        {
+            await all.ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            ReportDiagnostic($"shared texture {description} faulted: " +
+                ex.GetBaseException().GetType().Name);
+        }
+    }
+
+    private static void ObserveFaults(Task? task)
+    {
+        if (task is null)
+            return;
+        _ = task.ContinueWith(
+            static completed => _ = completed.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted |
+                TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private void ReportDiagnostic(string message)
+    {
+        Volatile.Write(ref _lastDiagnostic, message);
+        try
+        {
+            DiagnosticLog?.Invoke(message);
+        }
+        catch
+        {
+            // Diagnostics must never break the render path.
         }
     }
 

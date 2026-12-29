@@ -108,7 +108,7 @@ public sealed class AssetBrowserViewModel : ObservableObject
                     _runScriptHandler(card.RelativePath);
             },
             () => _runScriptHandler is not null
-                  && _selectedCard?.Record.Kind == AssetKind.Script);
+                  && _selectedCard?.Record?.Kind == AssetKind.Script);
         CopySelectedPathCommand = new RelayCommand(
             () =>
             {
@@ -1311,7 +1311,7 @@ public sealed class AssetBrowserViewModel : ObservableObject
         return Path.GetExtension(path).ToLowerInvariant() switch
         {
             ".png" or ".jpg" or ".jpeg" or ".bmp" or ".tga" or ".gif" => NovaIconKind.Image,
-            ".lua" or ".cs" or ".py" or ".js" => NovaIconKind.Script,
+            ".lua" or ".cs" or ".py" or ".js" or ".wasm" => NovaIconKind.Script,
             ".wav" or ".ogg" or ".mp3" or ".flac" => NovaIconKind.Audio,
             ".scene" => NovaIconKind.Scene,
             ".prefab" => NovaIconKind.Entity,

@@ -216,6 +216,32 @@ public static class ViewportPaneLayout
     private static double ValidScale(double dpiScale)
         => double.IsFinite(dpiScale) && dpiScale > 0d ? dpiScale : 1d;
 
+    /// <summary>
+    /// Splitter hit test in DIPs. Columns only own the vertical splitter
+    /// (axis 1, moves X), rows only the horizontal one (axis 2, moves Y);
+    /// quad prefers the nearer splitter within tolerance. Returns 0 on a miss.
+    /// </summary>
+    public static int HitTestSplitterDip(double x, double y,
+        double width, double height, double dpiScale, int layout,
+        double splitX, double splitY, double tolerance = 6d)
+    {
+        if (width <= 0d || height <= 0d || !double.IsFinite(tolerance) ||
+            tolerance < 0d)
+            return 0;
+        var scale = ValidScale(dpiScale);
+        var dx = Math.Abs(x - SplitDip(width, scale, splitX));
+        var dy = Math.Abs(y - SplitDip(height, scale, splitY));
+        if (layout == LayoutColumns)
+            return dx <= tolerance ? 1 : 0;
+        if (layout == LayoutRows)
+            return dy <= tolerance ? 2 : 0;
+        if (layout != LayoutQuad)
+            return 0;
+        if (dx <= tolerance && dx <= dy)
+            return 1;
+        return dy <= tolerance ? 2 : 0;
+    }
+
     /// <summary>Top-left-origin rectangle of one slot in <paramref name="width"/>
     /// x <paramref name="height"/> space.</summary>
     public static void PaneRect(int slot, double width, double height,

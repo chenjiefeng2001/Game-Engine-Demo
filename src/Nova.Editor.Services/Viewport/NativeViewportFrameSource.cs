@@ -89,6 +89,11 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
         return _session.TryFetchFrame(out frame);
     }
 
+    public ViewportFrameLease? TryFetchFrameLease()
+        => !_disposed && _session.TryFetchFrameLease(out var lease)
+            ? lease
+            : null;
+
     public bool TryFetchFrameAsync(out ViewportFrame? frame, out bool pending)
     {
         if (_disposed)

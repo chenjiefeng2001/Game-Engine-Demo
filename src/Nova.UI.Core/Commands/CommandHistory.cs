@@ -31,10 +31,36 @@ public sealed class CommandHistory : ICommandHistory
 
     // Query-side parity with Execute/Undo/Redo: callers must not see availability
     // that the authoring gate or session context would immediately reject.
-    public bool CanUndo => AuthoringAllowed && _undo.Any(c => c.CanUndo() && ContextMatches(c));
-    public bool CanRedo => AuthoringAllowed && _redo.Any(c => c.CanExecute() && ContextMatches(c));
+    public bool CanUndo => AuthoringAllowed && _undo.Any(c => SafeCanUndo(c) && ContextMatches(c));
+    public bool CanRedo => AuthoringAllowed && _redo.Any(c => SafeCanExecute(c) && ContextMatches(c));
 
-    private bool AuthoringAllowed => _authoringGate?.Invoke() ?? true;
+    private bool AuthoringAllowed
+    {
+        get
+        {
+            try
+            {
+                return _authoringGate?.Invoke() ?? true;
+            }
+            catch
+            {
+                // A broken gate must fail closed, never make history look usable.
+                return false;
+            }
+        }
+    }
+
+    private static bool SafeCanUndo(IUndoableCommand command)
+    {
+        try { return command.CanUndo(); }
+        catch { return false; }
+    }
+
+    private static bool SafeCanExecute(IUndoableCommand command)
+    {
+        try { return command.CanExecute(); }
+        catch { return false; }
+    }
 
     private bool ContextMatches(IUndoableCommand command)
         => command.ContextId == Guid.Empty
@@ -68,7 +94,7 @@ public sealed class CommandHistory : ICommandHistory
                     StringComparison.Ordinal))
                 break;
             EnsureContext(top);
-            if (!top.CanUndo())
+            if (!SafeCanUndo(top))
             {
                 _undo.RemoveAt(_undo.Count - 1);
                 RaiseChanged();
@@ -108,7 +134,7 @@ public sealed class CommandHistory : ICommandHistory
         {
             var command = _undo[^1];
             EnsureContext(command);
-            if (!command.CanUndo())
+            if (!SafeCanUndo(command))
             {
                 // A stale top entry must not make every earlier command
                 // unreachable. Discard it and continue to the next undoable one.
@@ -137,7 +163,7 @@ public sealed class CommandHistory : ICommandHistory
         {
             var command = _redo[^1];
             EnsureContext(command);
-            if (!command.CanExecute())
+            if (!SafeCanExecute(command))
             {
                 _redo.RemoveAt(_redo.Count - 1);
                 pruned = true;
@@ -174,7 +200,7 @@ public sealed class CommandHistory : ICommandHistory
 
     private void EnsureAuthoringAllowed()
     {
-        if (_authoringGate is not null && !_authoringGate())
+        if (!AuthoringAllowed)
             throw new InvalidOperationException("authoring is locked");
     }
 

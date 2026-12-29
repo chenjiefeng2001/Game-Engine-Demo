@@ -39,7 +39,8 @@ public sealed class PrefabReferenceConsumer : IAssetReferenceConsumer
         => kind is AssetKind.Image
             or AssetKind.Mesh
             or AssetKind.Material
-            or AssetKind.Script;
+            or AssetKind.Script
+            or AssetKind.Wasm;
 
     public AssetReferenceRewriteResult Rewrite(
         string oldRelativePath,

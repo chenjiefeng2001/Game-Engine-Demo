@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Threading;
 using Nova.Editor.Services;
+using Nova.Editor.Services.Plugins;
 using Nova.Editor.Views;
 using Nova.Editor.Views.ViewModels;
 
@@ -30,6 +31,8 @@ public sealed class MainWindow : Window
 
         _viewModel = new EditorShellViewModel(workspace, ShowUnsavedSceneDialogAsync);
         _shell = new EditorShellView(_viewModel);
+        _shell.PluginsRequested += OnPluginsRequested;
+        _shell.AgentTraceRequested += OnAgentTraceRequested;
         Content = _shell;
 
         workspace.LayoutChanged += OnLayoutChanged;
@@ -48,6 +51,73 @@ public sealed class MainWindow : Window
 
         if (Dispatcher.UIThread.CheckAccess()) Apply();
         else Dispatcher.UIThread.Post(Apply);
+    }
+
+    private void OnPluginsRequested()
+    {
+        var assetRoot = _workspace.AssetRootPath;
+        string pluginsRoot;
+        if (!string.IsNullOrWhiteSpace(assetRoot))
+        {
+            try
+            {
+                var fullAssets = Path.GetFullPath(assetRoot)
+                    .TrimEnd(Path.DirectorySeparatorChar,
+                        Path.AltDirectorySeparatorChar);
+                var projectRoot = Path.GetDirectoryName(fullAssets)
+                    ?? Directory.GetCurrentDirectory();
+                pluginsRoot = Path.Combine(projectRoot, "plugins");
+            }
+            catch (Exception ex) when (ex is ArgumentException
+                                           or NotSupportedException
+                                           or PathTooLongException)
+            {
+                pluginsRoot = Path.Combine(
+                    Directory.GetCurrentDirectory(), "plugins");
+            }
+        }
+        else
+        {
+            pluginsRoot = Path.Combine(
+                Directory.GetCurrentDirectory(), "plugins");
+        }
+        var window = new PluginsWindow(pluginsRoot);
+        _ = window.ShowDialog(this);
+    }
+
+    private void OnAgentTraceRequested()
+    {
+        var tracePath = DefaultAgentTracePath(_workspace.AssetRootPath);
+        var window = new AgentTraceWindow(
+            tracePath, () => _workspace.CoPilot.RollbackTrailingAgentCommands());
+        _ = window.ShowDialog(this);
+    }
+
+    private static string DefaultAgentTracePath(string? assetRoot)
+    {
+        string projectRoot;
+        if (!string.IsNullOrWhiteSpace(assetRoot))
+        {
+            try
+            {
+                var fullAssets = Path.GetFullPath(assetRoot)
+                    .TrimEnd(Path.DirectorySeparatorChar,
+                        Path.AltDirectorySeparatorChar);
+                projectRoot = Path.GetDirectoryName(fullAssets)
+                    ?? Directory.GetCurrentDirectory();
+            }
+            catch (Exception exception) when (exception is ArgumentException
+                                                   or NotSupportedException
+                                                   or PathTooLongException)
+            {
+                projectRoot = Directory.GetCurrentDirectory();
+            }
+        }
+        else
+        {
+            projectRoot = Directory.GetCurrentDirectory();
+        }
+        return Path.Combine(projectRoot, "logs", "agent-trace.jsonl");
     }
 
     private async Task<UnsavedSceneDecision> ShowUnsavedSceneDialogAsync()
@@ -122,6 +192,10 @@ public sealed class MainWindow : Window
             return;
 
         _closeConfirmed = true;
+        _shell.PluginsRequested -= OnPluginsRequested;
+        _shell.AgentTraceRequested -= OnAgentTraceRequested;
+        _workspace.LayoutChanged -= OnLayoutChanged;
+        Closing -= OnClosing;
         Close();
     }
 }

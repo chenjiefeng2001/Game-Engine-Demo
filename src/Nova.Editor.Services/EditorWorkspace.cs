@@ -106,7 +106,7 @@ public sealed class SessionChangedEventArgs : EventArgs
 /// current session is invalidated. A failed load therefore leaves the previous
 /// model, history, selection and draft context untouched.
 /// </summary>
-public sealed class EditorWorkspace
+public sealed class EditorWorkspace : IDisposable
 {
     /// <summary>Stable message for inspector writes aimed at a replaced model.</summary>
     private static readonly string StaleEditMessage =
@@ -120,6 +120,7 @@ public sealed class EditorWorkspace
     // Detached subtree snapshots survive scene switches and structural edits;
     // paste re-clones them so one copy can be pasted repeatedly.
     private readonly List<SceneNode> _nodeClipboard = [];
+    private bool _disposed;
     private bool _applyingLayout;
     private IDockPersistenceSource? _dockPersistence;
     private string? _lastSavedContent;
@@ -186,7 +187,7 @@ public sealed class EditorWorkspace
                 AssetDragDrop = HasAssetRoot,
             });
 
-        Selection.Changed += (_, _) => PublishSelection();
+        Selection.Changed += OnSelectionChanged;
         Document.Changed += OnDocumentChanged;
         History.Executed += OnHistoryExecuted;
         History.Undone += OnHistoryUndone;
@@ -1094,7 +1095,7 @@ public sealed class EditorWorkspace
     {
         ArgumentNullException.ThrowIfNull(state);
         var normalized = LayoutValidator.Normalize(_layout with { Console = state });
-        if (SameConsoleState(_layout.Console, normalized.Console))
+        if (WorkspaceLayoutComparison.SameConsoleState(_layout.Console, normalized.Console))
             return;
 
         _layout = normalized;
@@ -1110,7 +1111,7 @@ public sealed class EditorWorkspace
     {
         ArgumentNullException.ThrowIfNull(state);
         var normalized = LayoutValidator.Normalize(_layout with { AssetBrowser = state });
-        if (SameAssetBrowserState(_layout.AssetBrowser, normalized.AssetBrowser))
+        if (WorkspaceLayoutComparison.SameAssetBrowserState(_layout.AssetBrowser, normalized.AssetBrowser))
             return;
 
         _layout = normalized;
@@ -1126,153 +1127,12 @@ public sealed class EditorWorkspace
     public void UpdateViewportState(ViewportWorkspaceState? state)
     {
         var normalized = LayoutValidator.Normalize(_layout with { Viewport = state });
-        if (SameViewportState(_layout.Viewport, normalized.Viewport))
+        if (WorkspaceLayoutComparison.SameViewportState(_layout.Viewport, normalized.Viewport))
             return;
 
         _layout = normalized;
         _layoutVersion++;
         ScheduleAutoSave();
-    }
-
-    private static bool SameAssetBrowserState(
-        AssetBrowserState? left,
-        AssetBrowserState? right)
-    {
-        if (ReferenceEquals(left, right))
-            return true;
-        if (left is null || right is null)
-            return false;
-
-        return string.Equals(left.SearchText, right.SearchText, StringComparison.Ordinal)
-               && string.Equals(left.FolderPath, right.FolderPath, StringComparison.Ordinal)
-               && string.Equals(left.SortMode, right.SortMode, StringComparison.Ordinal)
-               && left.Zoom.Equals(right.Zoom);
-    }
-
-    private static bool SameViewportState(
-        ViewportWorkspaceState? left,
-        ViewportWorkspaceState? right)
-    {
-        if (ReferenceEquals(left, right))
-            return true;
-        if (left is null || right is null)
-            return false;
-
-        var leftBookmarks = left.Bookmarks ?? Array.Empty<ViewportCameraBookmark>();
-        var rightBookmarks = right.Bookmarks ?? Array.Empty<ViewportCameraBookmark>();
-        if (leftBookmarks.Count != rightBookmarks.Count)
-            return false;
-        for (var i = 0; i < leftBookmarks.Count; i++)
-        {
-            if (!string.Equals(
-                    leftBookmarks[i].Name,
-                    rightBookmarks[i].Name,
-                    StringComparison.Ordinal)
-                || leftBookmarks[i].Snapshot != rightBookmarks[i].Snapshot)
-            {
-                return false;
-            }
-        }
-
-        return left.MeasureStart == right.MeasureStart
-            && left.MeasureEnd == right.MeasureEnd
-            && SameMeasurements(left.Measurements, right.Measurements)
-            && left.TurntableOrbit == right.TurntableOrbit
-            && left.GridVisible == right.GridVisible
-            && left.GridCellSize == right.GridCellSize
-            && left.GridOpacity == right.GridOpacity
-            && left.GridPlane == right.GridPlane
-            && left.OverlayMask == right.OverlayMask
-            && left.OverlayOpacity == right.OverlayOpacity
-            && string.Equals(left.OverlayTint, right.OverlayTint,
-                StringComparison.Ordinal)
-            && left.OverlayMarkerScale == right.OverlayMarkerScale
-            && left.OverlayLineWidth == right.OverlayLineWidth
-            && string.Equals(left.RenderMode, right.RenderMode,
-                StringComparison.Ordinal)
-            && left.SsaoEnabled == right.SsaoEnabled
-            && left.SsaoStrength == right.SsaoStrength
-            && left.ShowNavigationHints == right.ShowNavigationHints
-            && left.CursorX == right.CursorX
-            && left.CursorY == right.CursorY
-            && left.CursorZ == right.CursorZ
-            && left.SnapEnabled == right.SnapEnabled
-            && left.SnapMode == right.SnapMode
-            && left.SnapStep == right.SnapStep
-            && left.RotationSnapDegrees == right.RotationSnapDegrees
-            && left.ScaleSnapStep == right.ScaleSnapStep
-            && left.LayoutMode == right.LayoutMode
-            && left.QuadView == right.QuadView
-            && left.ActiveViewportSlot == right.ActiveViewportSlot
-            && left.QuadSplitX == right.QuadSplitX
-            && left.QuadSplitY == right.QuadSplitY
-            && SameSlotCameras(left.SlotCameras, right.SlotCameras);
-    }
-
-    private static bool SameMeasurements(
-        IReadOnlyList<ViewportMeasureSegment>? left,
-        IReadOnlyList<ViewportMeasureSegment>? right)
-    {
-        var leftSegments = left ?? Array.Empty<ViewportMeasureSegment>();
-        var rightSegments = right ?? Array.Empty<ViewportMeasureSegment>();
-        if (leftSegments.Count != rightSegments.Count)
-            return false;
-        for (var i = 0; i < leftSegments.Count; i++)
-        {
-            if (leftSegments[i] != rightSegments[i])
-                return false;
-        }
-        return true;
-    }
-
-    private static bool SameSlotCameras(
-        IReadOnlyList<ViewportSlotCamera>? left,
-        IReadOnlyList<ViewportSlotCamera>? right)
-    {
-        var leftCameras = left ?? Array.Empty<ViewportSlotCamera>();
-        var rightCameras = right ?? Array.Empty<ViewportSlotCamera>();
-        if (leftCameras.Count != rightCameras.Count)
-            return false;
-        for (var i = 0; i < leftCameras.Count; i++)
-        {
-            if (leftCameras[i].Slot != rightCameras[i].Slot ||
-                leftCameras[i].Snapshot != rightCameras[i].Snapshot)
-            {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static bool SameConsoleState(ConsoleState? left, ConsoleState? right)
-    {
-        if (ReferenceEquals(left, right))
-            return true;
-        if (left is null || right is null)
-            return false;
-
-        return left.ShowInfo == right.ShowInfo
-            && left.ShowWarning == right.ShowWarning
-            && left.ShowError == right.ShowError
-            && left.ShowVerbose == right.ShowVerbose
-            && left.CollapseRepeats == right.CollapseRepeats
-            && left.ErrorPause == right.ErrorPause
-            && left.ClearOnPlay == right.ClearOnPlay
-            && left.UseRegex == right.UseRegex
-            && left.ShowDetail == right.ShowDetail
-            && string.Equals(left.SearchText, right.SearchText, StringComparison.Ordinal)
-            && string.Equals(left.ExcludeText, right.ExcludeText, StringComparison.Ordinal)
-            && string.Equals(left.ContextText, right.ContextText, StringComparison.Ordinal)
-            && left.DetailHeight.Equals(right.DetailHeight)
-            && left.ScrollOffset.Equals(right.ScrollOffset)
-            && left.TimeColumnWidth.Equals(right.TimeColumnWidth)
-            && left.CategoryColumnWidth.Equals(right.CategoryColumnWidth)
-            && string.Equals(
-                left.RemoteLogEndpoint,
-                right.RemoteLogEndpoint,
-                StringComparison.Ordinal)
-            && left.SelectedCategories.SequenceEqual(
-                right.SelectedCategories, StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -3099,54 +2959,12 @@ public sealed class EditorWorkspace
            || CanCreateEntityFromAsset(relativePath);
 
     private static string SafeFullPath(string path)
-    {
-        try
-        {
-            return Path.GetFullPath(path);
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException
-                                       or PathTooLongException)
-        {
-            return path;
-        }
-    }
+        => WorkspaceAssetRouting.SafeFullPath(path);
 
-    /// <summary>
-    /// Single source of truth for "this asset kind maps to an entity
-    /// component". Both the capability query and the assign/add paths use it so
-    /// the UI gate cannot drift from the transaction routing.
-    /// </summary>
     private static bool TryRouteAssetKind(
-        AssetKind kind,
-        out string componentType,
-        out string key)
-    {
-        switch (kind)
-        {
-            case AssetKind.Image:
-                componentType = SceneComponentTypes.Sprite;
-                key = "sprite.asset";
-                return true;
-            case AssetKind.Mesh:
-                componentType = SceneComponentTypes.Mesh;
-                key = "mesh.asset";
-                return true;
-            case AssetKind.Script:
-                componentType = SceneComponentTypes.Script;
-                key = "script.asset";
-                return true;
-            case AssetKind.Material:
-                // Material binds to the entity's Mesh contract; it does not
-                // create a standalone entity and cannot replace mesh.asset.
-                componentType = SceneComponentTypes.Mesh;
-                key = "mesh.material";
-                return true;
-            default:
-                componentType = string.Empty;
-                key = string.Empty;
-                return false;
-        }
-    }
+        AssetKind kind, out string componentType, out string key)
+        => WorkspaceAssetRouting.TryRouteAssetKind(
+            kind, out componentType, out key);
 
     /// <summary>
     /// Applies an asset drop to one explicit node, choosing the component
@@ -3748,6 +3566,9 @@ public sealed class EditorWorkspace
         catch { /* diagnostics must never break the command path */ }
     }
 
+    private void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)
+        => PublishSelection();
+
     private void OnDocumentChanged(object? sender, EventArgs e)
     {
         if (!IsSavingScene)
@@ -3803,13 +3624,21 @@ public sealed class EditorWorkspace
                       or AddComponentCommand or RemoveComponentCommand
                       or CreatePrefabCommand or PrefabStateCommand
                       || (command is CompositeCommand composite &&
-                          composite.Commands.Any(AffectsStructure));
+                          composite.Commands.Any(AffectsStructure))
+                      || (command is EditorScriptCommand script &&
+                          script.AppliedCommands.Any(AffectsStructure));
 
     private void PublishFromCommand(IUndoableCommand command)
     {
         if (command is CompositeCommand composite)
         {
             foreach (var child in composite.Commands)
+                PublishFromCommand(child);
+            return;
+        }
+        if (command is EditorScriptCommand script)
+        {
+            foreach (var child in script.AppliedCommands)
                 PublishFromCommand(child);
             return;
         }
@@ -3844,6 +3673,12 @@ public sealed class EditorWorkspace
                 PublishHierarchyFromCommand(child);
             return;
         }
+        if (command is EditorScriptCommand script)
+        {
+            foreach (var child in script.AppliedCommands)
+                PublishHierarchyFromCommand(child);
+            return;
+        }
 
         var node = command switch
         {
@@ -3861,6 +3696,23 @@ public sealed class EditorWorkspace
             _hierarchyPublisher.PublishSubtree(node, Document);
         else
             _hierarchyPublisher.RemoveSubtree(node.Id);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _saveScheduler.Elapsed -= OnAutoSaveElapsed;
+        _saveScheduler.Dispose();
+        DetachDockPersistence();
+        Selection.Changed -= OnSelectionChanged;
+        Document.Changed -= OnDocumentChanged;
+        History.Executed -= OnHistoryExecuted;
+        History.Undone -= OnHistoryUndone;
+        History.Redone -= OnHistoryRedone;
+        Theme.Changed -= OnThemeChanged;
+        _projectionBridge?.Dispose();
+        _projectionBridge = null;
     }
 
     private void OnThemeChanged(object? sender, ThemeChangedEventArgs e)
@@ -4007,66 +3859,18 @@ public sealed class EditorWorkspace
     private CommandResult RejectRuntimeEdit() => Fail(RuntimeEditReason);
 
     private static bool IsHexColor(object? input)
-    {
-        if (input is not string text || text.Length is not (7 or 9) || text[0] != '#')
-            return false;
-        for (var index = 1; index < text.Length; index++)
-        {
-            if (!Uri.IsHexDigit(text[index]))
-                return false;
-        }
-        return true;
-    }
+        => WorkspaceValueParsing.IsHexColor(input);
 
-    /// <summary>Native CameraComponent viewport is "x y width height".</summary>
     private static bool IsViewport(object? input)
-        => TryParseNumberList(input, 4, out var values)
-           && values[2] > 0d
-           && values[3] > 0d;
+        => WorkspaceValueParsing.IsViewport(input);
 
-    /// <summary>Native CameraComponent bounds is "x0 y0 x1 y1" or empty.</summary>
     private static bool IsBounds(object? input)
-    {
-        if (input is string text && string.IsNullOrWhiteSpace(text))
-            return true;
+        => WorkspaceValueParsing.IsBounds(input);
 
-        return TryParseNumberList(input, 4, out var values)
-               && values[2] >= values[0]
-               && values[3] >= values[1];
-    }
+    private static bool TryParseNumberList(
+        object? input, int count, out double[] values)
+        => WorkspaceValueParsing.TryParseNumberList(input, count, out values);
 
-    private static bool TryParseNumberList(object? input, int count, out double[] values)
-    {
-        values = [];
-        if (input is not string text)
-            return false;
-
-        var parts = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != count)
-            return false;
-
-        var parsed = new double[count];
-        for (var index = 0; index < count; index++)
-        {
-            if (!double.TryParse(
-                    parts[index],
-                    NumberStyles.Float,
-                    CultureInfo.InvariantCulture,
-                    out parsed[index])
-                || !double.IsFinite(parsed[index]))
-            {
-                return false;
-            }
-        }
-
-        values = parsed;
-        return true;
-    }
-
-    private static string Format(object? value) => value switch
-    {
-        null => "null",
-        IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
-        _ => value.ToString() ?? string.Empty,
-    };
+    private static string Format(object? value)
+        => WorkspaceValueParsing.Format(value);
 }

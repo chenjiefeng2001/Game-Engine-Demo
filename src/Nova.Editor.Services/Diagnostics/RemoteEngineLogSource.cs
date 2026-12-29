@@ -24,7 +24,8 @@ public sealed class RemoteEngineLogSource : IEngineLogSource
     private string? _sessionName;
     private ulong _newestSequence;
     private ulong _droppedTotal;
-    private bool _disposed;
+    private long _connectionGeneration;
+    private volatile bool _disposed;
 
     public RemoteEngineLogSource(PlayerLogEndpoint endpoint, string? displayName = null)
     {
@@ -96,12 +97,17 @@ public sealed class RemoteEngineLogSource : IEngineLogSource
 
         lock (_gate)
         {
+            if (_disposed)
+                return false;
             if (_state == EngineLogSourceState.Connected)
                 return true;
+            if (_state == EngineLogSourceState.Connecting)
+                return false;
             _state = EngineLogSourceState.Connecting;
             _lastError = null;
         }
-        RaiseStateChanged();
+        if (!_disposed)
+            RaiseStateChanged();
 
         TcpClient? client = null;
         try
@@ -122,7 +128,10 @@ public sealed class RemoteEngineLogSource : IEngineLogSource
                 bufferSize: 4096,
                 leaveOpen: false);
 
-            CancellationTokenSource readCts;
+            TcpClient? oldClient = null;
+            StreamReader? oldReader = null;
+            CancellationTokenSource? oldCts = null;
+            Task? oldTask = null;
             lock (_gate)
             {
                 if (_disposed)
@@ -132,16 +141,29 @@ public sealed class RemoteEngineLogSource : IEngineLogSource
                     return false;
                 }
 
+                oldClient = _client;
+                oldReader = _reader;
+                oldCts = _readCts;
+                oldTask = _readTask;
+                var readCts = new CancellationTokenSource();
+                var token = readCts.Token;
+                var generation = ++_connectionGeneration;
                 _client = client;
                 _reader = reader;
-                _readCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                readCts = _readCts;
+                _readCts = readCts;
                 _state = EngineLogSourceState.Connected;
                 _lastError = null;
+                _readTask = Task.Run(
+                    () => ReadLoopAsync(reader, token, generation),
+                    CancellationToken.None);
             }
 
-            RaiseStateChanged();
-            _readTask = Task.Run(() => ReadLoopAsync(reader, readCts.Token), CancellationToken.None);
+            try { oldCts?.Cancel(); } catch { }
+            try { oldReader?.Dispose(); } catch { }
+            try { oldClient?.Dispose(); } catch { }
+            ObserveFaults(oldTask);
+            if (!_disposed)
+                RaiseStateChanged();
             return true;
         }
         catch (Exception ex) when (ex is SocketException
@@ -152,12 +174,16 @@ public sealed class RemoteEngineLogSource : IEngineLogSource
             client?.Dispose();
             lock (_gate)
             {
-                _state = EngineLogSourceState.Faulted;
-                _lastError = ex is OperationCanceledException
-                    ? "connection timed out"
-                    : ex.Message;
+                if (!_disposed)
+                {
+                    _state = EngineLogSourceState.Faulted;
+                    _lastError = ex is OperationCanceledException
+                        ? "connection timed out"
+                        : ex.Message;
+                }
             }
-            RaiseStateChanged();
+            if (!_disposed)
+                RaiseStateChanged();
             return false;
         }
     }
@@ -233,74 +259,151 @@ public sealed class RemoteEngineLogSource : IEngineLogSource
         }
     }
 
-    private async Task ReadLoopAsync(StreamReader reader, CancellationToken cancellationToken)
+    private async Task ReadLoopAsync(StreamReader reader,
+        CancellationToken cancellationToken, long generation)
     {
         try
         {
-            while (!cancellationToken.IsCancellationRequested)
+            var bounded = new BoundedLineReader(reader, PlayerLogProtocol.MaxLineChars);
+            while (!cancellationToken.IsCancellationRequested && !_disposed)
             {
-                var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                var line = await bounded.ReadLineAsync(cancellationToken).ConfigureAwait(false);
                 if (line is null)
                     break;
 
                 if (!PlayerLogProtocol.TryParseLine(line, out var message, out var parseError))
                 {
-                    SetTransientError(parseError ?? "invalid player log line");
+                    SetTransientError(parseError ?? "invalid player log line", generation);
                     continue;
                 }
 
                 switch (message.Kind)
                 {
                     case PlayerLogLineKind.Hello:
-                        lock (_gate)
                         {
-                            _sessionId = message.SessionId;
-                            _sessionName = string.IsNullOrWhiteSpace(message.SessionName)
-                                ? _sessionName
-                                : message.SessionName;
+                            var notify = false;
+                            lock (_gate)
+                            {
+                                if (!_disposed && generation == _connectionGeneration)
+                                {
+                                    _sessionId = message.SessionId;
+                                    _sessionName = string.IsNullOrWhiteSpace(message.SessionName)
+                                        ? _sessionName
+                                        : message.SessionName;
+                                    notify = true;
+                                }
+                            }
+                            if (notify)
+                                RaiseStateChanged();
+                            break;
                         }
-                        RaiseStateChanged();
-                        break;
 
                     case PlayerLogLineKind.Bye:
                         return;
 
                     case PlayerLogLineKind.Log:
-                        Enqueue(message.Record);
+                        Enqueue(message.Record, generation);
                         break;
                 }
             }
 
             if (!cancellationToken.IsCancellationRequested && !_disposed)
-                Fault("player closed the log endpoint");
+                Fault("player closed the log endpoint", generation);
         }
         catch (OperationCanceledException)
         {
             // Disposal or a caller-requested cancellation is not a fault.
+        }
+        catch (InvalidDataException ex)
+        {
+            if (!_disposed)
+                Fault(ex.Message, generation);
         }
         catch (Exception ex) when (ex is IOException
                                        or SocketException
                                        or ObjectDisposedException)
         {
             if (!_disposed)
-                Fault(ex.Message);
+                Fault(ex.Message, generation);
+        }
+        catch (Exception ex)
+        {
+            if (!_disposed)
+                Fault(ex.Message, generation);
         }
         finally
         {
+            var notify = false;
             lock (_gate)
             {
-                if (!_disposed && _state == EngineLogSourceState.Connected)
+                if (!_disposed && generation == _connectionGeneration &&
+                    _state == EngineLogSourceState.Connected)
+                {
                     _state = EngineLogSourceState.Disconnected;
+                    notify = true;
+                }
             }
-            RaiseStateChanged();
+            if (notify)
+                RaiseStateChanged();
         }
     }
 
-    private void Enqueue(EngineLogRecordView record)
+    /// <summary>
+    /// Reads newline-delimited UTF-8 text while enforcing a hard per-line
+    /// character limit before appending, so a malicious or broken peer
+    /// cannot force unbounded buffering with a stream lacking newlines.
+    /// </summary>
+    private sealed class BoundedLineReader
+    {
+        private readonly StreamReader _reader;
+        private readonly int _maxChars;
+        private readonly char[] _buffer = new char[4096];
+        private readonly StringBuilder _line = new();
+        private int _position;
+        private int _length;
+
+        public BoundedLineReader(StreamReader reader, int maxChars)
+        {
+            _reader = reader;
+            _maxChars = maxChars;
+        }
+
+        public async ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken)
+        {
+            _line.Clear();
+            while (true)
+            {
+                if (_position >= _length)
+                {
+                    _length = await _reader.ReadAsync(_buffer.AsMemory(), cancellationToken)
+                        .ConfigureAwait(false);
+                    _position = 0;
+                    if (_length == 0)
+                        return _line.Length > 0 ? _line.ToString() : null;
+                }
+
+                var ch = _buffer[_position++];
+                if (ch == '\n')
+                {
+                    if (_line.Length > 0 && _line[^1] == '\r')
+                        _line.Length--;
+                    return _line.ToString();
+                }
+                if (_line.Length >= _maxChars)
+                {
+                    throw new InvalidDataException(
+                        $"player log line exceeds {_maxChars} characters");
+                }
+                _line.Append(ch);
+            }
+        }
+    }
+
+    private void Enqueue(EngineLogRecordView record, long generation)
     {
         lock (_gate)
         {
-            if (_disposed)
+            if (_disposed || generation != _connectionGeneration)
                 return;
 
             if (record.Sequence == 0)
@@ -318,20 +421,20 @@ public sealed class RemoteEngineLogSource : IEngineLogSource
         }
     }
 
-    private void SetTransientError(string error)
+    private void SetTransientError(string error, long generation)
     {
         lock (_gate)
         {
-            if (!_disposed)
+            if (!_disposed && generation == _connectionGeneration)
                 _lastError = error;
         }
     }
 
-    private void Fault(string error)
+    private void Fault(string error, long generation)
     {
         lock (_gate)
         {
-            if (_disposed)
+            if (_disposed || generation != _connectionGeneration)
                 return;
             _state = EngineLogSourceState.Faulted;
             _lastError = error;
@@ -341,6 +444,8 @@ public sealed class RemoteEngineLogSource : IEngineLogSource
 
     private void RaiseStateChanged()
     {
+        if (_disposed)
+            return;
         var handlers = StateChanged;
         if (handlers is null)
             return;
@@ -362,32 +467,41 @@ public sealed class RemoteEngineLogSource : IEngineLogSource
         TcpClient? client;
         StreamReader? reader;
         CancellationTokenSource? cts;
+        Task? readTask;
         lock (_gate)
         {
             if (_disposed)
                 return;
             _disposed = true;
+            _connectionGeneration++;
             _pending.Clear();
             client = _client;
             reader = _reader;
             cts = _readCts;
+            readTask = _readTask;
             _client = null;
             _reader = null;
             _readCts = null;
+            _readTask = null;
             _state = EngineLogSourceState.Disconnected;
         }
 
-        try
-        {
-            cts?.Cancel();
-        }
-        catch (ObjectDisposedException)
-        {
-        }
+        try { cts?.Cancel(); } catch { }
+        try { reader?.Dispose(); } catch { }
+        try { client?.Dispose(); } catch { }
+        ObserveFaults(readTask);
+        try { cts?.Dispose(); } catch { }
+    }
 
-        reader?.Dispose();
-        client?.Dispose();
-        cts?.Dispose();
-        _ = _readTask;
+    private static void ObserveFaults(Task? task)
+    {
+        if (task is null)
+            return;
+        _ = task.ContinueWith(
+            static completed => _ = completed.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted |
+                TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 }

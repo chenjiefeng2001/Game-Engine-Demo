@@ -226,5 +226,6 @@ public static class AssetMovePolicy
         => kind is AssetKind.Image
             or AssetKind.Mesh
             or AssetKind.Material
-            or AssetKind.Script;
+            or AssetKind.Script
+            or AssetKind.Wasm;
 }

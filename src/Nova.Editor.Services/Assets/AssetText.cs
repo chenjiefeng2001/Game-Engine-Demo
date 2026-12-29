@@ -19,6 +19,8 @@ internal static class AssetText
         AssetKind.Audio => NovaStrings.Get("assets.kind.audio"),
         AssetKind.Material => NovaStrings.Get("assets.kind.material"),
         AssetKind.Script => NovaStrings.Get("assets.kind.script"),
+        AssetKind.Code => NovaStrings.Get("assets.kind.code"),
+        AssetKind.Wasm => NovaStrings.Get("assets.kind.wasm"),
         AssetKind.Prefab => NovaStrings.Get("assets.kind.prefab"),
         _ => NovaStrings.Get("assets.kind.unknown"),
     };

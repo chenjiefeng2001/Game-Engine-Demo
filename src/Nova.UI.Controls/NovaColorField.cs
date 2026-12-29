@@ -154,7 +154,7 @@ public class NovaColorField : UserControl
             Classes = { NovaControlClasses.Subtle },
             Height = NovaTokens.Dark.GetNumber(TokenKeys.ControlHeightSm),
         };
-        cancel.Click += (_, _) => _flyout.Hide();
+        cancel.Click += (_, _) => _flyout?.Hide();
 
         var actions = new StackPanel
         {

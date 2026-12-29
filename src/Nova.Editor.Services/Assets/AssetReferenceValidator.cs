@@ -121,7 +121,7 @@ public static class AssetReferenceValidator
             return false;
         }
 
-        if (!HasExpectedExtension(candidate, expectedKind))
+        if (!HasExpectedExtension(key, candidate, expectedKind))
         {
             error = NovaStrings.Format("inspector.asset.kind", key, KindName(expectedKind));
             return false;
@@ -157,7 +157,8 @@ public static class AssetReferenceValidator
         // a missing entry is not a reason to reject authoring: a typed path may
         // legitimately refer to an asset that has not been imported yet. Path
         // shape and extension are already validated above.
-        if (record is { Exists: true } && record.Kind != expected)
+        if (record is { Exists: true } &&
+            !AcceptsKind(key, expected, record.Kind))
         {
             error = NovaStrings.Format(
                 "inspector.asset.kind-mismatch",
@@ -191,19 +192,31 @@ public static class AssetReferenceValidator
     /// Cheap extension gate that works even when no catalog is attached; the
     /// catalog (when present) remains authoritative for existence and kind.
     /// </summary>
-    private static bool HasExpectedExtension(string path, AssetKind expected)
+    private static bool HasExpectedExtension(string key, string path,
+        AssetKind expected)
     {
         var extension = Path.GetExtension(path).ToLowerInvariant();
+        if (string.Equals(key, "script.asset", StringComparison.Ordinal))
+            return extension is ".lua" or ".wasm";
         return expected switch
         {
             AssetKind.Image => extension is ".png" or ".jpg" or ".jpeg"
                 or ".bmp" or ".gif" or ".tga",
-            AssetKind.Script => extension is ".lua" or ".cs" or ".py" or ".js",
+            AssetKind.Script => extension is ".lua",
+            AssetKind.Wasm => extension is ".wasm",
             AssetKind.Mesh => extension is ".obj" or ".gltf" or ".glb" or ".fbx" or ".ply",
             AssetKind.Material => extension is ".mat" or ".material"
                 || path.EndsWith(".material.json", StringComparison.OrdinalIgnoreCase),
             _ => true,
         };
+    }
+
+    private static bool AcceptsKind(string key, AssetKind expected,
+        AssetKind actual)
+    {
+        if (string.Equals(key, "script.asset", StringComparison.Ordinal))
+            return actual is AssetKind.Script or AssetKind.Wasm;
+        return actual == expected;
     }
 
     private static string KindName(AssetKind kind) => kind switch
@@ -212,6 +225,8 @@ public static class AssetReferenceValidator
         AssetKind.Mesh => NovaStrings.Get("assets.validator.kind.mesh"),
         AssetKind.Material => NovaStrings.Get("assets.validator.kind.material"),
         AssetKind.Script => NovaStrings.Get("assets.validator.kind.script"),
+        AssetKind.Code => NovaStrings.Get("assets.validator.kind.code"),
+        AssetKind.Wasm => NovaStrings.Get("assets.validator.kind.wasm"),
         AssetKind.Scene => NovaStrings.Get("assets.validator.kind.scene"),
         AssetKind.Prefab => NovaStrings.Get("assets.validator.kind.prefab"),
         AssetKind.Audio => NovaStrings.Get("assets.validator.kind.audio"),

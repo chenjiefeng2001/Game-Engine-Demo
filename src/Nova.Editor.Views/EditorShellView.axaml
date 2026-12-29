@@ -146,6 +146,14 @@
                   Command="{Binding ShowDiagnosticsCommand}"
                    IsEnabled="{Binding CanShowDiagnostics}" />
       </MenuItem>
+      <MenuItem Header="{loc:Text shell.window}">
+        <MenuItem x:Name="PluginsMenuItem"
+                  Header="{loc:Text shell.window.plugins}"
+                  Click="OnPluginsMenuClick" />
+        <MenuItem x:Name="AgentTraceMenuItem"
+                  Header="{loc:Text shell.window.agent-trace}"
+                  Click="OnAgentTraceMenuClick" />
+      </MenuItem>
       <MenuItem Header="{loc:Text shell.help}">
         <MenuItem Header="{loc:Text shell.help.about}" IsEnabled="False" />
       </MenuItem>

@@ -1,20 +1,39 @@
 using System.Buffers.Binary;
+using System.Threading;
 
 namespace Nova.UI.Core.Viewport;
 
 /// <summary>
+/// Monotonic generation token for a reusable frame buffer. Each successful
+/// fetch advances the token; every previously acquired lease becomes stale.
+/// </summary>
+public sealed class ViewportFrameGeneration
+{
+    private long _current;
+
+    public ulong Current => unchecked((ulong)Volatile.Read(ref _current));
+
+    public ulong Advance()
+        => unchecked((ulong)Interlocked.Increment(ref _current));
+}
+
+/// <summary>
 /// One decoded presentation frame in Avalonia top-left row order. The RGBA
-/// buffer is reused by the transport where possible; consumers must not retain
-/// it beyond the current present.
+/// buffer may be reused by the transport; check <see cref="IsLeaseValid"/> or
+/// hold a <see cref="ViewportFrameLease"/> before retaining borrowed pixels.
 /// </summary>
 public sealed class ViewportFrame
 {
+    private readonly ViewportFrameGeneration? _generationSource;
+
     public ViewportFrame(
         ulong frameId,
         int width,
         int height,
         byte[] rgba,
-        int rgbaOffset = 0)
+        int rgbaOffset = 0,
+        ulong generation = 0,
+        ViewportFrameGeneration? generationSource = null)
     {
         ArgumentNullException.ThrowIfNull(rgba);
         FrameId = frameId;
@@ -22,6 +41,8 @@ public sealed class ViewportFrame
         Height = height;
         Rgba = rgba;
         RgbaOffset = rgbaOffset;
+        Generation = generation;
+        _generationSource = generationSource;
     }
 
     public ulong FrameId { get; }
@@ -36,8 +57,71 @@ public sealed class ViewportFrame
     /// </summary>
     public int RgbaOffset { get; }
 
+    /// <summary>
+    /// Frame-buffer generation captured when this frame was decoded. Owned
+    /// buffers stay valid forever; borrowed shared buffers are tied to a
+    /// <see cref="ViewportFrameGeneration"/> source.
+    /// </summary>
+    public ulong Generation { get; }
+
+    /// <summary>
+    /// True while this frame still refers to the current contents of its
+    /// backing buffer (always true for frames with an owned RGBA buffer).
+    /// </summary>
+    public bool IsLeaseValid
+        => _generationSource is null || _generationSource.Current == Generation;
+
+    /// <summary>Creates an ownership-guarded view over this frame's pixels.</summary>
+    public ViewportFrameLease AcquireLease() => new(this);
+
+    public ViewportFrame WithMetadata(ViewportFrameMetadata metadata)
+        => new(FrameId, Width, Height, Rgba, RgbaOffset, Generation,
+            _generationSource)
+        {
+            Metadata = metadata,
+        };
+
     /// <summary>Exact metadata fetched with this frame when the host supports it.</summary>
     public ViewportFrameMetadata? Metadata { get; init; }
+}
+
+/// <summary>
+/// Borrowed view over a <see cref="ViewportFrame"/>. Once the producer
+/// advances the buffer generation (or the lease is disposed), the pixels must
+/// no longer be read through this lease.
+/// </summary>
+public sealed class ViewportFrameLease : IDisposable
+{
+    private readonly ViewportFrame _frame;
+    private readonly ulong _generation;
+    private bool _disposed;
+
+    internal ViewportFrameLease(ViewportFrame frame)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        _frame = frame;
+        _generation = frame.Generation;
+    }
+
+    public ViewportFrame Frame => _frame;
+    public ulong Generation => _generation;
+
+    public bool IsValid
+        => !_disposed && _frame.Generation == _generation
+           && _frame.FrameId != 0 && _frame.IsLeaseValid;
+
+    public bool TryGetFrame(out ViewportFrame? frame)
+    {
+        if (!IsValid)
+        {
+            frame = null;
+            return false;
+        }
+        frame = _frame;
+        return true;
+    }
+
+    public void Dispose() => _disposed = true;
 }
 
 /// <summary>
@@ -57,7 +141,9 @@ public static class ViewportFrameCodec
         int length,
         out ViewportFrame? frame,
         out string? error,
-        byte[]? reuse = null)
+        byte[]? reuse = null,
+        ulong generation = 0,
+        ViewportFrameGeneration? generationSource = null)
     {
         frame = null;
         if (!TryReadHeader(buffer, length, out var width, out var height,
@@ -83,7 +169,8 @@ public static class ViewportFrameCodec
                 y * rowBytes,
                 rowBytes);
         }
-        frame = new ViewportFrame(frameId, width, height, rgba);
+        frame = new ViewportFrame(frameId, width, height, rgba, 0,
+            generation, generationSource);
         return true;
     }
 
@@ -96,7 +183,9 @@ public static class ViewportFrameCodec
         byte[]? buffer,
         int length,
         out ViewportFrame? frame,
-        out string? error)
+        out string? error,
+        ulong generation = 0,
+        ViewportFrameGeneration? generationSource = null)
     {
         frame = null;
         if (!TryReadHeader(buffer, length, out var width, out var height,
@@ -106,7 +195,8 @@ public static class ViewportFrameCodec
         }
 
         frame = new ViewportFrame(
-            frameId, width, height, buffer!, HeaderBytes);
+            frameId, width, height, buffer!, HeaderBytes,
+            generation, generationSource);
         return true;
     }
 

@@ -16,6 +16,8 @@ public enum AssetKind
     Audio,
     Material,
     Script,
+    Code,
+    Wasm,
     Prefab,
     Unknown,
 }
@@ -109,7 +111,20 @@ public sealed class AssetCatalog
         new(StringComparer.OrdinalIgnoreCase) { ".mat", ".material" };
 
     private static readonly HashSet<string> ScriptExtensions =
-        new(StringComparer.OrdinalIgnoreCase) { ".lua", ".cs", ".py", ".js" };
+        new(StringComparer.OrdinalIgnoreCase) { ".lua" };
+
+    // Source files outside the executable Lua/WASM script kinds are catalogued
+    // and previewable, but never executable by the Lua VM or bindable to the
+    // managed Script component.
+    private static readonly HashSet<string> CodeExtensions =
+        new(StringComparer.OrdinalIgnoreCase) { ".cs", ".py", ".js" };
+
+    // WASM has a real hardened scene-script host (Engine::Wasm::
+    // WasmScriptInstance) and can bind to the scene Script component. Keep it
+    // as its own asset kind so it is never sent to the Lua editor-script runner
+    // or mistaken for a Lua source file.
+    private static readonly HashSet<string> WasmExtensions =
+        new(StringComparer.OrdinalIgnoreCase) { ".wasm" };
 
     private static readonly HashSet<string> PrefabExtensions =
         new(StringComparer.OrdinalIgnoreCase) { ".prefab" };
@@ -122,6 +137,8 @@ public sealed class AssetCatalog
             .Concat(AudioExtensions)
             .Concat(MaterialExtensions)
             .Concat(ScriptExtensions)
+            .Concat(CodeExtensions)
+            .Concat(WasmExtensions)
             .Concat(PrefabExtensions),
         StringComparer.OrdinalIgnoreCase);
 
@@ -178,6 +195,8 @@ public sealed class AssetCatalog
         if (AudioExtensions.Contains(extension)) return AssetKind.Audio;
         if (MaterialExtensions.Contains(extension)) return AssetKind.Material;
         if (ScriptExtensions.Contains(extension)) return AssetKind.Script;
+        if (CodeExtensions.Contains(extension)) return AssetKind.Code;
+        if (WasmExtensions.Contains(extension)) return AssetKind.Wasm;
         if (PrefabExtensions.Contains(extension)) return AssetKind.Prefab;
         return AssetKind.Unknown;
     }
@@ -680,8 +699,10 @@ public sealed class AssetCatalog
                 AssetKind.Image => PreviewImage(record),
                 AssetKind.Mesh => PreviewMesh(record),
                 AssetKind.Scene => PreviewScene(record),
-                AssetKind.Shader or AssetKind.Script or AssetKind.Material => PreviewText(record),
+                AssetKind.Shader or AssetKind.Script or AssetKind.Code
+                    or AssetKind.Material => PreviewText(record),
                 AssetKind.Audio => PreviewAudio(record),
+                AssetKind.Wasm => PreviewWasm(record),
                 AssetKind.Prefab => PreviewPrefab(record),
                 _ => new AssetPreview(
                     record.Name,
@@ -1161,6 +1182,78 @@ public sealed class AssetCatalog
                 "assets.preview.missing-count", record.MissingDependencies.Count));
         lines.Add(AssetText.Bytes(record.Size));
         return new AssetPreview(record.Name, AssetText.Kind(AssetKind.Prefab), lines);
+    }
+
+    private static AssetPreview PreviewWasm(AssetRecord record)
+    {
+        using var stream = File.OpenRead(record.FullPath);
+        var header = new byte[8];
+        if (stream.Read(header, 0, header.Length) != header.Length ||
+            header[0] != 0x00 || header[1] != 0x61 ||
+            header[2] != 0x73 || header[3] != 0x6D ||
+            header[4] != 0x01 || header[5] != 0x00 ||
+            header[6] != 0x00 || header[7] != 0x00 ||
+            !TryCountWasmSections(stream, out var sectionCount))
+        {
+            return new AssetPreview(
+                record.Name,
+                AssetText.Kind(AssetKind.Wasm),
+                [],
+                NovaStrings.Get("assets.preview.wasm-invalid"));
+        }
+        return new AssetPreview(
+            record.Name,
+            AssetText.Kind(AssetKind.Wasm),
+            [
+                NovaStrings.Get("assets.preview.wasm-valid"),
+                NovaStrings.Format("assets.preview.wasm-sections", sectionCount),
+                AssetText.Bytes(record.Size),
+            ]);
+    }
+
+    private static bool TryCountWasmSections(FileStream stream, out int count)
+    {
+        count = 0;
+        long position = 8;
+        var fileLength = stream.Length;
+        while (position < fileLength)
+        {
+            var sectionId = stream.ReadByte();
+            if (sectionId < 0 || sectionId > 12)
+                return false;
+            position++;
+            if (!TryReadWasmU32(stream, fileLength, ref position, out var size))
+                return false;
+            if (size > (ulong)(fileLength - position))
+                return false;
+            stream.Seek(size, SeekOrigin.Current);
+            position += size;
+            count++;
+        }
+        return position == fileLength;
+    }
+
+    private static bool TryReadWasmU32(FileStream stream, long fileLength,
+        ref long position, out uint value)
+    {
+        value = 0;
+        var shift = 0;
+        for (var index = 0; index < 5; index++)
+        {
+            if (position >= fileLength)
+                return false;
+            var next = stream.ReadByte();
+            if (next < 0)
+                return false;
+            position++;
+            if (index == 4 && (next & 0xF0) != 0)
+                return false;
+            value |= (uint)(next & 0x7F) << shift;
+            if ((next & 0x80) == 0)
+                return true;
+            shift += 7;
+        }
+        return false;
     }
 
     private static AssetPreview PreviewText(AssetRecord record)

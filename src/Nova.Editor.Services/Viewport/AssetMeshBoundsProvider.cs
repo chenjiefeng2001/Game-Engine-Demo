@@ -879,7 +879,11 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
         JsonElement buffers, int index, string? baseDirectory,
         byte[]? glbBinary, Dictionary<int, byte[]> cache, out byte[] data)
     {
-        if (cache.TryGetValue(index, out data)) return true;
+        if (cache.TryGetValue(index, out var cached) && cached is not null)
+        {
+            data = cached;
+            return true;
+        }
         data = Array.Empty<byte>();
         if (buffers.ValueKind != JsonValueKind.Array ||
             index < 0 || index >= buffers.GetArrayLength())

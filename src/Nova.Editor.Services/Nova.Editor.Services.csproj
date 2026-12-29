@@ -4,6 +4,10 @@
     <AssemblyName>Nova.Editor.Services</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="..\..\assets\scripts\engine_api.d.lua"
+                      LogicalName="Nova.Editor.Services.Resources.engine_api.d.lua" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\Nova.UI.Abstractions\Nova.UI.Abstractions.csproj" />
     <ProjectReference Include="..\Nova.UI.Core\Nova.UI.Core.csproj" />
     <ProjectReference Include="..\Nova.Editor.Native\Nova.Editor.Native.csproj" />

@@ -3,6 +3,7 @@
     <RootNamespace>Nova.EngineAgent.Sdk</RootNamespace>
     <AssemblyName>Nova.EngineAgent.Sdk</AssemblyName>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Nova.Editor.IntegrationTests" />

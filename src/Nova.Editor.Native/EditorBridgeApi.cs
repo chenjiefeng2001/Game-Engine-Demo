@@ -154,6 +154,11 @@ public static class EditorBridgeApi
     public const int AnimationClipsPacketBytes = 16 + 64 * 56;
 
     /// <summary>v1.52: editor script result JSON capacity.</summary>
+    /// <summary>
+    /// Chunk buffer size for op-108 chunked fetch (strArg != null, arg0 =
+    /// byte offset). Native results are no longer capped at 64 KiB; up to
+    /// 4 MiB is streamed in these chunks.
+    /// </summary>
     public const int EditorScriptResultBytes = 65536;
 
     /// <summary>v1.51: navmesh path packet capacity (2 x u32 + 4096 waypoints).</summary>
@@ -562,13 +567,17 @@ public static class EditorBridgeApi
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
     public static extern int EngineHost_Dispatch(
         IntPtr host, int op, int arg0, int arg1,
-        string? strArg, string? strArg2, string? strArg3,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? strArg,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? strArg2,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? strArg3,
         float[]? floatArg, ref RuntimeResult result);
 
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
     public static extern int EngineHost_Fetch(
         IntPtr host, int op, int arg0,
-        string? strArg, string? strArg2, string? strArg3,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? strArg,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? strArg2,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? strArg3,
         [Out] byte[] outBuffer, int capacity, ref RuntimeResult result);
 
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]

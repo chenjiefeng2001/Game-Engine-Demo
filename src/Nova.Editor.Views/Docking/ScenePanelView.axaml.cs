@@ -39,10 +39,10 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private readonly SceneFramePresenter _presenter = new();
     private readonly SceneFramePresenter _gameViewPresenter = new();
     private SharedTexturePresenter _sharedTexturePresenter = new();
+    private readonly SharedTextureFallbackTracker _sharedTexturePolicy = new();
     private readonly SceneViewportSchedule _schedule = new();
     private IViewportFrameSource? _source;
-    private bool _sharedTextureDisabled;
-    private bool _sharedTextureActive;
+
     private static readonly (UiId Id, string Label)[] AlignMenuEntries =
     [
         (NovaCommandIds.ViewportAlignXMin, NovaStrings.Get("viewport.align.x-min")),
@@ -90,15 +90,11 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private bool _syncingGameDebugMenu;
 
     private bool _orbiting;
-    private bool _rightPressed;
-    private bool _rightDragging;
-    private Point _rightPressPoint;
+    private readonly ViewportInputStateMachine _inputState = new();
     private Point _lastPointer;
-    private Point _pickOrigin;
     private bool _contextPickPending;
     private Point _contextMenuPoint;
     private int _contextPickFrames;
-    private bool _pickArmed;
     private bool _pickAdditive;
     private bool _pickToggle;
     private int _pickPendingFrames;
@@ -131,8 +127,6 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         new(() => new Cursor(StandardCursorType.SizeWestEast));
     private static readonly Lazy<Cursor> SplitVerticalCursor =
         new(() => new Cursor(StandardCursorType.SizeNorthSouth));
-    private bool _altClickPending;
-    private Point _altPressPoint;
     private bool _cyclePickPending;
     private int _cyclePendingFrames;
     private ViewportSnapDetail? _snapDetail;
@@ -173,6 +167,12 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private Avalonia.Media.IBrush? _measureLabelBackgroundBrush;
     private Avalonia.Media.IBrush? _measureLabelBorderBrush;
     private Avalonia.Media.IBrush? _measureLabelTextBrush;
+
+    private static Vector2 ToVector(Point point)
+        => new((float)point.X, (float)point.Y);
+
+    private static Point ToPoint(Vector2 point)
+        => new(point.X, point.Y);
 
     public ScenePanelView() => InitializeComponent();
 
@@ -535,18 +535,21 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         {
             if (_sharedTexturePresenter.TryPresent(
                     sharedSnapshot, ViewportGrid.RenderScaling))
+            {
                 PresentSharedTexture(sharedSnapshot);
+            }
+            else if (_sharedTexturePresenter.IsFailed)
+            {
+                // Device-lost / import fault: drop the GPU presenter and
+                // present the CPU readback frame in this same tick.
+                _sharedTexturePolicy.NotifyPresenterFault();
+                ResetSharedTexturePath();
+                PresentReadbackFrame();
+            }
         }
-        else if (_source.Capabilities.SupportsAsyncReadback)
+        else
         {
-            if (_source.TryFetchFrameAsync(out var asyncFrame, out var pending) &&
-                asyncFrame is not null)
-                Present(asyncFrame, async: true);
-            // Pending retains the last complete image; there is no stale re-send.
-        }
-        else if (_source.TryFetchFrame(out var frame) && frame is not null)
-        {
-            Present(frame, async: false);
+            PresentReadbackFrame();
         }
 
         if (_viewModel is { ShowPictureInPicture: true })
@@ -583,7 +586,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                 {
                     _source.SetSelection(new[] { sceneEntityId });
                 }
-                UpdateSurfaceNormalFromPick(_pickOrigin);
+                UpdateSurfaceNormalFromPick(ToPoint(_inputState.PickOrigin));
                 // Double-click focus runs after the pick has updated the
                 // workspace selection, so FocusSelected frames the clicked
                 // object (and the active quad pane) rather than stale state.
@@ -737,7 +740,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         }
         if (_source.Capabilities.SupportsPick && _source.RequestPick(x, y))
         {
-            _pickOrigin = position;
+            _inputState.SetPickOrigin(ToVector(position));
             _pickPendingFrames = 30;
         }
     }
@@ -762,7 +765,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         _pickAdditive = false;
         _pickToggle = false;
         ApplyPointSelection(next);
-        UpdateSurfaceNormalFromPick(_altPressPoint);
+        UpdateSurfaceNormalFromPick(ToPoint(_inputState.AltPressPoint));
         _viewModel?.SetDelta(NovaStrings.Format(
             "viewport.cycle.result", candidates.Count));
     }
@@ -846,21 +849,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
     /// <summary>Builds the pure screen-space region for the active gesture.</summary>
     private ViewportSelectionRegion BuildMarqueeRegion()
-    {
-        var start = new Vector2((float)_marqueeOrigin.X, (float)_marqueeOrigin.Y);
-        var end = new Vector2((float)_marqueeCurrent.X, (float)_marqueeCurrent.Y);
-        return _marqueeShape switch
-        {
-            SceneViewportSelectionShape.Lasso => ViewportSelectionRegion.Lasso(
-                start, end,
-                _marqueePoints
-                    .Select(p => new Vector2((float)p.X, (float)p.Y))
-                    .ToList()),
-            SceneViewportSelectionShape.Circle => ViewportSelectionRegion.Circle(
-                start, (end - start).Length()),
-            _ => ViewportSelectionRegion.Box(start, end),
-        };
-    }
+        => ViewportPanelSelectionPolicy.BuildRegion(
+            _marqueeShape, ToVector(_marqueeOrigin), ToVector(_marqueeCurrent),
+            _marqueePoints.Select(ToVector).ToList());
 
     /// <summary>
     /// v1.33: submits a circle/lasso region pick through the same PICK op.
@@ -978,14 +969,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private bool IsNodeOriginInsideRegion(ViewportSelectionRegion region,
         SceneNode node, double paneX, double paneY,
         double paneWidth, double paneHeight)
-    {
-        var world = TransformGizmoMath.WorldTransform(node).Position;
-        return TransformGizmoMath.TryProjectWorld(
-                _viewProjection, world, (float)paneWidth,
-                (float)paneHeight, out var local) &&
-            region.Contains(new Vector2(
-                local.X + (float)paneX, local.Y + (float)paneY));
-    }
+        => ViewportPanelSelectionPolicy.IsNodeOriginInsideRegion(
+            region, node, _viewProjection, paneX, paneY,
+            paneWidth, paneHeight);
 
     /// <summary>
     /// Enclose containment: projects the node's world AABB and requires its
@@ -1003,19 +989,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         {
             return false;
         }
-        var screenMin = new Vector2(float.MaxValue, float.MaxValue);
-        var screenMax = new Vector2(float.MinValue, float.MinValue);
-        foreach (var corner in SelectionBounds.Corners(min, max))
-        {
-            if (!TransformGizmoMath.TryProjectWorld(
-                    _viewProjection, corner, (float)paneWidth,
-                    (float)paneHeight, out var local))
-                return false;
-            var screen = local + new Vector2((float)paneX, (float)paneY);
-            screenMin = Vector2.Min(screenMin, screen);
-            screenMax = Vector2.Max(screenMax, screen);
-        }
-        return region.ContainsBounds(screenMin, screenMax);
+        return ViewportPanelSelectionPolicy.AreBoundsInsideRegion(
+            region, min, max, _viewProjection, paneX, paneY,
+            paneWidth, paneHeight);
     }
 
     /// <summary>
@@ -1028,41 +1004,57 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         out PresentationSharedTextureSnapshot snapshot)
     {
         snapshot = default;
-        if (_sharedTextureDisabled ||
-            _source is not { Capabilities.SupportsGpuSharedTexture: true })
-            return false;
+        var capable = _source is { Capabilities.SupportsGpuSharedTexture: true };
+        var fetched = capable &&
+                      _source!.TryGetPresentationSharedTexture(out snapshot);
+        var route = _sharedTexturePolicy.Evaluate(new SharedTextureRouteInput(
+            CapabilitySupported: capable,
+            ProducerAvailable: fetched && snapshot.Available,
+            SnapshotUsable: fetched &&
+                            SharedTexturePresenter.IsUsableSnapshot(snapshot),
+            Status: fetched ? snapshot.Status : 1u,
+            Generation: fetched ? snapshot.Generation : 0u,
+            PresenterReady: _sharedTexturePresenter.IsReady,
+            PresenterFailed: _sharedTexturePresenter.IsFailed));
 
-        if (!_source.TryGetPresentationSharedTexture(out snapshot))
-            return false;
-
-        if (_sharedTexturePresenter.IsFailed)
+        switch (route.Action)
         {
-            _sharedTexturePresenter.Dispose();
-            _sharedTextureDisabled = true;
-            ResetSharedTexturePath();
-            return false;
-        }
-
-        if (!SharedTexturePresenter.IsUsableSnapshot(snapshot))
-        {
-            if (_sharedTextureActive)
+            case SharedTextureRouteAction.DisablePresenter:
+                _sharedTexturePresenter.Dispose();
                 ResetSharedTexturePath();
-            return false;
+                return false;
+            case SharedTextureRouteAction.ResetPresenter:
+                ResetSharedTexturePath();
+                return false;
+            case SharedTextureRouteAction.StartPresenter:
+                _sharedTexturePresenter.TryStart(ViewportSurface);
+                return false;
+            default:
+                return route.Decision == SharedTextureRouteDecision.UseSharedTexture;
         }
+    }
 
-        if (!_sharedTexturePresenter.IsReady)
+    private void PresentReadbackFrame()
+    {
+        if (_source is null)
+            return;
+        if (_source.Capabilities.SupportsAsyncReadback)
         {
-            _sharedTexturePresenter.TryStart(ViewportSurface);
-            return false;
+            if (_source.TryFetchFrameAsync(out var asyncFrame, out _) &&
+                asyncFrame is not null)
+                Present(asyncFrame, async: true);
+            // Pending retains the last complete image; there is no stale re-send.
         }
-
-        return true;
+        else if (_source.TryFetchFrame(out var frame) && frame is not null)
+        {
+            Present(frame, async: false);
+        }
     }
 
     private void ResetSharedTexturePath()
     {
+        _sharedTexturePolicy.NotifyReset();
         _sharedTexturePresenter.Reset();
-        _sharedTextureActive = false;
         ViewportImage.IsVisible = true;
     }
 
@@ -1070,14 +1062,13 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     {
         _sharedTexturePresenter.Dispose();
         _sharedTexturePresenter = new SharedTexturePresenter();
-        _sharedTextureDisabled = false;
-        _sharedTextureActive = false;
+        _sharedTexturePolicy.ResetForNewSession();
         ViewportImage.IsVisible = true;
     }
 
     private void PresentSharedTexture(PresentationSharedTextureSnapshot snapshot)
     {
-        _sharedTextureActive = true;
+        _sharedTexturePolicy.NotifyPresented();
         // The composition visual is drawn above the readback Image; hiding
         // the bitmap prevents a stale PBO frame from peeking through if the
         // GPU update is skipped.
@@ -1313,19 +1304,10 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         {
             return 0;
         }
-        const double tolerance = 6d;
-        var scale = ViewportGrid.RenderScaling;
-        var dx = Math.Abs(position.X -
-            ViewportPaneLayout.SplitDip(width, scale, vm.QuadSplitX));
-        var dy = Math.Abs(position.Y -
-            ViewportPaneLayout.SplitDip(height, scale, vm.QuadSplitY));
-        if (vm.ViewportLayoutMode == ViewportPaneLayout.LayoutColumns)
-            return dx <= tolerance ? 1 : 0;
-        if (vm.ViewportLayoutMode == ViewportPaneLayout.LayoutRows)
-            return dy <= tolerance ? 2 : 0;
-        if (dx <= tolerance && dx <= dy)
-            return 1;
-        return dy <= tolerance ? 2 : 0;
+        return ViewportPaneLayout.HitTestSplitterDip(
+            position.X, position.Y, width, height,
+            ViewportGrid.RenderScaling, vm.ViewportLayoutMode,
+            vm.QuadSplitX, vm.QuadSplitY);
     }
 
     private bool TryBeginSplitDrag(Point position)
@@ -1498,40 +1480,46 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         }
 
-        if (_viewModel is { IsMultiPane: true, SupportsViewportLayout: true } &&
-            point.Properties.IsLeftButtonPressed)
+        if (ViewportPointerRoutePolicy.ShouldActivatePane(
+                point.Properties.IsLeftButtonPressed,
+                _viewModel is { IsMultiPane: true },
+                _viewModel is { SupportsViewportLayout: true },
+                splitterHandled: false) &&
+            _viewModel is { } paneViewModel)
         {
             // v1.34: clicking a pane makes it the navigation target. The pick
             // itself still resolves through that pane's native camera.
-            _viewModel.ActiveViewportSlot = PaneIndex(
+            paneViewModel.ActiveViewportSlot = PaneIndex(
                 point.Position, ViewportCanvas.Bounds.Width,
                 ViewportCanvas.Bounds.Height);
         }
 
-        if (point.Properties.IsRightButtonPressed)
+        if (ViewportPointerRoutePolicy.ShouldHandleRightPress(
+                point.Properties.IsRightButtonPressed,
+                splitterHandled: false, multiPaneHandled: false))
         {
             // Right press is ambiguous until the pointer moves: a short press
             // opens the context menu, a drag (or flight key) orbits the camera.
-            _rightPressed = true;
-            _rightDragging = false;
-            _rightPressPoint = point.Position;
+            _inputState.BeginRightPress(ToVector(point.Position));
             e.Pointer.Capture(ViewportCanvas);
             e.Handled = true;
             return;
         }
 
-        if (alt && point.Properties.IsLeftButtonPressed)
+        if (ViewportPointerRoutePolicy.ShouldHandleAltClick(
+                alt, point.Properties.IsLeftButtonPressed,
+                splitterHandled: false, rightHandled: false))
         {
             // Alt+click is ambiguous until the pointer moves: a click cycles
             // through the candidates near the cursor, a drag orbits the camera.
-            _altClickPending = true;
-            _altPressPoint = point.Position;
+            _inputState.BeginAltClick(ToVector(point.Position));
             e.Pointer.Capture(ViewportCanvas);
             e.Handled = true;
             return;
         }
 
-        if (orbit)
+        if (ViewportPointerRoutePolicy.ShouldHandleMiddleOrbit(
+                orbit, splitterHandled: false, rightHandled: false))
         {
             _viewModel?.ExitCameraView();
             _orbiting = true;
@@ -1542,8 +1530,10 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         }
 
-        if (point.Properties.IsLeftButtonPressed &&
-            _viewModel is { MeasureActive: true })
+        if (ViewportPointerRoutePolicy.ShouldHandleMeasure(
+                point.Properties.IsLeftButtonPressed,
+                earlierGestureHandled: false,
+                _viewModel is { MeasureActive: true }))
         {
             // Ruler mode owns the left click; selection and gizmo capture are
             // suppressed while measuring. Middle/right navigation still works.
@@ -1581,8 +1571,12 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         }
 
-        if (point.Properties.IsLeftButtonPressed && _circleSelectArmed &&
-            _viewModel is { MeshEditEnabled: true, MeshEditNode: not null })
+        if (ViewportPointerRoutePolicy.ShouldBeginCircleSelect(
+                point.Properties.IsLeftButtonPressed,
+                earlierGestureHandled: false,
+                _circleSelectArmed,
+                _viewModel is { MeshEditEnabled: true },
+                _viewModel is { MeshEditNode: not null }))
         {
             _circlePainting = true;
             PaintCircleAt(point.Position);
@@ -1591,9 +1585,12 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         }
 
-        if (point.Properties.IsLeftButtonPressed &&
-            _viewModel is { MeshEditEnabled: true, MeshEditNode: not null } &&
-            _source is { Capabilities.SupportsMeshEdit: true })
+        if (ViewportPointerRoutePolicy.ShouldBeginMeshMarquee(
+                point.Properties.IsLeftButtonPressed,
+                earlierGestureHandled: false,
+                _viewModel is { MeshEditEnabled: true },
+                _viewModel is { MeshEditNode: not null },
+                _source is { Capabilities.SupportsMeshEdit: true }))
         {
             // Mesh-edit box select owns the left press (the drag/gizmo
             // attempts above already declined); a sub-threshold release
@@ -1608,9 +1605,11 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         }
 
-        if (point.Properties.IsLeftButtonPressed &&
-            _source is { Capabilities.SupportsRegionPick: true } &&
-            !_pickArmed)
+        if (ViewportPointerRoutePolicy.ShouldBeginRegionMarquee(
+                point.Properties.IsLeftButtonPressed,
+                earlierGestureHandled: false,
+                _source is { Capabilities.SupportsRegionPick: true },
+                _inputState.PickArmed))
         {
             _marqueeArmed = true;
             _marqueeOrigin = point.Position;
@@ -1628,11 +1627,14 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         }
 
-        if (point.Properties.IsLeftButtonPressed && _source is { Capabilities.SupportsPick: true })
+        if (ViewportPointerRoutePolicy.ShouldBeginPointPick(
+                point.Properties.IsLeftButtonPressed,
+                earlierGestureHandled: false,
+                _source is { Capabilities.SupportsPick: true }) &&
+            _source is { } pickSource)
         {
-            _source.CameraButton(0, true);
-            _pickOrigin = point.Position;
-            _pickArmed = true;
+            pickSource.CameraButton(0, true);
+            _inputState.ArmPick(ToVector(point.Position));
             _focusClickCount = e.ClickCount;
         }
     }
@@ -2764,21 +2766,17 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         _source?.CameraHover((float)(point.Position.X * scale),
             (float)(point.Position.Y * scale), inside: true);
 
-        if (_altClickPending)
+        if (_inputState.AltClickPending)
         {
-            if (Distance(point.Position, _altPressPoint) <= 4d)
+            if (!_inputState.TryBeginAltOrbit(ToVector(point.Position)))
                 return;
-            _altClickPending = false;
             _viewModel?.ExitCameraView();
             _orbiting = true;
-            _lastPointer = _altPressPoint;
+            _lastPointer = ToPoint(_inputState.AltPressPoint);
             _source?.CameraButton(0, true);
         }
 
-        if (_rightPressed && !_rightDragging &&
-            !ViewportPointerGesture.IsContextClick(
-                point.Position.X - _rightPressPoint.X,
-                point.Position.Y - _rightPressPoint.Y))
+        if (_inputState.ShouldBeginRightDrag(ToVector(point.Position)))
         {
             BeginRightDragOrbit();
         }
@@ -2840,18 +2838,17 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         }
 
-        if (_pickArmed && Distance(point.Position, _pickOrigin) > 4d)
-            _pickArmed = false;
+        _inputState.DisarmPickIfMoved(ToVector(point.Position));
     }
 
     private void BeginRightDragOrbit()
     {
-        if (!_rightPressed || _rightDragging)
+        if (!_inputState.RightPressed || _inputState.RightDragging)
             return;
         _viewModel?.ExitCameraView();
-        _rightDragging = true;
+        _inputState.MarkRightDragStarted();
         _orbiting = true;
-        _lastPointer = _rightPressPoint;
+        _lastPointer = ToPoint(_inputState.RightPressPoint);
         _source?.CameraButton(1, true);
     }
 
@@ -2920,8 +2917,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         }
         if (node is null)
             return;
-        var point = new Vector2((float)(_pickOrigin.X - paneX),
-            (float)(_pickOrigin.Y - paneY));
+        var pickOrigin = _inputState.PickOrigin;
+        var point = new Vector2((float)(pickOrigin.X - paneX),
+            (float)(pickOrigin.Y - paneY));
         if (sceneVm.MeshEditEnabled)
             sceneVm.PickMeshElementAt(node, point, _viewProjection,
                 (float)paneWidth, (float)paneHeight, _pickAdditive);
@@ -3520,26 +3518,12 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         MarqueeOverlay.IsVisible = false;
         var points = _marqueeShape == SceneViewportSelectionShape.Lasso
             ? _marqueePoints
-            : SampleGestureCircle(_marqueeOrigin, _marqueeCurrent);
+            : ViewportPanelSelectionPolicy
+                .SampleCircle(ToVector(_marqueeOrigin), ToVector(_marqueeCurrent))
+                .Select(ToPoint)
+                .ToList();
         GesturePolyline.Points = points.ToList();
         GesturePolyline.IsVisible = points.Count >= 2;
-    }
-
-    private static List<Point> SampleGestureCircle(Point center, Point edge)
-    {
-        const int segments = 48;
-        var dx = edge.X - center.X;
-        var dy = edge.Y - center.Y;
-        var radius = Math.Sqrt(dx * dx + dy * dy);
-        var points = new List<Point>(segments);
-        for (var i = 0; i < segments; i++)
-        {
-            var angle = Math.PI * 2d * i / segments;
-            points.Add(new Point(
-                center.X + Math.Cos(angle) * radius,
-                center.Y + Math.Sin(angle) * radius));
-        }
-        return points;
     }
 
     private void OnCanvasPointerExited(object? sender, PointerEventArgs e)
@@ -3568,11 +3552,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                 KeyModifiers.None);
         }
         _orbiting = false;
-        _rightPressed = false;
-        _rightDragging = false;
+        _inputState.Reset();
         _contextPickPending = false;
         _contextPickFrames = 0;
-        _pickArmed = false;
         _pickPendingFrames = 0;
         _focusClickCount = 0;
         _focusOnPick = false;
@@ -3582,7 +3564,6 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         _circlePainting = false;
         HideProportionalFalloffRing();
         _marqueePendingFrames = 0;
-        _altClickPending = false;
         _cyclePickPending = false;
         _cyclePendingFrames = 0;
         if (_splitDragAxis != 0)
@@ -3630,11 +3611,10 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         }
 
-        if (_rightPressed)
+        if (_inputState.RightPressed)
         {
-            var wasDragging = _rightDragging;
-            _rightPressed = false;
-            _rightDragging = false;
+            var action = _inputState.ReleaseRight();
+            var wasDragging = action == ViewportRightReleaseAction.EndOrbit;
             if (wasDragging || _orbiting)
             {
                 _orbiting = false;
@@ -3651,14 +3631,13 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         }
 
-        if (_altClickPending)
+        if (_inputState.AltClickPending)
         {
-            _altClickPending = false;
             var position = e.GetPosition(ViewportCanvas);
-            var moved = Distance(position, _altPressPoint) > 4d;
+            var clicked = _inputState.CompleteAltClick(ToVector(position));
             e.Pointer.Capture(null);
             e.Handled = true;
-            if (!moved)
+            if (clicked)
                 StartCyclePick(position);
             _source?.ReleaseCameraInput();
             return;
@@ -3788,7 +3767,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                     // press path, so the fallback must issue the point pick here or
                     // single-click selection is unreachable on EngineHost.
                     _marqueeFilterRegion = null;
-                    _pickOrigin = _marqueeCurrent;
+                    _inputState.SetPickOrigin(ToVector(_marqueeCurrent));
                     _focusOnPick = focusCandidate;
                     var accepted = _source.RequestPick(
                         (float)(_marqueeCurrent.X * scale),
@@ -3823,12 +3802,13 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         }
 
-        if (_pickArmed && _source is { Capabilities.SupportsPick: true })
+        if (_inputState.PickArmed && _source is { Capabilities.SupportsPick: true })
         {
             var scale = ViewportGrid.RenderScaling;
             var position = e.GetPosition(ViewportCanvas);
-            var dx = position.X - _pickOrigin.X;
-            var dy = position.Y - _pickOrigin.Y;
+            var pickOrigin = ToPoint(_inputState.PickOrigin);
+            var dx = position.X - pickOrigin.X;
+            var dy = position.Y - pickOrigin.Y;
             _focusOnPick = ViewportGesturePolicy.ShouldFocusAfterClick(
                 _focusClickCount, dx, dy);
             _focusClickCount = 0;
@@ -3850,7 +3830,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             _source?.CameraButton(0, false);
         }
 
-        _pickArmed = false;
+        _inputState.DisarmPick();
         _viewModel?.SetDelta(string.Empty);
     }
 
@@ -4185,7 +4165,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             }
         }
 
-        if (_rightPressed &&
+        if (_inputState.RightPressed &&
             e.Key is Key.W or Key.A or Key.S or Key.D or Key.Q or Key.E)
         {
             // Right mouse owns WASD/QE in fly mode. Writing W/E to the tool

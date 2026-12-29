@@ -117,9 +117,11 @@ public sealed class SceneFramePresenter
         // Async frames already arrive in Avalonia top-left row order, so the
         // common stride-equals-width*4 case is one whole-buffer copy from the
         // packet's pixel offset (header excluded).
+        var bitmap = _bitmap;
+        if (bitmap is null) return false;
         var rowBytes = frame.Width * 4;
         var payloadBytes = frame.Width * frame.Height * 4;
-        using (var framebuffer = _bitmap.Lock())
+        using (var framebuffer = bitmap.Lock())
         {
             if (framebuffer.RowBytes == rowBytes)
             {
@@ -149,14 +151,10 @@ public sealed class SceneFramePresenter
     {
         if (bitmap is null)
             return;
-        if (!Dispatcher.UIThread.CheckAccess())
-        {
-            bitmap.Dispose();
-            return;
-        }
         // The compositor can still hold the last draw list for one frame;
-        // defer disposal past rendering so the old surface is never used
-        // after its platform resource is released.
+        // always dispose on the UI thread and defer past rendering so the
+        // old surface is never used after its platform resource is released,
+        // even when Reset is triggered from a worker thread.
         Dispatcher.UIThread.Post(bitmap.Dispose, DispatcherPriority.Background);
     }
 }

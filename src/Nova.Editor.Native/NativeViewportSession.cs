@@ -44,10 +44,25 @@ public readonly record struct EngineLogPollInfo(
 public sealed class NativeViewportSession : IDisposable
 {
     private readonly IntPtr _host;
-    private readonly byte[] _frameBuffer = new byte[EditorBridgeApi.MaxPacketBytes];
-    private readonly byte[] _gameFrameBuffer = new byte[EditorBridgeApi.MaxPacketBytes];
+    private byte[]? _frameBuffer;
+    private byte[]? _gameFrameBuffer;
     private byte[] _frameRgba = Array.Empty<byte>();
     private byte[] _gameFrameRgba = Array.Empty<byte>();
+    private readonly ViewportFrameGeneration _frameGeneration = new();
+    private readonly ViewportFrameGeneration _gameFrameGeneration = new();
+    private const int InitialFrameWidth = 800;
+    private const int InitialFrameHeight = 600;
+    private const int InitialGameViewWidth = 480;
+    private const int InitialGameViewHeight = 270;
+    private const int FrameBufferReclaimMinSavedBytes = 1024 * 1024;
+    private int _desiredFrameWidth = InitialFrameWidth;
+    private int _desiredFrameHeight = InitialFrameHeight;
+    private int _observedFrameWidth = InitialFrameWidth;
+    private int _observedFrameHeight = InitialFrameHeight;
+    private int _desiredGameViewWidth = InitialGameViewWidth;
+    private int _desiredGameViewHeight = InitialGameViewHeight;
+    private int _observedGameViewWidth = InitialGameViewWidth;
+    private int _observedGameViewHeight = InitialGameViewHeight;
     private readonly byte[] _logPollBuffer = GC.AllocateArray<byte>(
         EditorBridgeApi.EngineLogPollBufferBytes, pinned: true);
     private readonly byte[] _logPollBufferV2 = GC.AllocateArray<byte>(
@@ -214,6 +229,10 @@ public sealed class NativeViewportSession : IDisposable
     public float LastFrameSeconds { get; private set; }
 
     public int FrameFetchBufferAllocations => _frameFetchAllocations;
+
+    public int FrameBufferCapacity => _frameBuffer?.Length ?? 0;
+
+    public int GameFrameBufferCapacity => _gameFrameBuffer?.Length ?? 0;
 
     public TransportState TransportState => _transportState;
 
@@ -1135,35 +1154,97 @@ public sealed class NativeViewportSession : IDisposable
             selectionText, null, null, input, ref result);
     }
 
+    private static int PacketBytesFor(int width, int height)
+    {
+        if (width <= 0 || height <= 0 ||
+            width > ViewportFrameCodec.MaxWidth ||
+            height > ViewportFrameCodec.MaxHeight)
+            return 0;
+        return checked(ViewportFrameCodec.HeaderBytes + width * height * 4);
+    }
+
+    private void EnsurePacketBuffer(
+        ref byte[]? buffer, int width, int height,
+        int fallbackWidth, int fallbackHeight)
+    {
+        var required = PacketBytesFor(width, height);
+        if (required == 0)
+            required = PacketBytesFor(fallbackWidth, fallbackHeight);
+        var needsAllocation = buffer is null || buffer.Length < required;
+        var needsReclaim = buffer is not null && buffer.Length > required &&
+            (long)buffer.Length > (long)required * 2 &&
+            buffer.Length - required >= FrameBufferReclaimMinSavedBytes;
+        if (!needsAllocation && !needsReclaim)
+            return;
+        buffer = new byte[required];
+        _frameFetchAllocations++;
+    }
+
+    private byte[] GetFrameBuffer()
+    {
+        var width = Math.Max(_desiredFrameWidth, _observedFrameWidth);
+        var height = Math.Max(_desiredFrameHeight, _observedFrameHeight);
+        EnsurePacketBuffer(ref _frameBuffer, width, height,
+            InitialFrameWidth, InitialFrameHeight);
+        return _frameBuffer!;
+    }
+
+    private byte[] GetGameFrameBuffer()
+    {
+        var width = Math.Max(_desiredGameViewWidth, _observedGameViewWidth);
+        var height = Math.Max(_desiredGameViewHeight, _observedGameViewHeight);
+        EnsurePacketBuffer(ref _gameFrameBuffer, width, height,
+            InitialGameViewWidth, InitialGameViewHeight);
+        return _gameFrameBuffer!;
+    }
+
+    public bool TryFetchFrameLease(out ViewportFrameLease? lease)
+    {
+        lease = null;
+        if (!TryFetchFrame(out var frame) || frame is null)
+            return false;
+        lease = frame.AcquireLease();
+        return true;
+    }
+
+    public bool TryFetchGameViewFrameLease(out ViewportFrameLease? lease)
+    {
+        lease = null;
+        if (!TryFetchGameViewFrame(out var frame) || frame is null)
+            return false;
+        lease = frame.AcquireLease();
+        return true;
+    }
+
     public bool TryFetchFrame(out ViewportFrame? frame)
     {
         frame = null;
         if (!IsOpen || _disposed)
             return false;
 
-        if (_frameFetchAllocations == 0)
-            _frameFetchAllocations = 1;
-
+        var frameBuffer = GetFrameBuffer();
         var result = default(EditorBridgeApi.RuntimeResult);
         var code = EditorBridgeApi.EngineHost_Fetch(
             _host, EditorBridgeApi.OpGetPresentationFrame, 0,
-            null, null, null, _frameBuffer, _frameBuffer.Length, ref result);
+            null, null, null, frameBuffer, frameBuffer.Length, ref result);
 
         if (code < 0 || result.Status == EditorBridgeApi.StatusNoNewFrame || code == 0)
             return false;
 
+        var generation = _frameGeneration.Advance();
         if (!ViewportFrameCodec.TryDecode(
-                _frameBuffer, code, out frame, out _, _frameRgba))
+                frameBuffer, code, out frame, out _, _frameRgba,
+                generation, _frameGeneration))
             return false;
-        _frameRgba = frame!.Rgba;
+        if (frame is null) return false;
+        _frameRgba = frame.Rgba;
+        _observedFrameWidth = frame.Width;
+        _observedFrameHeight = frame.Height;
 
         if (TryGetFrameMetadata(out var metadata) && metadata.FrameId == frame.FrameId)
-            frame = new ViewportFrame(frame.FrameId, frame.Width, frame.Height, frame.Rgba)
-            {
-                Metadata = metadata,
-            };
+            frame = frame.WithMetadata(metadata);
 
-        LastFrameId = frame!.FrameId;
+        LastFrameId = frame.FrameId;
         return true;
     }
 
@@ -1174,9 +1255,7 @@ public sealed class NativeViewportSession : IDisposable
         if (!IsOpen || _disposed)
             return false;
 
-        if (_frameFetchAllocations == 0)
-            _frameFetchAllocations = 1;
-
+        var frameBuffer = GetFrameBuffer();
         var result = default(EditorBridgeApi.RuntimeResult);
         // v1.36: arg0=3 uses the same bounded PBO ring but writes the packet in
         // top-left row order, so the managed side can present it without a
@@ -1184,7 +1263,7 @@ public sealed class NativeViewportSession : IDisposable
         var topLeft = SupportsTopLeftFrameRows;
         var code = EditorBridgeApi.EngineHost_Fetch(
             _host, EditorBridgeApi.OpGetPresentationFrame, topLeft ? 3 : 2,
-            null, null, null, _frameBuffer, _frameBuffer.Length, ref result);
+            null, null, null, frameBuffer, frameBuffer.Length, ref result);
         if (code == 0 && result.Status == EditorBridgeApi.StatusNoNewFrame)
         {
             pending = true;
@@ -1193,27 +1272,30 @@ public sealed class NativeViewportSession : IDisposable
         if (code < 0)
             return false;
 
+        var generation = _frameGeneration.Advance();
         if (topLeft)
         {
             if (!ViewportFrameCodec.TryDecodeTopLeft(
-                    _frameBuffer, code, out frame, out _))
+                    frameBuffer, code, out frame, out _,
+                    generation, _frameGeneration))
                 return false;
         }
         else
         {
             if (!ViewportFrameCodec.TryDecode(
-                    _frameBuffer, code, out frame, out _, _frameRgba))
+                    frameBuffer, code, out frame, out _, _frameRgba,
+                    generation, _frameGeneration))
                 return false;
-            _frameRgba = frame!.Rgba;
+            if (frame is null) return false;
+            _frameRgba = frame.Rgba;
         }
+        if (frame is null) return false;
+        _observedFrameWidth = frame.Width;
+        _observedFrameHeight = frame.Height;
 
         if (TryGetFrameMetadata(out var metadata) && metadata.FrameId == frame.FrameId)
-            frame = new ViewportFrame(frame.FrameId, frame.Width, frame.Height,
-                frame.Rgba, frame.RgbaOffset)
-            {
-                Metadata = metadata,
-            };
-        LastFrameId = frame!.FrameId;
+            frame = frame.WithMetadata(metadata);
+        LastFrameId = frame.FrameId;
         return true;
     }
 
@@ -1226,7 +1308,15 @@ public sealed class NativeViewportSession : IDisposable
         var code = EditorBridgeApi.EngineHost_Dispatch(
             _host, EditorBridgeApi.OpSetGameView, enabled ? 1 : 0, 0,
             null, null, null, size, ref result);
-        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+        var ok = code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+        if (ok && enabled && width > 0 && height > 0 &&
+            width <= ViewportFrameCodec.MaxWidth &&
+            height <= ViewportFrameCodec.MaxHeight)
+        {
+            _desiredGameViewWidth = width;
+            _desiredGameViewHeight = height;
+        }
+        return ok;
     }
 
     public bool TryFetchGameViewFrame(out ViewportFrame? frame)
@@ -1234,16 +1324,22 @@ public sealed class NativeViewportSession : IDisposable
         frame = null;
         if (!IsOpen || _disposed)
             return false;
+        var gameFrameBuffer = GetGameFrameBuffer();
         var result = default(EditorBridgeApi.RuntimeResult);
         var code = EditorBridgeApi.EngineHost_Fetch(
             _host, EditorBridgeApi.OpGetGameViewFrame, 0,
-            null, null, null, _gameFrameBuffer, _gameFrameBuffer.Length, ref result);
+            null, null, null, gameFrameBuffer, gameFrameBuffer.Length, ref result);
         if (code <= 0 || result.Status != EditorBridgeApi.StatusSuccess)
             return false;
+        var generation = _gameFrameGeneration.Advance();
         if (!ViewportFrameCodec.TryDecode(
-                _gameFrameBuffer, code, out frame, out _, _gameFrameRgba))
+                gameFrameBuffer, code, out frame, out _, _gameFrameRgba,
+                generation, _gameFrameGeneration))
             return false;
-        _gameFrameRgba = frame!.Rgba;
+        if (frame is null) return false;
+        _gameFrameRgba = frame.Rgba;
+        _observedGameViewWidth = frame.Width;
+        _observedGameViewHeight = frame.Height;
         return true;
     }
 
@@ -1253,13 +1349,14 @@ public sealed class NativeViewportSession : IDisposable
         pending = false;
         if (!IsOpen || _disposed)
             return false;
+        var gameFrameBuffer = GetGameFrameBuffer();
         var result = default(EditorBridgeApi.RuntimeResult);
         // v1.36: arg0=2 is the async top-left mode for the PiP surface. Older
         // hosts only understand arg0=1 and keep the bottom-up rows.
         var topLeft = SupportsTopLeftFrameRows;
         var code = EditorBridgeApi.EngineHost_Fetch(
             _host, EditorBridgeApi.OpGetGameViewFrame, topLeft ? 2 : 1,
-            null, null, null, _gameFrameBuffer, _gameFrameBuffer.Length, ref result);
+            null, null, null, gameFrameBuffer, gameFrameBuffer.Length, ref result);
         if (code == 0 && result.Status == EditorBridgeApi.StatusNoNewFrame)
         {
             pending = true;
@@ -1267,19 +1364,26 @@ public sealed class NativeViewportSession : IDisposable
         }
         if (code <= 0 || result.Status != EditorBridgeApi.StatusSuccess)
             return false;
+        var generation = _gameFrameGeneration.Advance();
         if (topLeft)
         {
             if (!ViewportFrameCodec.TryDecodeTopLeft(
-                    _gameFrameBuffer, code, out frame, out _))
+                    gameFrameBuffer, code, out frame, out _,
+                    generation, _gameFrameGeneration))
                 return false;
         }
         else
         {
             if (!ViewportFrameCodec.TryDecode(
-                    _gameFrameBuffer, code, out frame, out _, _gameFrameRgba))
+                    gameFrameBuffer, code, out frame, out _, _gameFrameRgba,
+                    generation, _gameFrameGeneration))
                 return false;
-            _gameFrameRgba = frame!.Rgba;
+            if (frame is null) return false;
+            _gameFrameRgba = frame.Rgba;
         }
+        if (frame is null) return false;
+        _observedGameViewWidth = frame.Width;
+        _observedGameViewHeight = frame.Height;
         return true;
     }
 
@@ -1292,7 +1396,14 @@ public sealed class NativeViewportSession : IDisposable
         var code = EditorBridgeApi.EngineHost_Dispatch(
             _host, EditorBridgeApi.OpSetViewportSize, 0, 0,
             null, null, null, new[] { (float)width, (float)height }, ref result);
-        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+        var ok = code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+        if (ok && width <= ViewportFrameCodec.MaxWidth &&
+            height <= ViewportFrameCodec.MaxHeight)
+        {
+            _desiredFrameWidth = width;
+            _desiredFrameHeight = height;
+        }
+        return ok;
     }
 
     public bool SetGrid(bool visible, float cellSize, float opacity, int plane = 0)
@@ -2299,15 +2410,33 @@ public sealed class NativeViewportSession : IDisposable
         if (!IsOpen || _disposed || !SupportsEditorScripts)
             return false;
 
+        const int maxResultBytes = 4 * 1024 * 1024;
         var buffer = new byte[EditorBridgeApi.EditorScriptResultBytes];
-        var result = default(EditorBridgeApi.RuntimeResult);
-        var code = EditorBridgeApi.EngineHost_Fetch(
-            _host, EditorBridgeApi.OpGetEditorScriptResult, 0,
-            null, null, null, buffer, buffer.Length, ref result);
-        if (code < 0 || result.Status != EditorBridgeApi.StatusSuccess)
-            return false;
+        using var collected = new System.IO.MemoryStream();
+        var offset = 0;
+        while (true)
+        {
+            var result = default(EditorBridgeApi.RuntimeResult);
+            var code = EditorBridgeApi.EngineHost_Fetch(
+                _host, EditorBridgeApi.OpGetEditorScriptResult, offset,
+                "chunk", null, null, buffer, buffer.Length, ref result);
+            if (code < 0 || result.Status != EditorBridgeApi.StatusSuccess ||
+                code > maxResultBytes)
+                return false;
 
-        json = System.Text.Encoding.UTF8.GetString(buffer, 0, code);
+            var total = code;
+            if (offset >= total)
+                break;
+            var take = Math.Min(buffer.Length, total - offset);
+            if (take <= 0)
+                return false;
+            collected.Write(buffer, 0, take);
+            offset += take;
+            if (offset >= total)
+                break;
+        }
+
+        json = System.Text.Encoding.UTF8.GetString(collected.ToArray());
         return true;
     }
 

@@ -2,6 +2,7 @@
   <PropertyGroup>
     <RootNamespace>Nova.UI.Core</RootNamespace>
     <AssemblyName>Nova.UI.Core</AssemblyName>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Nova.UI.Abstractions\Nova.UI.Abstractions.csproj" />

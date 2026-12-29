@@ -579,6 +579,16 @@ public partial class EditorShellView : UserControl, IDisposable
         UpdateDockState();
     }
 
+    public event Action? PluginsRequested;
+
+    private void OnPluginsMenuClick(object? sender, RoutedEventArgs e)
+        => PluginsRequested?.Invoke();
+
+    public event Action? AgentTraceRequested;
+
+    private void OnAgentTraceMenuClick(object? sender, RoutedEventArgs e)
+        => AgentTraceRequested?.Invoke();
+
     private void OnMeasurementsMenuClick(object? sender, RoutedEventArgs e)
     {
         if (DockWorkspace is not { IsDisposed: false } dock)
