@@ -52,6 +52,10 @@ namespace Engine {
         void SetCurrentMode(ViewMode mode) { m_CurrentMode = mode; }
         ViewMode GetCurrentMode() const { return m_CurrentMode; }
 
+        /// True when the production shader/post path actually implements the
+        /// mode (same predicate as the EngineHost view-mode boundary).
+        static bool IsModeSupported(ViewMode mode);
+
         // ── 模式变更回调 ──
         using ModeChangeCallback = std::function<void(ViewMode newMode)>;
         void SetModeChangeCallback(ModeChangeCallback cb) { m_ModeChangeCallback = std::move(cb); }

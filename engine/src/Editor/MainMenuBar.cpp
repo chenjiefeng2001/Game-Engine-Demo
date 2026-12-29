@@ -1,5 +1,6 @@
 #include "Engine/Editor/MainMenuBar.h"
 #include "Engine/Core/EngineSettings.h"
+#include "Engine/Core/EngineVersion.h"
 #include <imgui.h>
 
 namespace Engine {
@@ -10,12 +11,14 @@ namespace Engine {
         // 右侧状态信息
         // UI 层级审计（GP-DX-011）：窄窗口下 SameLine(Width-160) 会与左侧菜单
         // 重叠 —— 仅在剩余宽度足够容纳文本时绘制，否则跳过。
-        const char* versionLabel = "Engine Editor v0.1";
-        const float labelWidth = ImGui::CalcTextSize(versionLabel).x;
+        const std::string versionLabel =
+            FormatEngineVersionLabel("Engine Editor");
+        const float labelWidth = ImGui::CalcTextSize(versionLabel.c_str()).x;
         const float menuCursorX = ImGui::GetCursorPosX();
         if (ImGui::GetWindowWidth() - menuCursorX > labelWidth + 16.0f) {
             ImGui::SameLine(ImGui::GetWindowWidth() - labelWidth - 12.0f);
-            ImGui::TextColored(ImVec4(0.5f, 0.5f, 0.5f, 1.0f), "%s", versionLabel);
+            ImGui::TextColored(ImVec4(0.5f, 0.5f, 0.5f, 1.0f), "%s",
+                               versionLabel.c_str());
         }
         ImGui::EndMainMenuBar();
     }
@@ -262,7 +265,9 @@ namespace Engine {
             ImGui::OpenPopup("About Engine");
         }
         if (ImGui::BeginPopupModal("About Engine", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::Text("Game Engine Demo v0.1");
+            const std::string productLabel =
+                FormatEngineVersionLabel("Game Engine Demo");
+            ImGui::Text("%s", productLabel.c_str());
             ImGui::Separator();
             ImGui::Text("Built with OpenGL 4.6 + Dear ImGui");
             ImGui::Text("Libraries:");
@@ -270,6 +275,7 @@ namespace Engine {
             ImGui::BulletText("GLAD — OpenGL Loader");
             ImGui::BulletText("glm — Mathematics");
             ImGui::BulletText("box2d — 2D Physics");
+            ImGui::BulletText("Jolt Physics — 3D Physics");
             ImGui::BulletText("OpenAL Soft — 3D Audio");
             ImGui::BulletText("spdlog — Logging");
             ImGui::BulletText("stb — Image Loading");
@@ -307,9 +313,12 @@ namespace Engine {
                 ImGui::InputInt("Window Width",  &gfx.windowWidth);
                 ImGui::InputInt("Window Height", &gfx.windowHeight);
                 ImGui::Checkbox("Fullscreen", &gfx.fullscreen);
+                ImGui::InputInt("Fullscreen Monitor", &gfx.fullscreenMonitor);
                 ImGui::Checkbox("VSync",      &gfx.vsync);
                 ImGui::InputInt("Target FPS", &gfx.targetFPS);
+                ImGui::InputInt("Draw Call Limit", &gfx.drawCallLimit);
                 ImGui::SliderFloat("Render Scale", &gfx.renderScale, 0.25f, 2.0f, "%.2f");
+                ImGui::SliderFloat("Exposure", &gfx.exposure, 0.05f, 16.0f, "%.2f");
                 ImGui::Checkbox("Enable PostFX", &gfx.enablePostFX);
                 ImGui::InputInt("Shadow Map Size", &gfx.shadowMapSize);
                 ImGui::InputInt("MSAA Samples", &gfx.msaaSamples);
@@ -327,6 +336,7 @@ namespace Engine {
                 ImGui::SliderFloat("Music Volume",  &audio.musicVolume, 0.0f, 1.0f, "%.2f");
                 ImGui::SliderFloat("SFX Volume",    &audio.sfxVolume, 0.0f, 1.0f, "%.2f");
                 ImGui::InputInt("Audio Channels",   &audio.audioChannels);
+                ImGui::Checkbox("Muted", &audio.muted);
 
                 ImGui::Unindent();
             }
@@ -337,7 +347,10 @@ namespace Engine {
 
                 ImGui::InputInt("Velocity Iterations", &physics.velocityIterations);
                 ImGui::InputInt("Position Iterations", &physics.positionIterations);
-                ImGui::SliderFloat("Gravity Scale", &physics.gravityScale, 0.0f, 5.0f, "%.2f");
+                ImGui::SliderFloat("Gravity Scale", &physics.gravityScale, 0.0f, 10.0f, "%.2f");
+                ImGui::SliderFloat("Fixed Timestep", &physics.fixedTimestep,
+                                   1.0f / 240.0f, 0.1f, "%.4f");
+                ImGui::SliderInt("Max Catch-up Steps", &physics.maxCatchUpSteps, 0, 16);
 
                 ImGui::Unindent();
             }

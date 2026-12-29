@@ -86,6 +86,21 @@ namespace Engine {
 
         void SetCPUTime(float32 ms) { m_CPUTimeMs = ms; }
         void SetGPUTime(float32 ms) { m_GPUTimeMs = ms; }
+        /// Human-readable frame-cap label for the FPS table (0 = uncapped).
+        static std::string FormatTargetFpsLabel(int32_t cap);
+        /// True when the production renderer actually consumes this ViewMode.
+        static bool IsViewModeExposed(ViewMode mode) {
+            return IsSupportedViewModeValue(static_cast<int32>(mode));
+        }
+        /// True only when the render context has a real texture-debug consumer.
+        static bool IsTextureDebugPanelExposed(const class IRenderContext* ctx);
+        /// True only when the render context actually provides data for mode.
+        static bool IsBufferVisModeExposed(const class IRenderContext* ctx,
+                                           BufferVisMode mode);
+        /// CPU share of a frame: frame time minus measured GPU time when a
+        /// valid GPU profile exists, clamped to >= 0 (otherwise frame time).
+        static float32 ComputeCPUTimeMs(float32 frameTimeMs, float32 gpuTimeMs,
+                                        bool gpuValid);
 
         void SetGeometryCount(uint32 vertexCount, uint32 triangleCount) {
             m_VertexCount   = vertexCount;

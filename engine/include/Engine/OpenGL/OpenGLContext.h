@@ -46,6 +46,7 @@ namespace Engine {
 		uint32 GetAndResetDrawCallCount() override {
 			uint32 count = m_DrawCallCount;
 			m_DrawCallCount = 0;
+			m_DroppedDrawCalls = 0;
 			return count;
 		}
 		uint32 GetDrawCallCount() const override { return m_DrawCallCount; }
@@ -75,6 +76,9 @@ namespace Engine {
 
 		// ── 缓冲区可视化 ──
 		bool ReadDepthBuffer(std::vector<float>& outDepth, int32& outW, int32& outH) override;
+		bool SupportsBufferVisMode(BufferVisMode mode) const override {
+			return mode == BufferVisMode::Depth;
+		}
 
 		// ── 光照与阴影调试 ──
 		LightingDebugFrameData* GetLightingDebugData() override { return &m_LightingDebug; }

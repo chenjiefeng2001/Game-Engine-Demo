@@ -77,8 +77,13 @@ namespace Engine { namespace Plugin {
     // ============================================================
     // 生命周期钩子回调
     // ============================================================
+    struct HookListener {
+        std::function<void()> callback;
+        std::string owner;
+    };
+
     struct EditorHookCallbacks {
-        std::vector<std::function<void()>> listeners;
+        std::vector<HookListener> listeners;
     };
 
     // ============================================================
@@ -158,6 +163,92 @@ namespace Engine { namespace Plugin {
     inline constexpr const char* kPluginAbiVersionSymbol = "EnginePlugin_AbiVersion";
 
     // ============================================================
+    // 声明式插件 Manifest / SemVer / 依赖 DAG（U3.3）
+    // ============================================================
+    struct PluginSemVer {
+        uint32_t major = 0;
+        uint32_t minor = 0;
+        uint32_t patch = 0;
+        std::string prerelease;
+
+        static bool Parse(const std::string& text, PluginSemVer* out);
+        std::string ToString() const;
+        int Compare(const PluginSemVer& other) const;
+    };
+
+    struct PluginDependency {
+        std::string name;
+        std::string versionConstraint; ///< empty or "*" = any
+        bool optional = false;
+    };
+
+    enum class PluginManifestKind {
+        Native,
+        Script,
+        Wasm,
+    };
+
+    std::string PluginKindName(PluginManifestKind kind);
+
+    struct PluginManifest {
+        uint32_t formatVersion = 1;
+        PluginManifestKind kind = PluginManifestKind::Native;
+        std::string id;          ///< stable plugin identity / meta.name
+        std::string name;        ///< display name (defaults to id)
+        std::string version;
+        std::string description;
+        std::string author;
+        std::string website;
+        std::string entry;       ///< plugin-relative shared library path
+        std::vector<std::string> permissions;
+        std::vector<PluginDependency> dependencies;
+    };
+
+    bool IsKnownPluginPermission(const std::string& permission);
+    bool ParsePluginManifestJson(const std::string& json,
+                                 PluginManifest* out,
+                                 std::string* error = nullptr);
+    bool VersionSatisfies(const PluginSemVer& version,
+                          const std::string& constraint,
+                          std::string* error = nullptr);
+    /// Resolves a manifest-relative plugin entry and fails closed if the
+    /// canonical path is missing, not a regular file, or escapes the plugin
+    /// directory (including through symlinks/junctions).
+    bool ResolvePluginEntryPath(const std::string& directory,
+                                const std::string& relativeEntry,
+                                std::string* resolvedPath = nullptr,
+                                std::string* error = nullptr);
+
+    enum class PluginLoadState {
+        Discovered,
+        Loaded,
+        RejectedManifest,
+        RejectedEntry,
+        RejectedMissingDependency,
+        RejectedCycle,
+        RejectedAbi,
+        RejectedMetadata,
+        LoadFailed,
+    };
+
+    struct PluginRecord {
+        std::string directory;
+        std::string manifestPath;
+        std::string entryPath;
+        PluginManifest manifest;
+        PluginLoadState state = PluginLoadState::Discovered;
+        std::string diagnostic;
+        int loadOrder = -1;
+        int64_t loadMicros = 0;
+        std::string loadedVersion;
+        uint64_t updateCalls = 0;
+        uint64_t reloadCount = 0;
+
+        bool IsLoaded() const { return state == PluginLoadState::Loaded; }
+        const char* StateName() const;
+    };
+
+    // ============================================================
     // 插件管理器（单例）
     // ============================================================
     class PluginManager {
@@ -174,17 +265,32 @@ namespace Engine { namespace Plugin {
         /** 关机，卸载所有插件 */
         void Shutdown();
 
-        /** 从目录加载所有插件 */
-        void LoadPluginsFromDirectory(const std::string& dir);
+        /** 从目录加载所有插件。
+         * requireNativePermission=true skips loose libraries and only loads
+         * native manifests declaring the explicit "native.load" permission. */
+        void LoadPluginsFromDirectory(
+            const std::string& dir, bool requireNativePermission = false,
+            const std::set<std::string>& reservedPluginIds = {});
 
         /** 加载单个插件 */
         bool LoadPlugin(std::unique_ptr<Plugin> plugin);
+
+        /** 驱动已加载插件的 OnUpdate（dt 必须为有限非负值） */
+        void Update(float dt);
 
         /** 卸载指定插件 */
         bool UnloadPlugin(const std::string& name);
 
         /** 获取已加载的插件列表 */
         std::vector<PluginMeta> GetLoadedPlugins() const;
+
+        /** 最近一次目录扫描/加载的逐插件记录（含失败原因与耗时） */
+        std::vector<PluginRecord> GetPluginRecords() const;
+        /** 导出管理面板/诊断用的只读 JSON 报告。 */
+        bool WriteReportJson(const std::string& path,
+                             std::string* error = nullptr) const;
+        /** 序列化与 WriteReportJson 相同格式的报告文本。 */
+        std::string SerializeReportJson() const;
 
         // ── 菜单系统 ──
         /** 注册一个菜单项 */
@@ -219,17 +325,24 @@ namespace Engine { namespace Plugin {
             const std::vector<std::string>& deps) const;
 
     private:
+        using DestroyFn = void (*)(Plugin*);
+
+        static void DestroyWithDefaultDeleter(Plugin* plugin);
+        bool LoadPluginWithDeleter(Plugin* raw, DestroyFn destroy);
+
         PluginManager() = default;
         ~PluginManager() = default;
 
-        std::vector<std::unique_ptr<Plugin>> m_Plugins;
+        std::vector<std::unique_ptr<Plugin, DestroyFn>> m_Plugins;
         /// Shared-library handles opened by LoadPluginsFromDirectory.
         /// Kept loaded for the process lifetime (see the ABI comment).
         std::vector<void*> m_LoadedLibraries;
+        std::vector<PluginRecord> m_Records;
         std::vector<MenuItem> m_MenuItems;
         std::unordered_map<std::string, PropertyDrawerInfo> m_PropertyDrawers;
         std::unordered_map<int, EditorHookCallbacks> m_Hooks;
-        mutable std::mutex m_Mutex;
+        std::string m_LoadingPluginName;
+        mutable std::recursive_mutex m_Mutex;
     };
 
 }} // namespace Engine::Plugin

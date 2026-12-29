@@ -46,6 +46,7 @@ namespace Scripting {
         void SetScene(Scene* scene);
         bool HasScene();
         void SetInputProvider(IScriptInputProvider* provider);
+        bool InputIsKeyDown(const std::string& keyName);
         void Reset();                       ///< 测试隔离：清空场景绑定与句柄表
 
         // ── 分域注册 ──
@@ -69,6 +70,40 @@ namespace Scripting {
         bool     HandleSetScale(uint32_t h, float x, float y, float z);
         std::string HandleGetName(uint32_t h);
         uint32_t HandleCount();
+
+        /// 组件反射属性类型（供 Lua/WASM 共享，0=无效/不存在）。
+        enum class ComponentPropertyKind : int32_t {
+            Invalid = 0,
+            Number = 1,
+            Bool = 2,
+            String = 3,
+        };
+
+        // ── 组件句柄操作（Engine.component.* 的 C++ 共享实现）──
+        uint32_t ComponentAdd(uint32_t entityHandle,
+                              const std::string& typeName);
+        bool     ComponentHas(uint32_t entityHandle,
+                              const std::string& typeName);
+        uint32_t ComponentGet(uint32_t entityHandle,
+                              const std::string& typeName);
+        bool     ComponentRemove(uint32_t entityHandle,
+                                 const std::string& typeName);
+        ComponentPropertyKind ComponentPropertyKindOf(
+            uint32_t componentHandle, const std::string& propName);
+        bool     ComponentGetNumber(uint32_t componentHandle,
+                                    const std::string& propName, double& out);
+        bool     ComponentSetNumber(uint32_t componentHandle,
+                                    const std::string& propName, double value);
+        bool     ComponentGetBool(uint32_t componentHandle,
+                                  const std::string& propName, bool& out);
+        bool     ComponentSetBool(uint32_t componentHandle,
+                                  const std::string& propName, bool value);
+        bool     ComponentGetString(uint32_t componentHandle,
+                                    const std::string& propName,
+                                    std::string& out);
+        bool     ComponentSetString(uint32_t componentHandle,
+                                    const std::string& propName,
+                                    const std::string& value);
 
     } // namespace GameplayAPI
 

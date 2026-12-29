@@ -121,10 +121,13 @@ uniform sampler2D u_SSAOMap;uniform bool u_SSAOEnabled=false;uniform float u_SSA
 uniform samplerCube u_IrradianceMap;uniform samplerCube u_PrefilterMap;
 uniform sampler2D u_BRDFLUT;uniform bool u_HasIBL=false;
 uniform float u_IBLIntensity=1.0;
-// v1.50 light probes: nearest baked probe atlas (3x2 tiles of 128, faces
-// +X,-X,+Y,-Y,+Z,-Z). u_ProbeWeight is the per-object smooth falloff over
-// the probe range; 0 keeps the ambient/IBL terms untouched. Diffuse
-// irradiance only (captures are LOD0).
+// v1.50 light probes: nearest baked probe atlas (3x2 tiles of 144 px =
+// 128 px face + 8 px gutter per side, faces +X,-X,+Y,-Y,+Z,-Z, atlas
+// 432x288) with a mip chain. The gutter continues each face past its
+// border so mip filtering never blends a neighbouring face.
+// u_ProbeWeight is the per-object smooth falloff over the probe range; 0
+// keeps the ambient/IBL terms untouched. Diffuse irradiance samples a
+// blurred mip; reflections scale the mip with roughness.
 uniform sampler2D u_ProbeMap;
 uniform float u_ProbeWeight=0;
 uniform bool u_ProbeEnabled=false;
@@ -132,7 +135,14 @@ uniform bool u_ProbeEnabled=false;
 uniform sampler2D u_ProbeMap2;
 uniform float u_ProbeWeight2=0;
 uniform bool u_ProbeEnabled2=false;
-vec3 SampleProbeAtlas(sampler2D probeMap, vec3 dir){
+// Atlas layout and max sampled mip, supplied from LightProbeAtlasLayout.h so
+// gutter size, stride, atlas size and sampling LOD stay in sync.
+uniform float u_ProbeInnerSize=128.0;
+uniform float u_ProbeGutter=8.0;
+uniform float u_ProbeStride=144.0;
+uniform vec2 u_ProbeAtlasSize=vec2(432.0,288.0);
+uniform float u_ProbeMaxLod=3.0;
+vec3 SampleProbeAtlas(sampler2D probeMap, vec3 dir, float lod){
     vec3 ad=abs(dir);
     vec3 f,r,u2;int face;
     if(ad.x>=ad.y&&ad.x>=ad.z){
@@ -154,8 +164,9 @@ vec3 SampleProbeAtlas(sampler2D probeMap, vec3 dir){
     float denom=max(dot(dir,f),1e-5);
     vec2 ndc=vec2(dot(dir,r),dot(dir,u2))/denom;
     vec2 uv=ndc*0.5+0.5;
-    vec2 tile=vec2(float(face%3),float(face/3));
-    return texture(probeMap,(tile+uv)/vec2(3.0,2.0)).rgb;
+    vec2 tilePx=vec2(float(face%3),float(face/3))*u_ProbeStride
+        +u_ProbeGutter+uv*u_ProbeInnerSize;
+    return textureLod(probeMap,tilePx/u_ProbeAtlasSize,lod).rgb;
 }
 
 const float PI=3.14159265358979323846;
@@ -530,14 +541,18 @@ void main(){
         float rawW1=clamp(u_ProbeWeight,0.0,1.0);
         float rawW2=u_ProbeEnabled2?clamp(u_ProbeWeight2,0.0,1.0):0.0;
         float blendW=clamp(rawW1+rawW2,0.0,1.0);
-        vec3 probeIrradiance=SampleProbeAtlas(u_ProbeMap,N);
-        vec3 probeRefl=SampleProbeAtlas(u_ProbeMap,reflect(-V,N));
+        // Diffuse irradiance uses a heavily blurred mip; reflections scale
+        // the mip with roughness so rough surfaces do not sample LOD0.
+        float probeIrradianceLod=u_ProbeMaxLod;
+        float probeReflLod=clamp(roughness*u_ProbeMaxLod,0.0,u_ProbeMaxLod);
+        vec3 probeIrradiance=SampleProbeAtlas(u_ProbeMap,N,probeIrradianceLod);
+        vec3 probeRefl=SampleProbeAtlas(u_ProbeMap,reflect(-V,N),probeReflLod);
         if(rawW2>0.0){
             float rel2=rawW2/max(rawW1+rawW2,1e-5);
             probeIrradiance=mix(probeIrradiance,
-                                SampleProbeAtlas(u_ProbeMap2,N),rel2);
+                                SampleProbeAtlas(u_ProbeMap2,N,probeIrradianceLod),rel2);
             probeRefl=mix(probeRefl,
-                          SampleProbeAtlas(u_ProbeMap2,reflect(-V,N)),rel2);
+                          SampleProbeAtlas(u_ProbeMap2,reflect(-V,N),probeReflLod),rel2);
         }
         vec3 probeAmbient=probeIrradiance*base.rgb*ao*(1.0-metallic);
         ambient=mix(ambient,probeAmbient,blendW);

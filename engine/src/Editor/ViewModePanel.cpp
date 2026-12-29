@@ -36,7 +36,8 @@ namespace Engine {
                 ViewMode::Normal,
                 ViewMode::Unlit,
                 ViewMode::Wireframe,
-                ViewMode::ShadedWireframe
+                ViewMode::XRay,
+                ViewMode::Cavity
             };
             DrawModeGroup(ViewModeGroup::Basic, "Basic Rendering", basicModes,
                           IM_ARRAYSIZE(basicModes), ViewMode::Normal);
@@ -54,7 +55,6 @@ namespace Engine {
                     {ViewMode::GBuffer_Metallic, "Metal"},
                     {ViewMode::GBuffer_Specular, "Spec"},
                     {ViewMode::GBuffer_AO,       "AO"},
-                    {ViewMode::GBuffer_Velocity, "Velocity"},
                 };
                 int itemsPerRow = 4;
                 for (int i = 0; i < IM_ARRAYSIZE(gbModes); ++i) {
@@ -71,8 +71,7 @@ namespace Engine {
                 struct LightMode { ViewMode mode; const char* label; };
                 LightMode lightModes[] = {
                     {ViewMode::LightingOnly,    "Lighting Only"},
-                    {ViewMode::LightmapDensity, "LM Density"},
-                    {ViewMode::Overdraw,        "Overdraw"},
+                    {ViewMode::Rendered,        "Rendered"},
                 };
                 int itemsPerRow = 3;
                 for (int i = 0; i < IM_ARRAYSIZE(lightModes); ++i) {
@@ -83,25 +82,9 @@ namespace Engine {
             }
         }
 
-        // ── 4. Diagnostic ──
-        {
-            if (ImGui::TreeNodeEx("Diagnostic Views", ImGuiTreeNodeFlags_DefaultOpen)) {
-                struct DiagMode { ViewMode mode; const char* label; };
-                DiagMode diagModes[] = {
-                    {ViewMode::ShaderComplexity, "Complexity"},
-                    {ViewMode::LODColoration,    "LOD Color"},
-                    {ViewMode::CollisionDebug,   "Collision"},
-                    {ViewMode::UVOverlap,        "UV Check"},
-                    {ViewMode::VertexOverdraw,   "Vtx Density"},
-                };
-                int itemsPerRow = 3;
-                for (int i = 0; i < IM_ARRAYSIZE(diagModes); ++i) {
-                    if (i > 0 && (i % itemsPerRow) != 0) ImGui::SameLine();
-                    DrawModeButton(diagModes[i].mode, diagModes[i].label);
-                }
-                ImGui::TreePop();
-            }
-        }
+        // Diagnostic modes (Velocity / Overdraw / Complexity / LOD /
+        // Collision / UV overlap / vertex density) have no production
+        // shader consumer and are intentionally not offered as buttons.
 
         ImGui::Separator();
 
@@ -116,7 +99,9 @@ namespace Engine {
             case ViewMode::Normal:           hint = "Full shading with lighting."; break;
             case ViewMode::Unlit:            hint = "Shows only base color/albedo, no lighting."; break;
             case ViewMode::Wireframe:        hint = "Triangle wireframe overlay."; break;
-            case ViewMode::ShadedWireframe:  hint = "Colored wireframe + semi-transparent shaded interior."; break;
+            case ViewMode::XRay:             hint = "See-through translucent shell without depth rejection."; break;
+            case ViewMode::Cavity:           hint = "Shaded color with screen-space Cavity/AO post."; break;
+            case ViewMode::Rendered:         hint = "Filmic exposure + ACES tone mapping + sRGB encode."; break;
 
             case ViewMode::GBuffer_Normal:   hint = "World-space normals mapped to RGB. Red=X, Green=Y, Blue=Z."; break;
             case ViewMode::GBuffer_Depth:    hint = "Linear depth: white=near, black=far. Check for inverted or z-fighting."; break;
@@ -173,7 +158,12 @@ namespace Engine {
         ImGui::TreePop();
     }
 
+    bool ViewModePanel::IsModeSupported(ViewMode mode) {
+        return IsSupportedViewModeValue(static_cast<int32>(mode));
+    }
+
     void ViewModePanel::DrawModeButton(ViewMode mode, const char* label) {
+        if (!IsModeSupported(mode)) return;
         bool isSelected = (m_CurrentMode == mode);
 
         // 选中状态高亮

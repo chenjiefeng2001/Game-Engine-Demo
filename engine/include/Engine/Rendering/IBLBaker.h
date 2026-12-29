@@ -23,6 +23,7 @@ struct GladGLContext;
 namespace Engine {
 
     class IGraphicsFactory;
+    class IRenderContext;
     class Shader;
     class Texture;
 
@@ -64,6 +65,9 @@ namespace Engine {
                             const std::string& hdrPath,
                             const IBLBakerConfig& config = {});
 
+            void SetDrawCallSink(IRenderContext* sink) {
+                m_DrawCallSink = sink;
+            }
             bool ComputeAll();
             bool ComputeIrradianceMap();
             bool ComputePrefilteredMap();
@@ -92,6 +96,7 @@ namespace Engine {
             IBLData m_Result;
             IGraphicsFactory* m_Factory = nullptr;
             GladGLContext* m_GL = nullptr;
+            IRenderContext* m_DrawCallSink = nullptr;
 
             std::shared_ptr<Shader> m_EquirectShader;
             std::shared_ptr<Shader> m_IrradianceShader;

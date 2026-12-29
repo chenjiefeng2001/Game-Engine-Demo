@@ -32,6 +32,7 @@
 #include "Engine/OpenAL/OpenALAudioEngine.h"
 #include "Engine/Rendering/HiZPyramid.h"
 #include "Engine/Rendering/IBLBaker.h"
+#include "Engine/Rendering/LightProbeAtlasLayout.h"
 #include "Engine/Rendering/PostProcessPipeline.h" // GetJitterOffset (TAA)
 #include "Engine/Rendering/GPUParticleSystem.h"
 #include "Engine/Core/PostProcessingDebug.h"       // AAType
@@ -70,8 +71,14 @@
 #include <array>
 #include <cstdio>
 #include <map>
+#include <imgui.h>
 
 namespace Engine {
+
+namespace {
+constexpr const char* kEngineSettingsPath =
+    "assets/config/engine_settings.json";
+}
 
 // 静态成员定义
 ConsolePanel* Application::s_ConsolePanel = nullptr;
@@ -87,6 +94,7 @@ bool Application::IsSubsystemAllocatorPresent() {
 Application::Application(IGraphicsFactory &factory, bool headless)
     : m_Factory(factory), m_TextureManager(factory), m_Headless(headless) {
   s_Instance = this;
+  WireMenuManagerCallbacks();
 
   m_SubsystemManager.Add("Window", SubsystemPhase::Platform,
                          [this]() { return InitWindow(); });
@@ -157,6 +165,14 @@ bool Application::RequestQuit() {
   if (!m_Window) return false;
   m_Window->SetShouldClose(true);
   return true;
+}
+
+void Application::SetWindowForTesting(std::unique_ptr<IWindow> window) {
+  m_Window = std::move(window);
+}
+
+void Application::SetActiveSettingsPathForTesting(const std::string& path) {
+  m_SettingsPath = path;
 }
 
 bool Application::InitializeHeadless() {
@@ -256,6 +272,7 @@ void Application::Shutdown() {
     Time::Shutdown();
     m_Initialized = false;
   }
+  Audio::SetMaxActiveOneShots(0);
   m_ShutdownComplete = true;
   m_Factory.SetAllocator(nullptr);
   if (s_Instance == this) s_Instance = nullptr;
@@ -274,14 +291,16 @@ bool Application::InitWindow() {
   // Engine settings drive the production shadow/MSAA tiers below;
   // Load never fails (missing/malformed file falls back to defaults).
   // Same path the editor Preferences window uses, so one file rules.
-  m_EngineSettings.Load("assets/config/engine_settings.json");
+  m_EngineSettings.Load(kEngineSettingsPath);
+  m_SettingsPath = kEngineSettingsPath;
   const EngineSettings::Graphics gfx = m_EngineSettings.GetGraphics();
   int winW = std::max(320, std::min(gfx.windowWidth, 16384));
   int winH = std::max(200, std::min(gfx.windowHeight, 16384));
-  // A transient console size (r_resolution) wins over settings.
+  // A transient console size (r_resolution) wins over settings, but must
+  // stay inside the same Preferences/runtime window range.
   if (m_PendingWindowWidth > 0 && m_PendingWindowHeight > 0) {
-    winW = m_PendingWindowWidth;
-    winH = m_PendingWindowHeight;
+    winW = std::clamp(m_PendingWindowWidth, 320, 16384);
+    winH = std::clamp(m_PendingWindowHeight, 200, 16384);
   }
   m_PendingWindowWidth = winW;
   m_PendingWindowHeight = winH;
@@ -291,16 +310,11 @@ bool Application::InitWindow() {
     return false;
   }
   m_Window->SetCursorVisible(m_CursorVisible);
-  m_MenuManager.SetFullscreenChangedCallback([this](bool fullscreen) {
-    if (m_Window) m_Window->SetFullscreen(fullscreen);
-  });
-  if (gfx.fullscreen)
-    m_Window->SetFullscreen(true);
   ApplyEngineSettings(false);
   {
     std::error_code ec;
-    m_SettingsLastWrite = std::filesystem::last_write_time(
-        "assets/config/engine_settings.json", ec);
+    m_SettingsLastWrite =
+        std::filesystem::last_write_time(kEngineSettingsPath, ec);
   }
   Log::Info("Window created {}x{}", winW, winH);
   return true;
@@ -611,11 +625,14 @@ void Application::DispatchSubsystemUpdates(float32 dt) {
 
 void Application::InternalUpdate(float32 dt) {
   PROFILE_ZONE();
-  // Audio upkeep (device health + deferred-release drain) runs even
-  // while the simulation is paused, hence before the pause early-out
-  // below. InternalUpdate only runs on the subsystem-init thread, which
-  // is the audio engine's owner thread.
-  if (ProductionAudioReady()) (void)m_AudioEngine->Update();
+  // Audio upkeep (device health + deferred-release drain + one-shot
+  // reclaim) runs even while the simulation is paused, hence before the
+  // pause early-out below. InternalUpdate only runs on the subsystem-init
+  // thread, which is the audio engine's owner thread.
+  if (ProductionAudioReady()) {
+    (void)m_AudioEngine->Update();
+    Audio::UpdateOneShots(*m_AudioEngine);
+  }
   IInput* rawInput = Input::Get();
 
   bool consoleCaptures = false;
@@ -1083,6 +1100,7 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
   m_Production3DMeshRenderer =
       std::make_shared<MeshRenderer>(m_Factory, context);
   m_Production3DMeshRenderer->SetShader(m_Production3DShader);
+  m_Production3DMeshRenderer->SetExposure(m_ProductionExposure);
   // VP3: 3D mesh Object-ID pass shader (writes attachment 1 only).
   m_ProductionMeshPickShader = m_Factory.CreateShader(
       "assets/shaders/mesh_pick.vert", "assets/shaders/pick.frag");
@@ -1225,6 +1243,20 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
   m_Production3DMeshRenderer->AddLight({Vec3(5.0f, 10.0f, 5.0f),
                                        Vec3(1.0f, 1.0f, 1.0f), 1.0f});
 
+  // v1.50: probe atlas environment background shader. Without it a probe
+  // capture only contains meshes over a black clear, so sampling along a
+  // surface normal replaces the ambient/IBL term with black.
+  m_ProbeEnvShader = m_Factory.CreateShader(
+      "assets/shaders/post_fullscreen.vert", "assets/shaders/probe_env.frag");
+  m_ProbeEnvReady = m_ProbeEnvShader && !m_ProbeEnvShader->IsFailed() &&
+                    m_ProbeEnvShader->IsLoaded();
+  if (m_ProbeEnvReady) {
+    Log::Info("[LightProbe] environment capture background ready");
+  } else {
+    Log::Warn("[LightProbe] environment capture shader failed; probes keep black background");
+    m_ProbeEnvShader.reset();
+  }
+
   // Shadow mapping (ABI v1.53): 4-cascade CSM from the fixed production
   // light direction above. Off by default; the depth shader + GL mapper
   // must both come up or the state honestly reports invalid.
@@ -1258,6 +1290,7 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
   // path (missing asset, non-GL backend, incomplete FBO) leaves m_IBL detached
   // so the shader keeps the honest single-ambient fallback.
   m_ProductionIBLBaker = std::make_shared<Rendering::IBLBaker>();
+  m_ProductionIBLBaker->SetDrawCallSink(GetRenderContext());
   // A source chosen before the first production frame (v1.48) wins over the
   // committed default instead of being overwritten by initialization.
   const std::string environmentPath =
@@ -1325,6 +1358,7 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
   if (m_GL && !m_ProductionRenderGraphDevice) {
     auto glDevice = std::make_unique<Engine::RHI::GL46Device>();
     if (glDevice->InitializeWithGLContext(m_GL, 800, 600)) {
+      glDevice->SetDrawCallSink(GetRenderContext());
       m_ProductionRenderGraphQueue =
           glDevice->GetQueue(Engine::RHI::QueueType::Graphics);
       m_ProductionRenderGraphDevice = std::move(glDevice);
@@ -1464,7 +1498,8 @@ Application::BuildProductionShadowConfig() const {
   // Cascades cover the configured view-depth range even if the
   // camera far plane is raised past it (resolution stays at gameplay
   // range); <=0 in settings means full far coverage.
-  shadowConfig.shadowDistance = std::max(0.0f, gfx.shadowDistance);
+  shadowConfig.shadowDistance =
+      std::clamp(gfx.shadowDistance, 0.0f, 500.0f);
   shadowConfig.lightDir = Vec3::Normalize(Vec3(5.0f, 10.0f, 5.0f));
   shadowConfig.lightPos = Vec3(5.0f, 10.0f, 5.0f);
   return shadowConfig;
@@ -1474,32 +1509,83 @@ void Application::ApplyEngineSettings(bool reinitializeShadow) {
   const EngineSettings::Graphics gfx = m_EngineSettings.GetGraphics();
   m_VSyncEnabled = gfx.vsync;
   if (m_Window) m_Window->SetVSync(gfx.vsync);
-  m_TargetFpsCap = std::max(0, gfx.targetFPS);
+  m_TargetFpsCap = std::clamp(gfx.targetFPS, 0, 1000);
+  m_DrawCallLimit = std::clamp(gfx.drawCallLimit, 0, 100000);
+  if (auto* context = GetRenderContext()) {
+    context->SetDrawCallLimit(static_cast<uint32>(m_DrawCallLimit));
+  }
   m_PostFxEnabled = gfx.enablePostFX;
   m_RenderScale = (std::isfinite(gfx.renderScale) && gfx.renderScale > 0.0f)
                       ? std::max(0.25f, std::min(gfx.renderScale, 2.0f))
                       : 1.0f;
+  const float exposure = std::isfinite(gfx.exposure)
+                             ? std::clamp(gfx.exposure, 0.05f, 16.0f)
+                             : 1.0f;
+  (void)SetProductionExposure(exposure);
   const EngineSettings::Audio audioSettings =
       SanitizeAudioSettings(m_EngineSettings.GetAudio());
-  m_AudioMasterVolume = audioSettings.masterVolume;
+  m_AudioPreMuteVolume = audioSettings.masterVolume;
+  m_AudioMuted = audioSettings.muted;
+  m_AudioMasterVolume = m_AudioMuted ? 0.0f : m_AudioPreMuteVolume;
   m_AudioMusicVolume = audioSettings.musicVolume;
   m_AudioSfxVolume = audioSettings.sfxVolume;
   m_AudioChannels = audioSettings.audioChannels;
-  // Settings are authoritative on (re)load: clear transient mute.
-  m_AudioMuted = false;
-  m_AudioPreMuteVolume = m_AudioMasterVolume;
+  Audio::SetMaxActiveOneShots(m_AudioChannels);
   ApplyAudioSettingsToEngine();
+  // Keep the in-game Settings page display aligned with the loaded config
+  // without treating this sync as a user edit.
+  m_SyncingMenuManager = true;
+  if (std::abs(m_MenuManager.GetMasterVolume() - audioSettings.masterVolume) >
+      1e-6f) {
+    m_MenuManager.SetMasterVolume(audioSettings.masterVolume);
+  }
+  if (std::abs(m_MenuManager.GetSfxVolume() - audioSettings.sfxVolume) >
+      1e-6f) {
+    m_MenuManager.SetSfxVolume(audioSettings.sfxVolume);
+  }
+  // Fullscreen is authoritative for the live window and MenuManager on both
+  // startup (reinitializeShadow=false) and settings reload.
+  if (m_MenuManager.IsFullscreen() != gfx.fullscreen) {
+    m_MenuManager.SetFullscreen(gfx.fullscreen);
+  }
+  m_SyncingMenuManager = false;
+  ApplyFullscreenToWindow(gfx.fullscreen);
+  if (reinitializeShadow) {
+    // Preferences Save & Apply reloads this file; window size edits must take
+    // effect on the live window instead of waiting for the next process
+    // launch. Startup calls ApplyEngineSettings(false) and already created the
+    // window with these dimensions.
+    const int32 width = std::clamp(gfx.windowWidth, 320, 16384);
+    const int32 height = std::clamp(gfx.windowHeight, 200, 16384);
+    m_PendingWindowWidth = width;
+    m_PendingWindowHeight = height;
+    if (m_Window && !gfx.fullscreen) {
+      m_Window->SetWindowSize(width, height);
+    }
+  }
   if (reinitializeShadow && m_GL && m_ProductionShadowMapper) {
     const Rendering::ShadowMapperConfig shadowConfig =
         BuildProductionShadowConfig();
-    if (!m_ProductionShadowMapper->InitializeGL(shadowConfig)) {
-      // Mapper object stays alive but invalid; the renderer already
-      // gates all shadow use on IsValid(), so this degrades honestly.
-      Log::Warn("[Shadow] settings reload: depth mapper re-init failed; "
-                "shadows unavailable");
-    } else {
-      Log::Info("[Shadow] depth mapper reloaded ({}, {} cascades)",
-                shadowConfig.shadowMapSize, shadowConfig.numCascades);
+    const Rendering::ShadowMapperConfig& current =
+        m_ProductionShadowMapper->GetConfig();
+    const bool shadowConfigChanged =
+        !m_ProductionShadowMapper->IsValid() ||
+        current.shadowMapSize != shadowConfig.shadowMapSize ||
+        current.numCascades != shadowConfig.numCascades ||
+        std::abs(current.shadowDistance - shadowConfig.shadowDistance) >
+            1e-6f;
+    // Only rebuild GPU shadow resources when their configuration actually
+    // changed; unrelated settings reloads must not drop a valid mapper.
+    if (shadowConfigChanged) {
+      if (!m_ProductionShadowMapper->InitializeGL(shadowConfig)) {
+        // Mapper object stays alive but invalid; the renderer already
+        // gates all shadow use on IsValid(), so this degrades honestly.
+        Log::Warn("[Shadow] settings reload: depth mapper re-init failed; "
+                  "shadows unavailable");
+      } else {
+        Log::Info("[Shadow] depth mapper reloaded ({}, {} cascades)",
+                  shadowConfig.shadowMapSize, shadowConfig.numCascades);
+      }
     }
   }
 }
@@ -1517,15 +1603,19 @@ EngineSettings::Audio Application::SanitizeAudioSettings(
   out.audioChannels =
       in.audioChannels > 0 ? std::min(in.audioChannels, 512)
                            : defaults.audioChannels;
+  out.muted = in.muted;
   return out;
 }
 
 bool Application::PlayProductionOneShot(AudioClip& clip, Audio::AudioBus bus,
                                         const Vec3& position, float volume) {
   if (!ProductionAudioReady()) return false;
-  Audio::PlayOneShot(*m_AudioEngine, clip, bus, ProductionAudioBusGains(),
-                     position, volume);
-  return true;
+  if (m_AudioChannels > 0 &&
+      Audio::GetActiveOneShotCount() >= m_AudioChannels) {
+    return false;
+  }
+  return Audio::TryPlayOneShot(*m_AudioEngine, clip, bus,
+                               ProductionAudioBusGains(), position, volume);
 }
 
 Audio::AudioBusGains Application::BusGainsFromSettings(
@@ -1559,6 +1649,7 @@ bool Application::InitAudio() {
 
 void Application::ShutdownAudio() {
   if (!m_AudioEngine) return;
+  Audio::StopAllOneShots(*m_AudioEngine);
   if (m_AudioEngine->IsInitialized()) (void)m_AudioEngine->Shutdown();
   m_AudioEngine.reset();
 }
@@ -1577,18 +1668,98 @@ bool Application::ProductionAudioReady() const {
   return m_AudioEngine && m_AudioEngine->IsInitialized();
 }
 
+void Application::WireMenuManagerCallbacks() {
+  m_SyncingMenuManager = true;
+  m_MenuManager.SetFullscreenChangedCallback([this](bool fullscreen) {
+    if (m_Window) ApplyFullscreenToWindow(fullscreen);
+    if (m_SyncingMenuManager) return;
+    EngineSettings::Graphics gfx = m_EngineSettings.GetGraphics();
+    if (gfx.fullscreen != fullscreen) {
+      gfx.fullscreen = fullscreen;
+      m_EngineSettings.SetGraphics(gfx);
+      PersistLiveSettings();
+    }
+  });
+  m_MenuManager.SetMasterVolumeChangedCallback([this](float volume) {
+    if (m_SyncingMenuManager) return;
+    SetProductionAudioMasterVolume(volume);
+  });
+  m_MenuManager.SetSfxVolumeChangedCallback([this](float volume) {
+    if (m_SyncingMenuManager) return;
+    const float clean =
+        std::isfinite(volume) ? std::clamp(volume, 0.0f, 1.0f) : 1.0f;
+    m_AudioSfxVolume = clean;
+    EngineSettings::Audio audio = m_EngineSettings.GetAudio();
+    if (audio.sfxVolume != clean) {
+      audio.sfxVolume = clean;
+      m_EngineSettings.SetAudio(audio);
+      PersistLiveSettings();
+    }
+  });
+  m_SyncingMenuManager = false;
+}
+
+void Application::PersistLiveSettings() {
+  if (m_SettingsPath.empty()) return;
+  if (!m_EngineSettings.Save(m_SettingsPath)) {
+    Log::Warn("[Settings] failed to auto-save live settings to {}",
+              m_SettingsPath);
+    return;
+  }
+  std::error_code ec;
+  const auto writeTime =
+      std::filesystem::last_write_time(m_SettingsPath, ec);
+  if (!ec) m_SettingsLastWrite = writeTime;
+}
+
 bool Application::SaveEngineSettingsFile(const std::string& path) {
-  return m_EngineSettings.Save(path);
+  const bool ok = m_EngineSettings.Save(path);
+  if (ok) {
+    if (m_SettingsPath.empty()) m_SettingsPath = path;
+    if (m_SettingsPath == path) {
+      std::error_code ec;
+      const auto writeTime = std::filesystem::last_write_time(path, ec);
+      if (!ec) m_SettingsLastWrite = writeTime;
+    }
+  }
+  return ok;
 }
 
 void Application::LoadEngineSettingsFile(const std::string& path) {
   (void)m_EngineSettings.Load(path);
+  if (m_SettingsPath.empty()) m_SettingsPath = path;
   ApplyEngineSettings(true);
+  if (m_SettingsPath == path) {
+    std::error_code ec;
+    const auto writeTime = std::filesystem::last_write_time(path, ec);
+    if (!ec) m_SettingsLastWrite = writeTime;
+  }
+}
+
+void Application::LoadEngineSettingsSnapshot(const std::string& path) {
+  // Start from defaults so keys absent from the new snapshot cannot inherit
+  // values from a previously loaded project/settings file.
+  m_EngineSettings.RestoreDefaults();
+  (void)m_EngineSettings.Load(path);
+  ApplyEngineSettings(true);
+}
+
+bool Application::PollEngineSettingsHotReload() {
+  const std::string watchPath =
+      m_SettingsPath.empty() ? std::string(kEngineSettingsPath)
+                             : m_SettingsPath;
+  if (!EngineSettingsFileChanged(watchPath, m_SettingsLastWrite)) return false;
+  m_EngineSettings.Load(watchPath);
+  m_SettingsPath = watchPath;
+  ApplyEngineSettings(true);
+  Log::Info("[Settings] reloaded from {}", watchPath);
+  return true;
 }
 
 void Application::ResetEngineSettingsToDefaults() {
   m_EngineSettings.RestoreDefaults();
   ApplyEngineSettings(true);
+  PersistLiveSettings();
 }
 
 void Application::SetProductionCameraSensitivity(float sensitivity) {
@@ -1606,7 +1777,22 @@ void Application::SetProductionCameraInvertY(bool invert) {
 }
 
 void Application::SetProductionTargetFpsCap(int32_t cap) {
-  m_TargetFpsCap = std::max(0, cap);
+  m_TargetFpsCap = std::clamp(cap, 0, 1000);
+  EngineSettings::Graphics gfx = m_EngineSettings.GetGraphics();
+  gfx.targetFPS = m_TargetFpsCap;
+  m_EngineSettings.SetGraphics(gfx);
+  PersistLiveSettings();
+}
+
+void Application::SetProductionDrawCallLimit(int32_t limit) {
+  m_DrawCallLimit = std::clamp(limit, 0, 100000);
+  EngineSettings::Graphics gfx = m_EngineSettings.GetGraphics();
+  gfx.drawCallLimit = m_DrawCallLimit;
+  m_EngineSettings.SetGraphics(gfx);
+  if (auto* context = GetRenderContext()) {
+    context->SetDrawCallLimit(static_cast<uint32>(m_DrawCallLimit));
+  }
+  PersistLiveSettings();
 }
 
 namespace {
@@ -1619,6 +1805,7 @@ void Application::SetProductionMsaaSamples(int32_t samples) {
   EngineSettings::Graphics gfx = m_EngineSettings.GetGraphics();
   gfx.msaaSamples = SnapMsaaSamples(samples);
   m_EngineSettings.SetGraphics(gfx);
+  PersistLiveSettings();
 }
 
 int32_t Application::ProductionMsaaSamples() const {
@@ -1627,6 +1814,10 @@ int32_t Application::ProductionMsaaSamples() const {
 
 bool Application::SetProductionVSync(bool enabled) {
   m_VSyncEnabled = enabled;
+  EngineSettings::Graphics gfx = m_EngineSettings.GetGraphics();
+  gfx.vsync = enabled;
+  m_EngineSettings.SetGraphics(gfx);
+  PersistLiveSettings();
   if (m_Window) m_Window->SetVSync(enabled);
   return m_Window != nullptr;
 }
@@ -1637,11 +1828,63 @@ bool Application::SetProductionCursorVisible(bool visible) {
   return m_Window != nullptr;
 }
 
+bool Application::SetProductionCrosshairStyle(const std::string& style) {
+  if (style != "cross" && style != "dot" && style != "t") return false;
+  m_CrosshairStyle = style;
+  return true;
+}
+
+void Application::DrawCrosshairOverlay() {
+  if (!m_IsPlaying || !m_CrosshairEnabled || !ImGui::GetCurrentContext()) return;
+  const ImGuiIO& io = ImGui::GetIO();
+  if (io.DisplaySize.x <= 0.0f || io.DisplaySize.y <= 0.0f) return;
+  ImDrawList* draw = ImGui::GetForegroundDrawList();
+  if (!draw) return;
+  const ImVec2 center(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
+  const ImU32 shadow = IM_COL32(0, 0, 0, 160);
+  const ImU32 color = IM_COL32(255, 255, 255, 220);
+  const auto line = [&](const ImVec2& a, const ImVec2& b) {
+    draw->AddLine(a, b, shadow, 3.5f);
+    draw->AddLine(a, b, color, 1.5f);
+  };
+  if (m_CrosshairStyle == "dot") {
+    draw->AddCircleFilled(center, 3.5f, shadow);
+    draw->AddCircleFilled(center, 2.0f, color);
+    return;
+  }
+  if (m_CrosshairStyle == "t") {
+    line(ImVec2(center.x - 10.0f, center.y - 6.0f),
+         ImVec2(center.x + 10.0f, center.y - 6.0f));
+    line(ImVec2(center.x, center.y - 6.0f),
+         ImVec2(center.x, center.y + 8.0f));
+    return;
+  }
+  line(ImVec2(center.x - 10.0f, center.y),
+       ImVec2(center.x - 3.0f, center.y));
+  line(ImVec2(center.x + 3.0f, center.y),
+       ImVec2(center.x + 10.0f, center.y));
+  line(ImVec2(center.x, center.y - 10.0f),
+       ImVec2(center.x, center.y - 3.0f));
+  line(ImVec2(center.x, center.y + 3.0f),
+       ImVec2(center.x, center.y + 10.0f));
+}
+
 bool Application::SetProductionWindowSize(int32_t width, int32_t height) {
   if (width <= 0 || height <= 0) return false;
+  width = std::clamp(width, 320, 16384);
+  height = std::clamp(height, 200, 16384);
   m_PendingWindowWidth = width;
   m_PendingWindowHeight = height;
-  if (m_Window) m_Window->SetWindowSize(width, height);
+  EngineSettings::Graphics gfx = m_EngineSettings.GetGraphics();
+  gfx.windowWidth = width;
+  gfx.windowHeight = height;
+  m_EngineSettings.SetGraphics(gfx);
+  PersistLiveSettings();
+  // Match Preferences Save & Apply: a fullscreen window is not resized; the
+  // stored windowed size is applied when fullscreen is left.
+  if (m_Window && !m_Window->IsFullscreen()) {
+    m_Window->SetWindowSize(width, height);
+  }
   return m_Window != nullptr;
 }
 
@@ -1651,17 +1894,107 @@ void Application::ProductionWindowSize(int32_t* outWidth,
   if (outHeight) *outHeight = m_PendingWindowHeight;
 }
 
-bool Application::ToggleProductionFullscreen() {
-  if (!m_Window) return false;
-  m_Window->SetFullscreen(!m_Window->IsFullscreen());
+void Application::ApplyFullscreenToWindow(bool fullscreen) {
+  if (!m_Window) return;
+  const bool wasFullscreen = m_Window->IsFullscreen();
+  m_Window->SetFullscreen(fullscreen, ProductionFullscreenMonitor());
+  // Leaving fullscreen restores the windowed size; prefer the latest stored
+  // windowed size over whatever the window captured when entering fullscreen.
+  if (wasFullscreen && !fullscreen && m_PendingWindowWidth > 0 &&
+      m_PendingWindowHeight > 0) {
+    m_Window->SetWindowSize(m_PendingWindowWidth, m_PendingWindowHeight);
+  }
+}
+
+bool Application::TryBeginProductionDrawCall() {
+  if (auto* context = GetRenderContext()) {
+    return context->TryConsumeDrawCall();
+  }
   return true;
 }
 
+int32_t Application::ProductionMonitorCount() const {
+  if (!m_Window) return 0;
+  const int count = m_Window->GetMonitorCount();
+  return count > 0 ? static_cast<int32_t>(count) : 0;
+}
+
+int32_t Application::ProductionFullscreenMonitor() const {
+  int32_t index =
+      std::clamp(m_EngineSettings.GetGraphics().fullscreenMonitor, 0, 15);
+  if (m_Window) {
+    const int count = m_Window->GetMonitorCount();
+    if (count > 0 && index >= count) {
+      index = m_Window->GetPrimaryMonitorIndex();
+      if (index < 0 || index >= count) index = 0;
+    }
+  }
+  return index;
+}
+
+bool Application::SetProductionFullscreenMonitor(int32_t monitorIndex) {
+  if (monitorIndex < 0 || monitorIndex > 15) return false;
+  if (m_Window) {
+    const int count = m_Window->GetMonitorCount();
+    if (count > 0 && monitorIndex >= count) return false;
+  }
+  EngineSettings::Graphics gfx = m_EngineSettings.GetGraphics();
+  if (gfx.fullscreenMonitor != monitorIndex) {
+    gfx.fullscreenMonitor = monitorIndex;
+    m_EngineSettings.SetGraphics(gfx);
+    PersistLiveSettings();
+  }
+  if (m_Window && m_Window->IsFullscreen()) {
+    ApplyFullscreenToWindow(true);
+  }
+  return true;
+}
+
+bool Application::SetProductionFullscreen(bool fullscreen) {
+  if (!m_Window) return false;
+  // Keep MenuManager and the live window on one fullscreen state so a later
+  // settings reload / in-game Settings page cannot disagree with the window.
+  // Guard the sync so the MenuManager callback does not re-apply/persist.
+  m_SyncingMenuManager = true;
+  if (m_MenuManager.IsFullscreen() != fullscreen) {
+    m_MenuManager.SetFullscreen(fullscreen);
+  }
+  m_SyncingMenuManager = false;
+  ApplyFullscreenToWindow(fullscreen);
+  EngineSettings::Graphics gfx = m_EngineSettings.GetGraphics();
+  if (gfx.fullscreen != fullscreen) {
+    gfx.fullscreen = fullscreen;
+    m_EngineSettings.SetGraphics(gfx);
+    PersistLiveSettings();
+  }
+  return true;
+}
+
+bool Application::ToggleProductionFullscreen() {
+  if (!m_Window) return false;
+  return SetProductionFullscreen(!m_Window->IsFullscreen());
+}
+
 void Application::SetProductionAudioMasterVolume(float volume) {
-  m_AudioMasterVolume =
+  const float clean =
       std::isfinite(volume) ? std::clamp(volume, 0.0f, 1.0f) : 1.0f;
+  m_AudioMasterVolume = clean;
   m_AudioPreMuteVolume = m_AudioMasterVolume;
   m_AudioMuted = false;
+  EngineSettings::Audio audio = m_EngineSettings.GetAudio();
+  if (audio.masterVolume != clean || audio.muted) {
+    audio.masterVolume = clean;
+    audio.muted = false;
+    m_EngineSettings.SetAudio(audio);
+    PersistLiveSettings();
+  }
+  // Console/runtime volume changes must update the in-game Settings page too;
+  // guard the sync so the MenuManager callback does not re-enter this setter.
+  m_SyncingMenuManager = true;
+  if (std::abs(m_MenuManager.GetMasterVolume() - clean) > 1e-6f) {
+    m_MenuManager.SetMasterVolume(clean);
+  }
+  m_SyncingMenuManager = false;
   ApplyAudioSettingsToEngine();
 }
 
@@ -1674,6 +2007,12 @@ void Application::SetProductionAudioMuted(bool muted) {
     m_AudioMasterVolume = m_AudioPreMuteVolume;
   }
   m_AudioMuted = muted;
+  EngineSettings::Audio audio = m_EngineSettings.GetAudio();
+  if (audio.muted != muted) {
+    audio.muted = muted;
+    m_EngineSettings.SetAudio(audio);
+    PersistLiveSettings();
+  }
   ApplyAudioSettingsToEngine();
 }
 
@@ -1691,9 +2030,14 @@ void Application::SetProductionShadowEnabled(bool enabled) {
   }
 }
 
-void Application::SetProductionExposure(float exposure) {
+bool Application::SetProductionExposure(float exposure) {
+  if (!std::isfinite(exposure) || exposure < 0.05f || exposure > 16.0f) {
+    return false;
+  }
+  m_ProductionExposure = exposure;
   if (m_Production3DMeshRenderer)
     m_Production3DMeshRenderer->SetExposure(exposure);
+  return true;
 }
 
 bool Application::ProductionShadowValid() const {
@@ -1752,11 +2096,35 @@ uint32_t Application::EnsureProductionMsaaTarget(uint32_t width,
                                                  uint32_t height) {
   if (!m_GL || width == 0 || height == 0) return 0;
   // Quality tier from engine settings, snapped down to a supported
-  // sample count (0 = single-sample direct rendering).
+  // sample count (0 = single-sample).
   const int32_t requestedMsaa = m_EngineSettings.GetGraphics().msaaSamples;
   const GLsizei kSamples =
       static_cast<GLsizei>(SnapMsaaSamples(requestedMsaa));
-  if (m_ProductionMsaaFbo != 0 && kSamples > 0 &&
+  // MSAA always renders through an offscreen target; single-sample rendering
+  // also needs one when render scale differs from the presentation target so
+  // the scaled resolve (and RenderGraph pass viewport) can blit back.
+  const bool scaledTarget =
+      m_ActiveRenderWidth > 0 || m_ActiveRenderHeight > 0;
+  const bool needsOffscreen = kSamples > 0 || scaledTarget;
+  if (!needsOffscreen) {
+    if (m_ProductionMsaaFbo != 0) {
+      m_GL->DeleteFramebuffers(1, &m_ProductionMsaaFbo);
+      m_ProductionMsaaFbo = 0;
+    }
+    if (m_ProductionMsaaColorRb != 0) {
+      m_GL->DeleteRenderbuffers(1, &m_ProductionMsaaColorRb);
+      m_ProductionMsaaColorRb = 0;
+    }
+    if (m_ProductionMsaaDepthRb != 0) {
+      m_GL->DeleteRenderbuffers(1, &m_ProductionMsaaDepthRb);
+      m_ProductionMsaaDepthRb = 0;
+    }
+    m_ProductionMsaaWidth = 0;
+    m_ProductionMsaaHeight = 0;
+    m_ProductionMsaaSamples = 0;
+    return 0;
+  }
+  if (m_ProductionMsaaFbo != 0 &&
       m_ProductionMsaaWidth == width && m_ProductionMsaaHeight == height &&
       m_ProductionMsaaSamples == static_cast<uint32_t>(kSamples))
     return m_ProductionMsaaFbo;
@@ -1773,22 +2141,29 @@ uint32_t Application::EnsureProductionMsaaTarget(uint32_t width,
     m_ProductionMsaaDepthRb = 0;
   }
   m_ProductionMsaaSamples = 0;
-  if (kSamples == 0) {
-    m_ProductionMsaaWidth = 0;
-    m_ProductionMsaaHeight = 0;
-    return 0;
-  }
   m_GL->GenRenderbuffers(1, &m_ProductionMsaaColorRb);
   m_GL->BindRenderbuffer(GL_RENDERBUFFER, m_ProductionMsaaColorRb);
-  m_GL->RenderbufferStorageMultisample(GL_RENDERBUFFER, kSamples, GL_RGBA8,
-                                       static_cast<GLsizei>(width),
-                                       static_cast<GLsizei>(height));
+  if (kSamples > 0) {
+    m_GL->RenderbufferStorageMultisample(GL_RENDERBUFFER, kSamples, GL_RGBA8,
+                                         static_cast<GLsizei>(width),
+                                         static_cast<GLsizei>(height));
+  } else {
+    m_GL->RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8,
+                              static_cast<GLsizei>(width),
+                              static_cast<GLsizei>(height));
+  }
   m_GL->GenRenderbuffers(1, &m_ProductionMsaaDepthRb);
   m_GL->BindRenderbuffer(GL_RENDERBUFFER, m_ProductionMsaaDepthRb);
-  m_GL->RenderbufferStorageMultisample(GL_RENDERBUFFER, kSamples,
-                                       GL_DEPTH_COMPONENT24,
-                                       static_cast<GLsizei>(width),
-                                       static_cast<GLsizei>(height));
+  if (kSamples > 0) {
+    m_GL->RenderbufferStorageMultisample(GL_RENDERBUFFER, kSamples,
+                                         GL_DEPTH_COMPONENT24,
+                                         static_cast<GLsizei>(width),
+                                         static_cast<GLsizei>(height));
+  } else {
+    m_GL->RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24,
+                              static_cast<GLsizei>(width),
+                              static_cast<GLsizei>(height));
+  }
   m_GL->GenFramebuffers(1, &m_ProductionMsaaFbo);
   m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionMsaaFbo);
   m_GL->FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
@@ -1799,7 +2174,11 @@ uint32_t Application::EnsureProductionMsaaTarget(uint32_t width,
       m_GL->CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
   m_GL->BindFramebuffer(GL_FRAMEBUFFER, 0);
   if (!complete) {
-    Log::Warn("[MSAA] multisample target incomplete; single-sample fallback");
+    if (kSamples > 0) {
+      Log::Warn("[MSAA] multisample target incomplete; single-sample fallback");
+    } else {
+      Log::Warn("[RenderScale] offscreen target incomplete; direct rendering fallback");
+    }
     m_GL->DeleteFramebuffers(1, &m_ProductionMsaaFbo);
     m_ProductionMsaaFbo = 0;
     m_GL->DeleteRenderbuffers(1, &m_ProductionMsaaColorRb);
@@ -1891,6 +2270,7 @@ bool Application::SetProductionIBLSourcePath(const std::string& path) {
   if (!m_ProductionIBLBaker) {
     m_ProductionIBLBaker = std::make_shared<Rendering::IBLBaker>();
   }
+  m_ProductionIBLBaker->SetDrawCallSink(GetRenderContext());
   if (m_ProductionIBLBaker->Initialize(m_Factory, path) &&
       m_ProductionIBLBaker->ComputeAll()) {
     m_ProductionIBLBaked = true;
@@ -2058,16 +2438,25 @@ bool Application::BakeLightProbe(Scene& scene, GameObject* probeObject,
     }
   }
 
-  constexpr uint32_t kTile = 128;
-  constexpr uint32_t kAtlasW = kTile * 3;
-  constexpr uint32_t kAtlasH = kTile * 2;
+  // Shared layout: 128 px inner face plus a gutter derived from kMaxLod on
+  // each side (stride 144, atlas 432x288 at kMaxLod=3). The gutter continues
+  // the view past the 90 degree face so mip filtering at tile borders never
+  // blends a neighbouring face.
+  namespace ProbeAtlas = Rendering::LightProbeAtlas;
+  constexpr uint32_t kStride = ProbeAtlas::kStride;
+  constexpr uint32_t kAtlasW = ProbeAtlas::kAtlasWidth;
+  constexpr uint32_t kAtlasH = ProbeAtlas::kAtlasHeight;
   auto& bake = m_LightProbeBakes[probeObject->GetSceneEntityId()];
   if (bake.fbo == 0) {
     m_GL->GenTextures(1, &bake.colorTex);
     m_GL->BindTexture(GL_TEXTURE_2D, bake.colorTex);
-    m_GL->TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kAtlasW, kAtlasH, 0, GL_RGBA,
-                     GL_UNSIGNED_BYTE, nullptr);
-    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    // RGBA16F keeps HDR environment radiance unclamped; the mip chain is
+    // regenerated after each bake so diffuse samples can use a blurred mip
+    // while reflections scale the LOD with roughness.
+    m_GL->TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, kAtlasW, kAtlasH, 0,
+                     GL_RGBA, GL_FLOAT, nullptr);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+                        GL_LINEAR_MIPMAP_LINEAR);
     m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
@@ -2100,13 +2489,23 @@ bool Application::BakeLightProbe(Scene& scene, GameObject* probeObject,
                                      {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
   static const glm::vec3 kUps[6] = {{0, 1, 0}, {0, 1, 0}, {0, 0, -1},
                                     {0, 0, 1}, {0, 1, 0}, {0, 1, 0}};
-  const glm::mat4 proj =
+  glm::mat4 proj =
       glm::perspective(glm::radians(90.0f), 1.0f, 0.05f, 1000.0f);
+  // Map the original 90 degree face onto the inner region of each tile;
+  // the outer gutter continues the same view past the face edge.
+  const float projScale =
+      static_cast<float>(ProbeAtlas::kInnerSize) /
+      static_cast<float>(ProbeAtlas::kStride);
+  proj[0][0] *= projScale;
+  proj[1][1] *= projScale;
   Mat4 projMat{};
   std::memcpy(projMat.Data(), glm::value_ptr(proj), sizeof(glm::mat4));
 
   GLint savedViewport[4] = {0, 0, 0, 0};
   m_GL->GetIntegerv(GL_VIEWPORT, savedViewport);
+  GLint savedScissor[4] = {0, 0, 0, 0};
+  m_GL->GetIntegerv(GL_SCISSOR_BOX, savedScissor);
+  const bool scissorWasEnabled = m_GL->IsEnabled(GL_SCISSOR_TEST) != 0;
   m_GL->BindFramebuffer(GL_FRAMEBUFFER, bake.fbo);
   const GLenum drawBuffers[1] = {GL_COLOR_ATTACHMENT0};
   m_GL->DrawBuffers(1, drawBuffers);
@@ -2117,14 +2516,63 @@ bool Application::BakeLightProbe(Scene& scene, GameObject* probeObject,
   m_GL->Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
   auto* renderer = m_Production3DMeshRenderer.get();
+  // Capture the scene without previously baked probes so a re-bake cannot
+  // feed its own (or another probe's) capture back into the new atlas.
+  renderer->SetLightProbes({});
+  const bool envFill = m_ProbeEnvReady && m_ProductionAOVao != 0;
+  const bool hasEnvMap = envFill && m_ProductionIBLBaked &&
+                         m_ProductionIBLEnabled && m_ProductionIBLBaker &&
+                         m_ProductionIBLBaker->GetResult().IsValid();
+  const Vec3 fallbackAmbient = renderer->GetAmbientColor();
   for (uint32_t face = 0; face < 6; ++face) {
     const glm::mat4 view =
         glm::lookAt(eye, eye + kDirs[face], kUps[face]);
     Mat4 viewMat{};
     std::memcpy(viewMat.Data(), glm::value_ptr(view), sizeof(glm::mat4));
-    m_GL->Viewport(static_cast<GLint>((face % 3) * kTile),
-                   static_cast<GLint>((face / 3) * kTile),
-                   static_cast<GLint>(kTile), static_cast<GLint>(kTile));
+    m_GL->Viewport(static_cast<GLint>((face % 3) * kStride),
+                   static_cast<GLint>((face / 3) * kStride),
+                   static_cast<GLint>(kStride), static_cast<GLint>(kStride));
+    if (envFill) {
+      // Capture the baked environment behind the meshes. The atlas mip
+      // chain (generated below) provides the roughness-dependent blur, so
+      // the base capture uses the prefiltered cube's sharpest level.
+      m_GL->Disable(GL_DEPTH_TEST);
+      m_GL->DepthMask(GL_FALSE);
+      m_GL->BindVertexArray(m_ProductionAOVao);
+      m_ProbeEnvShader->Bind();
+      m_ProbeEnvShader->SetFloat("u_FaceNdcScale", ProbeAtlas::kFaceNdcScale);
+      if (hasEnvMap) {
+        m_ProductionIBLBaker->GetResult().prefilteredMap->Bind(0);
+        m_ProbeEnvShader->SetInt("u_EnvMap", 0);
+        m_ProbeEnvShader->SetFloat("u_Lod", 0.0f);
+        m_ProbeEnvShader->SetInt("u_UseEnvMap", 1);
+      } else {
+        const float ambient[3] = {fallbackAmbient.x, fallbackAmbient.y,
+                                  fallbackAmbient.z};
+        m_ProbeEnvShader->SetVec3("u_FallbackColor", ambient);
+        m_ProbeEnvShader->SetInt("u_UseEnvMap", 0);
+      }
+      m_ProbeEnvShader->SetInt("u_Face", static_cast<int>(face));
+      if (TryBeginProductionDrawCall()) {
+        m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
+      }
+      m_GL->BindVertexArray(0);
+      m_ProbeEnvShader->Unbind();
+      m_GL->Enable(GL_DEPTH_TEST);
+      m_GL->DepthMask(GL_TRUE);
+    } else {
+      // No env shader/VAO: still avoid a black backdrop by clearing this
+      // tile to the scene's real ambient fallback color.
+      m_GL->Enable(GL_SCISSOR_TEST);
+      m_GL->Scissor(static_cast<GLint>((face % 3) * kStride),
+                    static_cast<GLint>((face / 3) * kStride),
+                    static_cast<GLsizei>(kStride),
+                    static_cast<GLsizei>(kStride));
+      m_GL->ClearColor(fallbackAmbient.x, fallbackAmbient.y,
+                       fallbackAmbient.z, 1.0f);
+      m_GL->Clear(GL_COLOR_BUFFER_BIT);
+      m_GL->ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    }
     renderer->SetCameraMatrices(
         viewMat, projMat, Vec3(eye.x, eye.y, eye.z));
     context.SetViewMode(ViewMode::Normal);
@@ -2132,6 +2580,13 @@ bool Application::BakeLightProbe(Scene& scene, GameObject* probeObject,
   }
 
   m_GL->BindFramebuffer(GL_FRAMEBUFFER, 0);
+  m_GL->BindTexture(GL_TEXTURE_2D, bake.colorTex);
+  m_GL->GenerateTextureMipmap(bake.colorTex);
+  m_GL->BindTexture(GL_TEXTURE_2D, 0);
+  m_GL->Scissor(savedScissor[0], savedScissor[1], savedScissor[2],
+                savedScissor[3]);
+  if (scissorWasEnabled) m_GL->Enable(GL_SCISSOR_TEST);
+  else m_GL->Disable(GL_SCISSOR_TEST);
   m_GL->Viewport(savedViewport[0], savedViewport[1], savedViewport[2],
                  savedViewport[3]);
   return true;
@@ -3459,13 +3914,14 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
     m_Production3DMeshRenderer->SetLightProbes(captures);
   }
 
-  // MSAA: render the mesh pass into a multisample target sized to the
-  // presentation target, then resolve color+depth back before AO/overlays.
-  // Zero (creation failed) keeps the single-sample behavior exactly.
-  // Render scale applies to the internal MSAA target only, and only
-  // in full-frame mode (pane/viewport-rect mode keeps 1.0 so pane
-  // rects stay in presentation pixels). The presentation target and
-  // camera aspect are untouched (uniform scale preserves aspect).
+  // MSAA / render scale: render the mesh pass into an offscreen target
+  // (multisampled when MSAA > 0, single-sample when only render scale
+  // differs), then resolve color+depth back before AO/overlays. Zero
+  // (creation failed or neither feature active) keeps the direct path.
+  // Render scale applies only in full-frame mode (pane/viewport-rect
+  // mode keeps 1.0 so pane rects stay in presentation pixels). The
+  // presentation target and camera aspect are untouched (uniform scale
+  // preserves aspect).
   m_ActiveRenderWidth = 0;
   m_ActiveRenderHeight = 0;
   uint32_t renderWidth = targetWidth;
@@ -3507,7 +3963,7 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
         [&](Rendering::RenderPassBuilder& b) {
           b.ImportTexture(sPresentation, nullptr, m_ProductionRenderTargetFbo);
           b.WriteTexture(sPresentation);
-          if (m_ActiveRenderWidth > 0) {
+          if (msaaFbo != 0 && m_ActiveRenderWidth > 0) {
             b.SetViewport(0.0f, 0.0f, static_cast<float>(m_ActiveRenderWidth),
                           static_cast<float>(m_ActiveRenderHeight));
           } else {
@@ -3707,7 +4163,8 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
       m_ProductionRenderTargetDepthTexture != 0 && targetWidth > 0 &&
       targetHeight > 0) {
     if (!m_ProductionHiZ)
-      m_ProductionHiZ = std::make_unique<Rendering::HiZPyramid>(*m_GL);
+      m_ProductionHiZ =
+        std::make_unique<Rendering::HiZPyramid>(*m_GL, GetRenderContext());
     const glm::mat4 proj = glm::make_mat4(projMat.Data());
     const glm::mat4 invProj = glm::inverse(proj);
     if (!m_ProductionHiZ->BuildFromDepthTexture(
@@ -3822,8 +4279,9 @@ void Application::RenderProductionViewportBackground(uint32_t width,
   shader->SetInt("u_Visible", m_ProductionGridVisible ? 1 : 0);
 
   m_GL->BindVertexArray(m_ViewportGridVao);
-  m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
-  if (auto* context = GetRenderContext()) context->AddDrawCalls(1);
+  if (TryBeginProductionDrawCall()) {
+    m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
+  }
   m_GL->BindVertexArray(0);
   shader->Unbind();
 
@@ -3960,8 +4418,9 @@ void Application::RenderProductionObjectIdHighlight(uint32_t pickTextureId,
       m_GL->Uniform2i(maskLocation, static_cast<GLint>(width),
                       static_cast<GLint>(height));
     m_GL->BindVertexArray(static_cast<GLuint>(m_HoverHighlightVao));
-    m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
-    if (auto* context = GetRenderContext()) context->AddDrawCalls(1);
+    if (TryBeginProductionDrawCall()) {
+      m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
+    }
     m_GL->BindVertexArray(0);
     m_GL->BindTexture(GL_TEXTURE_2D, 0);
     maskShader->Unbind();
@@ -4032,8 +4491,9 @@ void Application::RenderProductionObjectIdHighlight(uint32_t pickTextureId,
   if (location >= 0) m_GL->Uniform4f(location, 1.0f, 0.62f, 0.10f, 1.0f);
 
   m_GL->BindVertexArray(static_cast<GLuint>(m_HoverHighlightVao));
-  m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
-  if (auto* context = GetRenderContext()) context->AddDrawCalls(1);
+  if (TryBeginProductionDrawCall()) {
+    m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
+  }
   m_GL->BindVertexArray(0);
   m_GL->BindTexture(GL_TEXTURE_2D, 0);
   if (maskReady) {
@@ -4132,8 +4592,9 @@ bool Application::RenderProductionFxaaPost(uint32_t targetWidth,
                               1.0f / static_cast<float>(targetHeight)};
   fxaa->SetVec2("u_TexelSize", texelSize);
   m_GL->BindVertexArray(m_ProductionAOVao);
-  m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
-  if (auto *context = GetRenderContext()) context->AddDrawCalls(1);
+  if (TryBeginProductionDrawCall()) {
+    m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
+  }
   m_GL->BindVertexArray(0);
   fxaa->Unbind();
   m_GL->BindTexture(GL_TEXTURE_2D, 0);
@@ -4410,8 +4871,9 @@ bool Application::RenderProductionTaaPost(uint32_t targetWidth,
     taa->SetInt("u_UseVelocity", 0);
   }
   m_GL->BindVertexArray(m_ProductionAOVao);
-  m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
-  if (auto *context = GetRenderContext()) context->AddDrawCalls(1);
+  if (TryBeginProductionDrawCall()) {
+    m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
+  }
   m_GL->BindVertexArray(0);
   taa->Unbind();
   m_GL->ActiveTexture(GL_TEXTURE3);
@@ -4542,8 +5004,9 @@ bool Application::RenderProductionBloomPost(uint32_t targetWidth,
     m_GL->Viewport(0, 0, static_cast<GLint>(halfW), static_cast<GLint>(halfH));
     m_ProductionBloomShaders[shaderIndex]->Bind();
     m_GL->BindVertexArray(m_ProductionAOVao);
-    m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
-    if (auto *context = GetRenderContext()) context->AddDrawCalls(1);
+    if (TryBeginProductionDrawCall()) {
+      m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
+    }
     m_GL->BindVertexArray(0);
     m_ProductionBloomShaders[shaderIndex]->Unbind();
     // Detach so the next stage can attach a different texture.
@@ -4709,8 +5172,9 @@ bool Application::RenderProductionCavityPost(
   cavity->SetFloat("u_MaxDelta", 20.0f);
 
   m_GL->BindVertexArray(m_ProductionAOVao);
-  m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
-  if (auto *context = GetRenderContext()) context->AddDrawCalls(1);
+  if (TryBeginProductionDrawCall()) {
+    m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
+  }
   m_GL->BindVertexArray(0);
   cavity->Unbind();
 
@@ -4739,8 +5203,9 @@ bool Application::RenderProductionCavityPost(
   m_GL->BindTexture(GL_TEXTURE_2D, m_ProductionAOTex);
   composite->SetInt("u_AOTex", 0);
   m_GL->BindVertexArray(m_ProductionAOVao);
-  m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
-  if (auto *context = GetRenderContext()) context->AddDrawCalls(1);
+  if (TryBeginProductionDrawCall()) {
+    m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
+  }
   m_GL->BindVertexArray(0);
   composite->Unbind();
   m_GL->BindTexture(GL_TEXTURE_2D, 0);
@@ -5009,14 +5474,10 @@ void Application::Run() {
     // Console key bindings (bind command): rising-edge execution.
     ConsoleCommandRegistry::Instance().PollKeyBindings();
 
-    // Settings hot-reload: stat the settings file every 120 frames;
-    // Preferences-window saves land on the same file (9.188).
-    if (m_FrameCount % 120 == 0 &&
-        EngineSettingsFileChanged("assets/config/engine_settings.json",
-                                  m_SettingsLastWrite)) {
-      m_EngineSettings.Load("assets/config/engine_settings.json");
-      ApplyEngineSettings(true);
-      Log::Info("[Settings] reloaded from assets/config/engine_settings.json");
+    // Settings hot-reload: stat the active settings file every 120 frames;
+    // Preferences-window saves land on the same main file (9.188).
+    if (m_FrameCount % 120 == 0) {
+      PollEngineSettingsHotReload();
     }
 
     // ============================================================
@@ -5106,35 +5567,48 @@ void Application::Run() {
       auto* ctx = m_Window->GetContext();
       m_PerfWindow.SetRenderContext(ctx);
 
-      uint32 drawCalls   = ctx->GetAndResetDrawCallCount();
-      uint32 vertexCount = ctx->GetAndResetVertexCount();
-      uint32 triCount    = ctx->GetAndResetTriangleCount();
+      // Read the previous frame's counters without consuming them; the
+      // destructive reset happens once before this frame's render below.
+      const uint32 drawCalls = ctx->GetDrawCallCount();
+      const uint32 vertexCount = ctx->GetVertexCount();
+      const uint32 triCount = ctx->GetTriangleCount();
 
-      // 基础统计
-      m_PerfWindow.FeedStats(dt * 1000.0f, drawCalls, 0, 0, 0, 0);
+      // 基础统计（物理世界在 standalone 模式不存在，保持如实 0；
+      // 音频与纹理缓存使用真实运行计数）
+      const uint32 activeOneShots = static_cast<uint32>(
+          std::max(0, Audio::GetActiveOneShotCount()));
+      const uint32 cachedTextures = static_cast<uint32>(
+          (std::min)(m_TextureManager.Count(),
+                     static_cast<size_t>(std::numeric_limits<uint32>::max())));
+      const float32 frameTimeMs =
+          (std::isfinite(dt) && dt > 0.0f) ? dt * 1000.0f : 0.0f;
+      m_PerfWindow.FeedStats(frameTimeMs, drawCalls, 0, 0, activeOneShots,
+                             cachedTextures);
 
       // 几何体统计
       m_PerfWindow.SetGeometryCount(vertexCount, triCount);
 
-      // CPU 耗时 (近似: 帧总时间 - GPU 时间)
-      float32 cpuTimeMs = dt * 1000.0f;
-      m_PerfWindow.SetCPUTime(cpuTimeMs);
-
       // GPU 耗时 (从时间戳查询)
       GPUProfileFrame gpuFrame;
-      if (ctx->GetGPUProfileFrame(gpuFrame)) {
-        m_PerfWindow.SetGPUTime(gpuFrame.GetTotalMs());
+      const bool gpuValid = ctx->GetGPUProfileFrame(gpuFrame);
+      const float32 gpuTimeMs = gpuValid ? gpuFrame.GetTotalMs() : 0.0f;
+      m_PerfWindow.SetGPUTime(gpuTimeMs);
 
-        // 填充 GPU Profiler 快照
-        GPUProfilerSnapshot snap;
+      // 填充 GPU Profiler 快照；无有效数据时清空旧 pass，避免残留。
+      GPUProfilerSnapshot snap;
+      if (gpuValid) {
         snap.passCount = (std::min)(gpuFrame.passCount,
                                      static_cast<uint32>(GPUProfilerSnapshot::kMaxPasses));
         for (uint32 i = 0; i < snap.passCount; ++i) {
           snap.passes[i].name   = gpuFrame.passes[i].passName;
           snap.passes[i].timeMs = gpuFrame.passes[i].elapsedMs;
         }
-        m_PerfWindow.SetGPUProfiler(snap);
       }
+      m_PerfWindow.SetGPUProfiler(snap);
+
+      // CPU 耗时 = 帧总时间 - 有效 GPU 耗时 (近似，clamp >= 0)
+      m_PerfWindow.SetCPUTime(PerformanceWindow::ComputeCPUTimeMs(
+          frameTimeMs, gpuTimeMs, gpuValid));
 
       // 显存占用
       m_PerfWindow.SetVRAMUsage(
@@ -5153,6 +5627,8 @@ void Application::Run() {
         // 的 DockSpace 系统管理，用户可拖拽停靠。
         if (m_DrawPerformanceWindow)
           m_PerfWindow.OnImGui();
+        if (m_MemoryPanel.IsVisible())
+          m_MemoryPanel.OnImGui();
 
         // 子类自定义 UI（通常为 EngineEditor::OnImGui()）
         OnImGui();
@@ -5171,6 +5647,8 @@ void Application::Run() {
         // 交给 Editor 管理）
         if (m_DrawPerformanceWindow)
           m_PerfWindow.OnImGui();
+        if (m_MemoryPanel.IsVisible())
+          m_MemoryPanel.OnImGui();
 
         // 子类自定义 UI
         OnImGui();
@@ -5181,11 +5659,20 @@ void Application::Run() {
 
         dockspace.End();
       }
+
+      DrawCrosshairOverlay();
     }
 
     // ============================================================
     // 阶段 7：渲染
     // ============================================================
+    // Reset frame counters once before rendering, independent of UI
+    // visibility so the draw-call budget always starts a fresh frame.
+    if (auto* ctx = m_Window ? m_Window->GetContext() : nullptr) {
+      (void)ctx->GetAndResetDrawCallCount();
+      (void)ctx->GetAndResetVertexCount();
+      (void)ctx->GetAndResetTriangleCount();
+    }
     InternalRender();
 
     // ── UI 帧结束 ──

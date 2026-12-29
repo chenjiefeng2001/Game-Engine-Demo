@@ -18,7 +18,7 @@
  *   ScreenshotCapture::CaptureFrame(vp[2], vp[3], pixels.data());
  *
  *   // 崩溃时（CrashHandler 自动调用）
- *   ScreenshotCapture::SaveLastFrame("crash_xxx.png");
+ *   ScreenshotCapture::SaveLastFrame("crash_xxx.tga");
  * @endcode
  */
 
@@ -45,9 +45,17 @@ namespace Engine {
 
         // ── 读取（崩溃时由 CrashHandler 调用） ──
 
+        /// Normalize an output path to the TGA format actually written:
+        /// missing extension gets ".tga"; other extensions are replaced.
+        static std::string EnsureTgaExtension(const std::string& path);
+
+        /// Resolve the actual screenshot path: explicit .png / .tga are kept
+        /// (and encoded as that format), everything else normalizes to .tga.
+        static std::string ResolveScreenshotPath(const std::string& path);
+
         /**
-         * @brief 将最新一帧保存为 TGA 文件
-         * @param path  输出路径（不含扩展名，自动加 .tga）
+         * @brief 将最新一帧保存为 TGA 或 PNG 文件（由扩展名决定）
+         * @param path  输出路径（.png 写真实 PNG，其余规范化为 .tga）
          * @return 是否成功
          */
         static bool SaveLastFrame(const std::string& path);

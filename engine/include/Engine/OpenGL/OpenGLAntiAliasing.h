@@ -6,6 +6,8 @@
 
 namespace Engine {
 
+class IRenderContext;
+
 // ============================================================
 // OpenGL 抗锯齿管理器
 //
@@ -14,7 +16,8 @@ namespace Engine {
 // ============================================================
 class OpenGLAntiAliasing {
 public:
-    OpenGLAntiAliasing(GladGLContext& gl);
+    OpenGLAntiAliasing(GladGLContext& gl,
+                       IRenderContext* drawCallSink = nullptr);
     ~OpenGLAntiAliasing();
 
     // ── 不可拷贝 ──
@@ -73,6 +76,7 @@ private:
 
     // ── 成员 ──
     GladGLContext& m_GL;
+    IRenderContext* m_DrawCallSink = nullptr;
 
     AntiAliasingConfig m_Config;
     AntiAliasingCaps   m_Caps;

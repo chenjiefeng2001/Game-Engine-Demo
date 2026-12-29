@@ -114,7 +114,7 @@ namespace Engine {
         if (lower == ".mat") return AssetType::Material;
         if (lower == ".prefab") return AssetType::Prefab;
         if (lower == ".cs" || lower == ".cpp" || lower == ".h" ||
-            lower == ".lua") return AssetType::Script;
+            lower == ".lua" || lower == ".wasm") return AssetType::Script;
         if (lower == ".anim") return AssetType::AnimationClip;
         return AssetType::Unknown;
     }

@@ -103,10 +103,10 @@ namespace Engine {
         uint32 m_DrawCalls = 0;
         uint32 m_Triangles = 0;
 
-        // 环境
-        std::string m_GitBranch = "master";
-        std::string m_TargetPlatform = "Windows";
-        std::string m_EditorVersion = "v0.1";
+        // 环境（由宿主填充真实值；空值不显示，避免编造分支/平台/版本）
+        std::string m_GitBranch;
+        std::string m_TargetPlatform;
+        std::string m_EditorVersion;
 
         // 后台任务
         std::vector<BackgroundTask> m_ActiveTasks;

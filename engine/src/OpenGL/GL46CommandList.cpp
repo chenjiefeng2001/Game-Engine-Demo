@@ -15,6 +15,7 @@
  */
 
 #include "Engine/Core/RHI/GL46AZDODevice.h"
+#include "Engine/Core/IRenderContext.h"
 #include "Engine/Core/Log.h"
 #include <cstring>
 #include <vector>
@@ -478,6 +479,7 @@ void GL46CommandList::DrawIndexed(uint32 indexCount, uint32 startIndex,
     }
     if (!ConfigureVertexLayout(pso->Desc)) return;
     ApplyPendingGraphicsUniforms(pso->program);
+    if (m_DrawCallSink && !m_DrawCallSink->TryConsumeDrawCall()) return;
     m_GL->BindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_Impl->indexBufferHandle);
     const GLvoid* ptr = reinterpret_cast<const GLvoid*>(
         static_cast<uintptr_t>(m_Impl->indexBufferOffset +
@@ -501,6 +503,7 @@ void GL46CommandList::DrawIndexedInstanced(uint32 indexCount,
     }
     if (!ConfigureVertexLayout(pso->Desc)) return;
     ApplyPendingGraphicsUniforms(pso->program);
+    if (m_DrawCallSink && !m_DrawCallSink->TryConsumeDrawCall()) return;
     m_GL->BindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_Impl->indexBufferHandle);
     const GLvoid* ptr = reinterpret_cast<const GLvoid*>(
         static_cast<uintptr_t>(m_Impl->indexBufferOffset +
@@ -517,6 +520,7 @@ void GL46CommandList::Draw(uint32 vertexCount, uint32 startVertex) {
     if (!pso || !pso->program || vertexCount == 0) return;
     if (!ConfigureVertexLayout(pso->Desc)) return;
     ApplyPendingGraphicsUniforms(pso->program);
+    if (m_DrawCallSink && !m_DrawCallSink->TryConsumeDrawCall()) return;
     m_GL->DrawArrays(ToGLTopology(m_Impl->topology),
                      static_cast<GLint>(startVertex),
                      static_cast<GLsizei>(vertexCount));
@@ -536,6 +540,7 @@ void GL46CommandList::DrawIndexedIndirect(IRHIBuffer* argsBuffer, uint32 offset)
     }
     if (!ConfigureVertexLayout(pso->Desc)) return;
     ApplyPendingGraphicsUniforms(pso->program);
+    if (m_DrawCallSink && !m_DrawCallSink->TryConsumeDrawCall()) return;
     m_GL->BindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_Impl->indexBufferHandle);
     m_GL->BindBuffer(GL_DRAW_INDIRECT_BUFFER, glArgs->GetGLHandle());
     m_GL->DrawElementsIndirect(

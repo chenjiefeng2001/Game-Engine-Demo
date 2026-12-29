@@ -11,6 +11,7 @@
  *     gameplay 面（输入、实体、场景查询）后续在同一边界内扩展，不改机制
  */
 
+#include <cstdint>
 #include <string>
 
 namespace Engine { namespace Scripting {
@@ -34,6 +35,10 @@ namespace Engine { namespace Scripting {
 
         /// 引擎启动时刻（steady_clock 秒基点，供 Engine.time_now 计算）
         void ResetClockOrigin();
+        /// 距时钟基点的秒数（double，与 Engine.time.now 同源）。
+        double TimeNowSeconds();
+        /// 距时钟基点的微秒数（供 WASM time_now_micros host import 共享）。
+        int64_t TimeNowMicros();
 
     } // namespace ScriptAPI
 

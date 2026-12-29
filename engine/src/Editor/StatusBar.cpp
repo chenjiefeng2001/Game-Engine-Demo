@@ -39,9 +39,10 @@ namespace Engine {
                 ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
                 ImGui::SameLine();
 
-                // ── 内存 ──
-                float memPercent = m_TotalMemMB > 0 ? (float)m_UsedMemMB / m_TotalMemMB * 100.0f : 0.0f;
-                ImGui::Text("Mem: %llu/%llu MB (%.0f%%)", (unsigned long long)m_UsedMemMB, (unsigned long long)m_TotalMemMB, memPercent);
+                // ── 内存 / VRAM ──
+                const std::string memLabel =
+                    FormatStatusBarMemoryLabel(m_UsedMemMB, m_TotalMemMB);
+                ImGui::TextUnformatted(memLabel.c_str());
                 ImGui::SameLine();
                 ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
                 ImGui::SameLine();
@@ -83,21 +84,39 @@ namespace Engine {
                 // ── 右对齐：系统状态 ──
                 // P1-c/OBS-P2（GP1-DX 审计 §7）：原按硬编码 ~300px 预留，
                 // 长分支名会左侵任务区 —— 改为按实际文本逐段测量。
+                const bool hasGit = !m_GitBranch.empty();
+                const bool hasPlatform = !m_TargetPlatform.empty();
+                const bool hasVersion = !m_EditorVersion.empty();
+                const bool hasEnv = hasPlatform || hasVersion;
+                std::string envText;
+                if (hasPlatform && hasVersion) {
+                    envText = m_TargetPlatform + " | " + m_EditorVersion;
+                } else if (hasPlatform) {
+                    envText = m_TargetPlatform;
+                } else if (hasVersion) {
+                    envText = m_EditorVersion;
+                }
                 {
                     const ImGuiStyle& st = ImGui::GetStyle();
                     float rightWidth = 0.0f;
-                    char gitLine[160];
-                    char platLine[160];
-                    snprintf(gitLine, sizeof(gitLine), ICON_FA_CODE " %s",
-                             m_GitBranch.c_str());
-                    snprintf(platLine, sizeof(platLine), ICON_FA_TERMINAL " %s | %s",
-                             m_TargetPlatform.c_str(), m_EditorVersion.c_str());
-                    rightWidth += ImGui::CalcTextSize(gitLine).x;
-                    rightWidth += ImGui::CalcTextSize(platLine).x;
+                    if (hasGit) {
+                        const std::string gitLine =
+                            std::string(ICON_FA_CODE " ") + m_GitBranch;
+                        rightWidth += ImGui::CalcTextSize(gitLine.c_str()).x;
+                    }
+                    if (hasEnv) {
+                        const std::string platLine =
+                            std::string(ICON_FA_TERMINAL " ") + envText;
+                        rightWidth += ImGui::CalcTextSize(platLine.c_str()).x;
+                    }
                     for (auto& toggle : m_QuickToggles)
                         rightWidth += ImGui::CalcTextSize(toggle.name.c_str()).x
                                     + st.FramePadding.x * 2.0f;   // 按钮宽
-                    rightWidth += st.ItemSpacing.x * (3.0f + static_cast<float>(m_QuickToggles.size()))
+                    const float envSegments =
+                        (hasGit ? 1.0f : 0.0f) + (hasEnv ? 1.0f : 0.0f);
+                    rightWidth += st.ItemSpacing.x *
+                                      (envSegments +
+                                       static_cast<float>(m_QuickToggles.size()))
                                 + st.FramePadding.x * 4.0f;       // 竖分隔线 + 余量
                     const float rightOffset = ImGui::GetWindowWidth() - rightWidth;
                     if (ImGui::GetCursorPosX() < rightOffset)
@@ -105,16 +124,21 @@ namespace Engine {
                 }
 
                 // Git 分支（使用可用图标：ICON_FA_CODE）
-                ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.8f, 1), ICON_FA_CODE " %s", m_GitBranch.c_str());
-                ImGui::SameLine();
-                ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
-                ImGui::SameLine();
+                if (hasGit) {
+                    ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.8f, 1),
+                                       ICON_FA_CODE " %s", m_GitBranch.c_str());
+                    ImGui::SameLine();
+                    ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+                    ImGui::SameLine();
+                }
 
                 // 平台版本（使用可用图标：ICON_FA_TERMINAL）
-                ImGui::TextDisabled(ICON_FA_TERMINAL " %s | %s", m_TargetPlatform.c_str(), m_EditorVersion.c_str());
-                ImGui::SameLine();
-                ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
-                ImGui::SameLine();
+                if (hasEnv) {
+                    ImGui::TextDisabled(ICON_FA_TERMINAL " %s", envText.c_str());
+                    ImGui::SameLine();
+                    ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+                    ImGui::SameLine();
+                }
 
                 // 快捷开关
                 for (auto& toggle : m_QuickToggles) {

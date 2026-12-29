@@ -173,12 +173,18 @@ namespace Engine {
 			m_Indices.data(),
 			GL_DYNAMIC_DRAW);
 
+		if (m_DrawCallSink && !m_DrawCallSink->TryConsumeDrawCall()) {
+			m_GL.BindVertexArray(0);
+			m_Vertices.clear();
+			m_Indices.clear();
+			return;
+		}
+
 		// ── 发出 DrawCall ──
 		m_GL.DrawElements(ToGLPrimitive(m_Type),
 			(GLsizei)m_Indices.size(),
 			GL_UNSIGNED_INT,
 			nullptr);
-		if (m_DrawCallSink) m_DrawCallSink->AddDrawCalls(1);
 
 		m_GL.BindVertexArray(0);
 

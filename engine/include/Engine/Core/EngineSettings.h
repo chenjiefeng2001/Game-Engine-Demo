@@ -41,13 +41,16 @@ namespace Engine {
             int32  windowHeight     = 720;
             bool   fullscreen       = false;
             bool   vsync            = true;
-            int32  targetFPS        = 60;
+            int32  targetFPS        = 60;     // 0 = uncapped; runtime clamps [0, 1000]
+            int32  drawCallLimit    = 0;      // 0 = unlimited; runtime clamps [0, 100000]
             float  renderScale      = 1.0f;
+            float  exposure         = 1.0f;   // Rendered view exposure [0.05, 16]
             bool   enablePostFX     = true;
             int32  shadowMapSize    = 2048;
             int32  msaaSamples      = 4;     // 0=off, else snapped to 2/4/8
             int32  shadowCascades   = 4;     // 1..4 (Application clamps)
-            float  shadowDistance   = 100.0f; // view-depth coverage; <=0 = camera far
+            float  shadowDistance   = 100.0f; // view-depth coverage [0, 500]; <=0 = camera far
+            int32  fullscreenMonitor = 0;    // 0-based monitor index [0, 15]; out-of-range falls back to primary
         };
 
         Graphics GetGraphics() const;
@@ -60,6 +63,7 @@ namespace Engine {
             float32 musicVolume     = 0.8f;
             float32 sfxVolume       = 1.0f;
             int32   audioChannels   = 32;
+            bool    muted           = false; // persisted master mute state
         };
 
         Audio GetAudio() const;
@@ -71,6 +75,16 @@ namespace Engine {
             int32   velocityIterations = 8;
             int32   positionIterations = 3;
             float32 gravityScale       = 1.0f;
+            /// Fixed simulation step in seconds. Consumed by the 2D/3D
+            /// physics runtimes and the editor script fixed-step scheduler;
+            /// runtime sanitization clamps it to [1/240, 1/10].
+            float32 fixedTimestep      = 1.0f / 60.0f;
+            /// Max catch-up steps the editor script scheduler may dispatch in
+            /// one frame. 0 (default) derives it from a fixed 4/60 s window,
+            /// which yields the historical 4 steps at the 1/60 default and
+            /// fewer at larger steps. Explicit values clamp to [1, 16]; each
+            /// fixed tick advances physics by one substep.
+            int32   maxCatchUpSteps    = 0;
         };
 
         Physics GetPhysics() const;

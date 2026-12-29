@@ -6,6 +6,7 @@
 #include "Engine/Platform/PlatformUtils.h"
 #include "Engine/UIManager.h"
 #include "Engine/Core/EditorTheme.h"
+#include "Engine/Core/EngineVersion.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Core/PostProcessingDebug.h"
 #include "Engine/Debug/ScreenshotCapture.h"
@@ -222,12 +223,14 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "显示引擎版本信息",
         "version",
         [](const std::vector<std::string>&, std::string& out) {
-            out = "^5=== Game Engine Demo ===^7\n"
-                  "  Version:   0.1.0-dev\n"
+            out = std::string("^5=== Game Engine Demo ===^7\n"
+                              "  Version:   ") +
+                  kEngineVersion +
+                  "\n"
                   "  Build:     " __DATE__ " " __TIME__ "\n"
                   "  Render:    OpenGL 4.6\n"
                   "  UI:        Dear ImGui 1.91\n"
-                  "  Physics:   Box2D\n"
+                  "  Physics:   Box2D + Jolt Physics\n"
                   "  Audio:     OpenAL Soft\n"
                   "  Profiler:  Tracy 0.13";
         }
@@ -245,6 +248,7 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
                   "    • GLAD         — OpenGL Loader\n"
                   "    • glm          — Mathematics\n"
                   "    • Box2D        — 2D Physics\n"
+                  "    • Jolt Physics — 3D Physics\n"
                   "    • OpenAL Soft  — 3D Audio\n"
                   "    • spdlog       — Logging\n"
                   "    • stb          — Image Loading\n"
@@ -721,26 +725,65 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
                 return;
             }
             int32 fps;
-            if (SafeStoi(args[1], fps) && fps >= 0) {
+            if (SafeStoi(args[1], fps) && fps >= 0 && fps <= 1000) {
                 app->SetProductionTargetFpsCap(fps);
                 out = fps > 0
                           ? "^2FPS limit set to^7 " + std::to_string(fps)
                           : "^2FPS limit removed (unlimited)^7";
             } else {
                 out = "^1Invalid FPS:^7 '" + args[1] +
-                      "'. Use 0 (unlimited) or a positive number.";
+                      "'. Use 0 (unlimited) or 1..1000.";
             }
         }
     });
 
     Register({
         "r_fullscreen",
-        "切换全屏/窗口模式",
-        "r_fullscreen",
-        [](const std::vector<std::string>&, std::string& out) {
+        "切换全屏/窗口模式（可指定显示器索引）",
+        "r_fullscreen [on|off|monitor <index>]",
+        [](const std::vector<std::string>& args, std::string& out) {
             Application* app = Application::GetInstance();
             if (!app) {
                 out = "^3No application instance; display unavailable^7";
+                return;
+            }
+            if (args.size() >= 2) {
+                const std::string arg = ToLower(args[1]);
+                if (arg == "monitor") {
+                    int32 index = 0;
+                    if (args.size() < 3 || !SafeStoi(args[2], index) ||
+                        !app->SetProductionFullscreenMonitor(index)) {
+                        const int32 count = app->ProductionMonitorCount();
+                        out = "^1Invalid monitor index:^7 '" +
+                              (args.size() >= 3 ? args[2] : std::string()) +
+                              "'. Use 0.." +
+                              std::to_string(count > 0 ? count - 1 : 15) +
+                              ".";
+                        return;
+                    }
+                    out = "^2Fullscreen monitor set to^7 " +
+                          std::to_string(app->ProductionFullscreenMonitor());
+                    const int32 count = app->ProductionMonitorCount();
+                    if (count > 0) {
+                        out += " (of " + std::to_string(count) + ")";
+                    }
+                    if (!app->ProductionFullscreen()) {
+                        out += " ^3(applies when fullscreen)^7";
+                    }
+                    return;
+                }
+                if (arg == "on" || arg == "off") {
+                    if (!app->SetProductionFullscreen(arg == "on")) {
+                        out = "^3No window (headless); fullscreen unavailable^7";
+                        return;
+                    }
+                    out = app->ProductionFullscreen()
+                              ? "^2Fullscreen ON^7"
+                              : "^2Fullscreen OFF (windowed)^7";
+                    return;
+                }
+                out = "^1Invalid r_fullscreen argument:^7 '" + args[1] +
+                      "'  Usage: r_fullscreen [on|off|monitor <index>]";
                 return;
             }
             if (!app->ToggleProductionFullscreen()) {
@@ -769,10 +812,10 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
                 return;
             }
             int32 w = 0, h = 0;
-            if (!SafeStoi(args[1], w) || !SafeStoi(args[2], h) || w <= 0 ||
-                h <= 0) {
+            if (!SafeStoi(args[1], w) || !SafeStoi(args[2], h) ||
+                w < 320 || w > 16384 || h < 200 || h > 16384) {
                 out = "^1Invalid resolution:^7 '" + args[1] + "x" + args[2] +
-                      "'. Use positive width and height.";
+                      "'. Use 320..16384 x 200..16384.";
                 return;
             }
             const bool applied = app->SetProductionWindowSize(w, h);
@@ -825,15 +868,40 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
 
     Register({
         "r_drawcalls",
-        "查看/控制每帧最大绘制调用数",
+        "查看/设置每帧绘制调用上限（0=无限）",
         "r_drawcalls [limit]",
         [](const std::vector<std::string>& args, std::string& out) {
-            if (args.size() < 2) {
-                out = "Draw call limit: unlimited\n"
-                      "  (Check Performance window for actual count)";
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; render stats unavailable^7";
                 return;
             }
-            out = "^2Draw call limit set to^7 " + args[1];
+            if (args.size() >= 2) {
+                int32 limit = 0;
+                if (!SafeStoi(args[1], limit) || limit < 0 ||
+                    limit > 100000) {
+                    out = "^1Invalid draw call limit:^7 '" + args[1] +
+                          "'. Use 0 (unlimited) or 1..100000.";
+                    return;
+                }
+                app->SetProductionDrawCallLimit(limit);
+                out = limit > 0
+                          ? "^2Draw call limit set to^7 " +
+                                std::to_string(limit)
+                          : "^2Draw call limit removed (unlimited)^7";
+                return;
+            }
+            const int32 limit = app->ProductionDrawCallLimit();
+            out = limit > 0
+                      ? "Draw call limit: " + std::to_string(limit)
+                      : "Draw call limit: unlimited";
+            if (auto* context = app->GetRenderContext()) {
+                out += "\n  Current frame: " +
+                       std::to_string(context->GetDrawCallCount()) +
+                       " draw calls, " +
+                       std::to_string(context->GetDroppedDrawCalls()) +
+                       " dropped";
+            }
         }
     });
 
@@ -1326,11 +1394,12 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
                 out = "^3No captured frame yet (let the app run a few frames first)^7";
                 return;
             }
-            std::string name = (args.size() > 1)
-                                   ? args[1]
-                                   : "screenshot_" + std::to_string(std::time(nullptr)) + ".png";
+            const std::string name =
+                (args.size() > 1)
+                    ? args[1]
+                    : "screenshot_" + std::to_string(std::time(nullptr));
             const std::string written =
-                name.find('.') == std::string::npos ? name + ".tga" : name;
+                ScreenshotCapture::ResolveScreenshotPath(name);
             out = ScreenshotCapture::SaveLastFrame(name)
                       ? "^2Screenshot saved to^7 " + written
                       : "^1Failed to write screenshot:^7 " + written;
@@ -1381,10 +1450,29 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
     Register({
         "memory_panel",
         "打开/关闭内存监控面板",
-        "memory_panel",
-        [](const std::vector<std::string>&, std::string& out) {
-            out = "^5Memory Panel:^7 Use 'Memory Panel' button in SystemTest Dashboard\n"
-                  "  or add m_MemoryPanel.OnImGui() to your OnImGui() override.";
+        "memory_panel [on|off]",
+        [](const std::vector<std::string>& args, std::string& out) {
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; memory panel unavailable^7";
+                return;
+            }
+            MemoryPanel& panel = app->GetMemoryPanel();
+            bool show = !panel.IsVisible();
+            if (args.size() >= 2) {
+                const std::string arg = ToLower(args[1]);
+                if (arg == "on" || arg == "1") {
+                    show = true;
+                } else if (arg == "off" || arg == "0") {
+                    show = false;
+                } else {
+                    out = "^1Invalid memory_panel argument:^7 '" + args[1] +
+                          "'. Use on|off";
+                    return;
+                }
+            }
+            panel.SetVisible(show);
+            out = show ? "^2Memory panel ON^7" : "^2Memory panel OFF^7";
         }
     });
 
@@ -1479,14 +1567,37 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
 
     Register({
         "cl_crosshair",
-        "切换/自定义准星",
-        "cl_crosshair [on|off|style]",
+        "开关/切换准星样式（cross|dot|t）",
+        "cl_crosshair [on|off|cross|dot|t]",
         [](const std::vector<std::string>& args, std::string& out) {
-            if (args.size() < 2) {
-                out = "Crosshair: ON (default) ^3(NYI: customization)^7";
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; crosshair unavailable^7";
                 return;
             }
-            out = "^2Crosshair^7: " + args[1] + " ^3(NYI)^7";
+            if (args.size() < 2) {
+                out = std::string("Crosshair: ") +
+                      (app->ProductionCrosshairEnabled() ? "ON" : "OFF") +
+                      " (style=" + app->ProductionCrosshairStyle() + ")";
+                return;
+            }
+            const std::string arg = ToLower(args[1]);
+            if (arg == "on" || arg == "1") {
+                app->SetProductionCrosshairEnabled(true);
+                out = "^2Crosshair ON^7";
+                return;
+            }
+            if (arg == "off" || arg == "0") {
+                app->SetProductionCrosshairEnabled(false);
+                out = "^2Crosshair OFF^7";
+                return;
+            }
+            if (app->SetProductionCrosshairStyle(arg)) {
+                out = "^2Crosshair style set to^7 " + arg;
+                return;
+            }
+            out = "^1Invalid crosshair argument:^7 '" + args[1] +
+                  "'. Use on|off|cross|dot|t";
         }
     });
 
@@ -1503,7 +1614,7 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
                 return;
             }
             float scale;
-            if (SafeStof(args[1], scale) && scale > 0.25f && scale <= 4.0f) {
+            if (SafeStof(args[1], scale) && scale >= 0.25f && scale <= 4.0f) {
                 // UI-DPI-1: 走 UIManager::SetScale 单点路径 —— 帧间重建图集 + 重缩放样式。
                 if (!UIManager::IsInitialized()) {
                     out = "^3UI manager not initialized; scale not applied^7";

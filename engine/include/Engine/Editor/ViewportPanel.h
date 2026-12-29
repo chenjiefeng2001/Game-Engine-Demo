@@ -40,7 +40,10 @@ namespace Engine {
         ViewportPanel& operator=(const ViewportPanel&) = delete;
 
         void InitResources(IGraphicsFactory* factory, const std::string& vertPath, const std::string& fragPath);
-        void SetRenderContext(IRenderContext* ctx) { m_RenderContext = ctx; }
+        void SetRenderContext(IRenderContext* ctx) {
+            m_RenderContext = ctx;
+            m_Overlay.SetDrawCallSink(ctx);
+        }
         void SetGLContext(GladGLContext* gl) { m_GL = gl; }
         /// Replaces the selection (single-select entry point; also
         /// clears the sub-element hit, which belongs to the old object).

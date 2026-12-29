@@ -31,7 +31,13 @@ namespace Engine {
 		virtual float GetContentScale() const override { return m_ContentScale; }
 		/// 切换全屏；进入时记录窗口化位置/尺寸，退出时恢复。
 		virtual void SetFullscreen(bool fullscreen) override;
+		virtual void SetFullscreen(bool fullscreen, int monitorIndex) override;
 		virtual bool IsFullscreen() const override { return m_Fullscreen; }
+		virtual int GetMonitorCount() const override;
+		virtual int GetPrimaryMonitorIndex() const override;
+		virtual int GetFullscreenMonitorIndex() const override {
+			return m_Fullscreen ? m_FullscreenMonitorIndex : 0;
+		}
 		virtual void SetVSync(bool enable) override;
 		virtual bool IsVSyncEnabled() const override { return m_VSync; }
 		virtual void SetCursorVisible(bool visible) override;
@@ -69,7 +75,11 @@ namespace Engine {
 
 		// ── 全屏状态与窗口化恢复矩形 ──
 		bool m_Fullscreen = false;
-		bool m_VSync = false;
+		int  m_FullscreenMonitorIndex = 0;
+		// GLFW sets the swap interval to 1 (vsync on) for every newly created
+		// context; starting true keeps IsVSyncEnabled honest and lets
+		// SetVSync(false) actually call glfwSwapInterval(0) at startup.
+		bool m_VSync = true;
 		bool m_CursorVisible = true;
 		int  m_WindowedX = 0;
 		int  m_WindowedY = 0;

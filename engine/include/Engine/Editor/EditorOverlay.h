@@ -20,6 +20,7 @@ namespace Engine {
     class Shader;
     class VertexArray;
     class IGraphicsFactory;
+    class IRenderContext;
 
     class EditorOverlay {
     public:
@@ -70,6 +71,8 @@ namespace Engine {
         /** 是否已初始化 */
         bool IsInitialized() const { return m_Initialized; }
 
+        void SetDrawCallSink(IRenderContext* sink) { m_DrawCallSink = sink; }
+
     private:
         /** 创建网格顶点缓冲（LOD0 密集 / LOD1 粗略） */
         bool CreateGridMesh(IGraphicsFactory* factory);
@@ -93,6 +96,7 @@ namespace Engine {
         std::shared_ptr<Shader> m_AxisShader;
 
         GladGLContext* m_GL = nullptr;
+        IRenderContext* m_DrawCallSink = nullptr;
     };
 
 } // namespace Engine

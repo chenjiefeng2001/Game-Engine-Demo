@@ -1,4 +1,5 @@
 #include "Engine/Rendering/IBLBaker.h"
+#include "Engine/Core/IRenderContext.h"
 
 // GLFW must not pull in legacy GL headers: glad/gl.h refuses a second API
 // include. OpenGLGraphicsFactory.h supplies the GladGLContext used below.
@@ -308,6 +309,11 @@ bool IBLBaker::CreateEnvironmentCube() {
             return false;
         }
         m_EquirectShader->SetInt("u_Face", face);
+        if (m_DrawCallSink && !m_DrawCallSink->TryConsumeDrawCall()) {
+            m_EquirectShader->Unbind();
+            saved.Restore(gl);
+            return false;
+        }
         gl.DrawArrays(GL_TRIANGLES, 0, 3);
     }
     m_EquirectShader->Unbind();
@@ -356,6 +362,10 @@ bool IBLBaker::ComputeIrradianceMap() {
             break;
         }
         m_IrradianceShader->SetInt("u_Face", face);
+        if (m_DrawCallSink && !m_DrawCallSink->TryConsumeDrawCall()) {
+            ok = false;
+            break;
+        }
         gl.DrawArrays(GL_TRIANGLES, 0, 3);
     }
     m_IrradianceShader->Unbind();
@@ -416,6 +426,10 @@ bool IBLBaker::ComputePrefilteredMap() {
                 break;
             }
             m_PrefilterShader->SetInt("u_Face", face);
+            if (m_DrawCallSink && !m_DrawCallSink->TryConsumeDrawCall()) {
+                ok = false;
+                break;
+            }
             gl.DrawArrays(GL_TRIANGLES, 0, 3);
         }
     }
@@ -459,9 +473,15 @@ bool IBLBaker::ComputeBRDFLUT() {
     gl.Viewport(0, 0, static_cast<GLsizei>(size), static_cast<GLsizei>(size));
     gl.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     gl.Clear(GL_COLOR_BUFFER_BIT);
-    const bool complete =
+    bool complete =
         gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    if (complete) gl.DrawArrays(GL_TRIANGLES, 0, 3);
+    if (complete) {
+        if (m_DrawCallSink && !m_DrawCallSink->TryConsumeDrawCall()) {
+            complete = false;
+        } else {
+            gl.DrawArrays(GL_TRIANGLES, 0, 3);
+        }
+    }
     m_BRDFShader->Unbind();
     gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
     gl.BindVertexArray(0);

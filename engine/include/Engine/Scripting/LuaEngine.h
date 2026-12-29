@@ -31,12 +31,15 @@
  */
 
 #include "Engine/Types.h"
+#include "Engine/Scripting/LuaProfiler.h"
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 #include <functional>
 #include <unordered_map>
 #include <memory>
-#include <mutex>
+#include <utility>
 
 // Lua 头文件（项目需包含 Lua 源码路径）
 struct lua_State;
@@ -165,13 +168,20 @@ namespace Engine { namespace Scripting {
 
         // ── 沙箱 ──
         /** 启用沙箱（Init 前设置则 Init 时生效；已初始化时立即剥离危险全局） */
-        void EnableSandbox(bool enable) {
-            m_SandboxEnabled = enable;
-        }
+        void EnableSandbox(bool enable);
         bool IsSandboxEnabled() const { return m_SandboxEnabled; }
 
-        /** 限制脚本可访问的 API */
-        void SetAllowedAPIs(const std::vector<std::string>& apis);
+        // ── 每 VM 确定性随机数（SplitMix64）──
+        void SetRandomSeed(uint64_t seed) { m_RngState = seed; }
+        double NextRandomDouble() {
+            m_RngState += 0x9E3779B97F4A7C15ull;
+            uint64_t z = m_RngState;
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+            z ^= z >> 31;
+            return static_cast<double>(z >> 11) *
+                   (1.0 / 9007199254740992.0);
+        }
 
         // ── S4 热重载支撑 ──
         /// 清空全局环境（含 Engine.* 等全部注册物），随后恢复基础环境；
@@ -187,6 +197,57 @@ namespace Engine { namespace Scripting {
          */
         void SetInstructionBudget(uint64_t instructions);
         uint64_t GetInstructionBudget() const { return m_InstructionBudget; }
+
+        // ── 内存配额（U2.1）──
+        /// 设置 VM 堆内存上限（字节）；0 = 不限制。超限后分配失败，当前调用失败关闭。
+        void SetMemoryLimitBytes(size_t bytes) { m_MemoryLimitBytes = bytes; }
+        size_t GetMemoryLimitBytes() const { return m_MemoryLimitBytes; }
+        size_t GetMemoryUsedBytes() const { return m_MemoryUsedBytes; }
+        size_t GetPeakMemoryBytes() const { return m_PeakMemoryBytes; }
+        bool IsMemoryQuotaExceeded() const { return m_MemoryExceeded; }
+        uint64_t GetTotalAllocatedBytes() const { return m_TotalAllocatedBytes; }
+
+        // ── 增量 GC 控制（U2.6）──
+        /// Runs one bounded incremental GC step (budget in KB). Returns 1 when
+        /// a collection cycle finished, 0 otherwise, -1 when uninitialized.
+        int StepGarbageCollection(int budgetKb = 64);
+        void CollectGarbage();
+        uint64_t GetGcStepCount() const { return m_GcStepCount; }
+        uint64_t GetGcCycleCount() const { return m_GcCycleCount; }
+
+        /// 供调度器恢复协程线程时使用（带指令/内存配额检查）。
+        enum class LuaThreadResumeResult {
+            Completed,
+            Yielded,
+            Error,
+            BudgetExceeded,
+            MemoryExceeded
+        };
+        LuaThreadResumeResult ResumeThread(lua_State* thread, int nargs,
+                                           int& outResults,
+                                           std::string& outError,
+                                           uint64_t instructionBudgetOverride = 0);
+
+        // ── 性能分析（U2.4）──
+        /// Starts or restarts sampling; per-call snapshots are deterministic
+        /// because instruction counts use a fixed hook interval.
+        void StartProfiling();
+        void StopProfiling();
+        void ResetProfiling();
+        bool IsProfiling() const { return m_Profiling; }
+        LuaProfileSnapshot GetProfileSnapshot() const;
+        uint64_t GetProfiledInstructionCount() const {
+            return m_ProfileTotalInstructions + m_ProfileTopLevelInstructions;
+        }
+
+        // ── 调试行钩子（U2.4 DAP）──
+        /// Called on each line event; returning false aborts the call with a
+        /// debugger error. The callback runs on the VM thread and may block.
+        using DebugLineHook = std::function<bool(lua_State* L, lua_Debug* ar)>;
+        void SetDebugLineHook(DebugLineHook hook) {
+            m_DebugLineHook = std::move(hook);
+        }
+        bool HasDebugLineHook() const { return static_cast<bool>(m_DebugLineHook); }
 
         // ── 调试 ──
         /** 获取栈顶错误信息 */
@@ -208,9 +269,38 @@ namespace Engine { namespace Scripting {
 
         // ── S5 隔离设施 ──
         void ApplySandbox();                      ///< 剥离危险全局（os.execute/io/require...）
-        static void CountHook(lua_State* L, lua_Debug* ar);  ///< 指令预算超限钩子
+        struct ProfileFrame {
+            std::string key;
+            std::string source;
+            int lineDefined = 0;
+            uint64_t startNs = 0;
+            uint64_t selfInstructions = 0;
+            uint64_t childInstructions = 0;
+            uint64_t childNanos = 0;
+        };
+        struct ProfileAggregate {
+            std::string source;
+            int lineDefined = 0;
+            uint64_t calls = 0;
+            uint64_t selfInstructions = 0;
+            uint64_t totalInstructions = 0;
+            uint64_t selfNanos = 0;
+            uint64_t totalNanos = 0;
+        };
+
+        static void DispatchHook(lua_State* L, lua_Debug* ar);
+        static void* LuaAlloc(void* ud, void* ptr, size_t osize, size_t nsize);
         bool EnterBudget();                       ///< pcall 前挂 hook
         void ExitBudget();                        ///< pcall 后摘 hook
+        void BeginExecution(lua_State* L, uint64_t budget);
+        void EndExecution(lua_State* L, bool unwindProfile = true);
+        void ArmHook(lua_State* L);
+        void OnProfileCall(lua_State* L, lua_Debug* ar);
+        void OnProfileReturn(lua_State* L);
+        void UnwindProfileStack(lua_State* L);
+        void ResetMemoryQuotaFlag() { m_MemoryExceeded = false; }
+        LuaError MemoryQuotaError() const;
+        bool HandleMemoryQuotaFailure(int base, bool notifyErrorCallback);
 
 
         // Lua 状态
@@ -219,9 +309,13 @@ namespace Engine { namespace Scripting {
         // 注册的 C++ 函数（保持引用避免 GC）
         // shared_ptr keeps each registered std::function alive for the
         // lua lightuserdata upvalue that points at it (RegisterFunction).
+        // m_FunctionOwners keeps replaced functions alive until lua_close so
+        // old Lua closures still referencing their upvalue cannot dangle.
         std::unordered_map<std::string,
                            std::shared_ptr<std::function<int(lua_State*)>>>
             m_Functions;
+        std::vector<std::shared_ptr<std::function<int(lua_State*)>>>
+            m_FunctionOwners;
 
         // 热重载
         std::vector<ScriptWatchEntry> m_WatchedScripts;
@@ -232,12 +326,44 @@ namespace Engine { namespace Scripting {
         bool m_SandboxEnabled = false;
 
         // 执行预算
+        // 内存配额（U2.1）
+        size_t m_MemoryLimitBytes = 64ull * 1024ull * 1024ull;
+        size_t m_MemoryUsedBytes = 0;
+        size_t m_PeakMemoryBytes = 0;
+        uint64_t m_TotalAllocatedBytes = 0;
+        bool m_MemoryExceeded = false;
+        uint64_t m_GcStepCount = 0;
+        uint64_t m_GcCycleCount = 0;
+
+        // Hook / budget scope state (U2.4 unified dispatcher)
+        bool m_ScopeBudgetEnabled = false;
+        uint64_t m_ScopeBudgetRemaining = 0;
+        lua_State* m_ScopeState = nullptr;
+        int m_HookCountInterval = 0;
+
+        // Profiler state (U2.4)
+        bool m_Profiling = false;
+        uint64_t m_ProfileStartNs = 0;
+        uint64_t m_ProfileEndNs = 0;
+        uint64_t m_ProfileTotalInstructions = 0;
+        uint64_t m_ProfileTopLevelInstructions = 0;
+        uint64_t m_ProfileSampleInterval = 1000;
+        std::unordered_map<lua_State*, std::vector<ProfileFrame>> m_ProfileStacks;
+        std::unordered_map<std::string, ProfileAggregate> m_ProfileEntries;
+
+        // Debugger line hook (U2.4 DAP)
+        DebugLineHook m_DebugLineHook;
+
         uint64_t m_InstructionBudget = 0;   ///< 0 = 不限制
+        bool m_BudgetActive = false;
+        bool m_BudgetExceeded = false;
+
+        // 每 VM 确定性随机数状态
+        uint64_t m_RngState = 0x9E3779B97F4A7C15ull;
 
         // 错误
         mutable LuaError m_LastError;
         ErrorCallback m_ErrorCallback;
-        mutable std::mutex m_Mutex;
     };
 
 }} // namespace Engine::Scripting

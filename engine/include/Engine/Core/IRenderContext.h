@@ -112,6 +112,23 @@ namespace Engine {
 		virtual uint32 GetAndResetDrawCallCount() { return 0; }
 
 		/**
+		 * @brief Frame draw-call budget (0 = unlimited). Callers should call
+		 *        TryConsumeDrawCall() before submitting a counted draw and skip
+		 *        the submission when it returns false.
+		 */
+		virtual void SetDrawCallLimit(uint32 limit) { m_DrawCallLimit = limit; }
+		virtual uint32 GetDrawCallLimit() const { return m_DrawCallLimit; }
+		virtual uint32 GetDroppedDrawCalls() const { return m_DroppedDrawCalls; }
+		virtual bool TryConsumeDrawCall() {
+			if (m_DrawCallLimit > 0 && GetDrawCallCount() >= m_DrawCallLimit) {
+				++m_DroppedDrawCalls;
+				return false;
+			}
+			AddDrawCalls(1);
+			return true;
+		}
+
+		/**
 		 * @brief Non-destructive read of the current frame's DrawCall counter.
 		 *        Observation only: it must never clear the counter, because the
 		 *        in-engine HUD owns the destructive read.
@@ -180,6 +197,16 @@ namespace Engine {
 			return false;
 		}
 
+		/**
+		 * True when this renderer actually provides data for the requested
+		 * buffer-visualization mode (e.g. ReadDepthBuffer for Depth). UI panels
+		 * use this instead of listing modes that can only say "not available".
+		 */
+		virtual bool SupportsBufferVisMode(BufferVisMode mode) const {
+			(void)mode;
+			return false;
+		}
+
 		/** 读取深度缓冲区像素（线性化后的 float 深度值，用于 UI 显示） */
 		virtual bool ReadDepthBuffer(std::vector<float>& outDepth, int32& outW, int32& outH) {
 			(void)outDepth; (void)outW; (void)outH;
@@ -201,6 +228,13 @@ namespace Engine {
 		// ── 纹理与资源调试 ──
 		/** 获取当前纹理调试数据 */
 		virtual TextureDebugFrameData* GetTextureDebugData() { return nullptr; }
+
+		/**
+		 * True only when a renderer both populates TextureDebugFrameData and
+		 * consumes its debug tool flags (mipmap colors/checker/streaming).
+		 * UI panels use this to avoid exposing no-op checkboxes.
+		 */
+		virtual bool HasTextureDebugConsumer() const { return false; }
 
 		// ── 常用调试开关 ──
 		/** 获取常用调试开关数据 */
@@ -237,5 +271,7 @@ namespace Engine {
 
 	protected:
 		ViewMode m_ViewMode = ViewMode::Normal;
+		uint32 m_DrawCallLimit = 0;
+		uint32 m_DroppedDrawCalls = 0;
 	};
 }

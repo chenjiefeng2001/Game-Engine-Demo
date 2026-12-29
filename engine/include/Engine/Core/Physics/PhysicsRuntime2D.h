@@ -9,7 +9,7 @@
  * 生命周期。并行设计 PhysicsSystemManager 零调用方、已于 9.253 移除。
  * 头文件不暴露 Box2D 类型。
  *
- * 步进：固定 1/60s，最多 8 个子步；输入 realDt 被钳制到 0.25s。
+ * 步进：固定步长可配置（Config::fixedTimestep，默认 1/60s，钳制 [1/240, 1/10]），最多 8 个子步；输入 realDt 被钳制到 0.25s。
  * 同步：Kinematic 由 Transform → Body；Dynamic/Kinematic 在步进后 Body → Transform。
  */
 
@@ -47,6 +47,8 @@ namespace Engine {
             int32   velocityIterations = 8;
             int32   positionIterations = 3;
             float32 gravityScale       = 1.0f;
+            /// Fixed simulation step in seconds; sanitized at Start.
+            float32 fixedTimestep      = kFixedDt;
         };
 
         /// 创建 World、观察场景对象并按 RigidBody+Collider 建体。
@@ -59,6 +61,11 @@ namespace Engine {
 
         /// 固定步长推进；失败时 error 提供诊断且不继续使用无效 World。
         bool Step(float32 realDt, std::string* error = nullptr);
+
+        /// 以固定步长精确推进 steps 个子步（无内部累加器，钳制到
+        /// kMaxSubSteps）。供已自持固定步调度的所有者（如 EditorSession）
+        /// 使用，使物理子步与脚本 OnFixedUpdate 一一对应。
+        bool StepSubsteps(int32 steps, std::string* error = nullptr);
 
         /// 重力由存活的 World 持有：未运行时读写均返回 false。
         /// SetGravity 同时写回 Scene，使 Stop/Start 后取值不丢失。
@@ -78,6 +85,8 @@ namespace Engine {
         bool IsRunning() const noexcept { return m_Running; }
         size_t GetBodyCount() const;
         size_t GetObservedObjectCount() const { return m_Observed.size(); }
+        /// Effective fixed step applied after Start sanitization.
+        float32 GetFixedTimestep() const noexcept { return m_FixedStepDt; }
         const std::string& GetLastError() const noexcept { return m_LastError; }
 
     private:
@@ -90,6 +99,7 @@ namespace Engine {
         Scene* m_Scene = nullptr;
         std::vector<std::weak_ptr<GameObject>> m_Observed;
         float32 m_Accumulator = 0.0f;
+        float32 m_FixedStepDt = kFixedDt;
         IPhysicsDebugDraw* m_DebugDraw = nullptr;
         bool m_DebugDrawEnabled = false;
         int32 m_VelocityIterations = 8;

@@ -204,6 +204,8 @@ namespace Engine {
             m_CurrentTexture->Bind(0);
         }
 
+        if (!m_RenderContext.TryConsumeDrawCall()) return;
+
         // 3. 绑定 VAO（包含 VBO + EBO + 属性布局）
         m_GL.BindVertexArray(m_VAO);
 
@@ -212,7 +214,6 @@ namespace Engine {
                           static_cast<GLsizei>(indexCount),
                           GL_UNSIGNED_INT,
                           nullptr);
-        m_RenderContext.AddDrawCalls(1);
 
         m_GL.BindVertexArray(0);
     }

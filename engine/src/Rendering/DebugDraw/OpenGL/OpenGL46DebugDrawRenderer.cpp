@@ -364,11 +364,11 @@ Status OpenGL46DebugDrawRenderer::Render(
 
     auto drawBatch = [&](const Vertex* vertices, uint32 vertexCount) {
         if (vertexCount == 0) return;
+        if (m_DrawCallSink && !m_DrawCallSink->TryConsumeDrawCall()) return;
         m_GL.BufferData(GL_ARRAY_BUFFER,
                         static_cast<GLsizeiptr>(vertexCount * sizeof(Vertex)),
                         vertices, GL_STREAM_DRAW);
         m_GL.DrawArrays(GL_LINES, 0, static_cast<GLsizei>(vertexCount));
-        if (m_DrawCallSink) m_DrawCallSink->AddDrawCalls(1);
     };
 
     if (geometry.depthVertexCount > 0) {

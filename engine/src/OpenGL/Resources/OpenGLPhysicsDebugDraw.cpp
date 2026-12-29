@@ -1,4 +1,5 @@
 #include "Engine/OpenGL/OpenGLPhysicsDebugDraw.h"
+#include "Engine/Core/IRenderContext.h"
 #include <glad/gl.h>
 #include "Engine/Core/Log.h"
 #include <cstring>
@@ -42,8 +43,9 @@ namespace Engine {
     // 构造 / 析构
     // ============================================================
 
-    OpenGLPhysicsDebugDraw::OpenGLPhysicsDebugDraw(GladGLContext& gl)
-        : m_GL(gl)
+    OpenGLPhysicsDebugDraw::OpenGLPhysicsDebugDraw(
+        GladGLContext& gl, IRenderContext* drawCallSink)
+        : m_GL(gl), m_DrawCallSink(drawCallSink)
     {
         // 初始化为单位矩阵
         std::memset(m_ViewProj, 0, sizeof(m_ViewProj));
@@ -185,7 +187,9 @@ namespace Engine {
         m_GL.BufferSubData(GL_ARRAY_BUFFER, 0, count * sizeof(Vec2), vertices);
 
         // 绘制
-        m_GL.DrawArrays(mode, 0, count);
+        if (!m_DrawCallSink || m_DrawCallSink->TryConsumeDrawCall()) {
+            m_GL.DrawArrays(mode, 0, count);
+        }
 
         // 清理状态
         m_GL.BindBuffer(GL_ARRAY_BUFFER, 0);
@@ -333,8 +337,12 @@ namespace Engine {
         m_GL.BufferSubData(GL_ARRAY_BUFFER, 0, 4 * sizeof(Vec2), verts);
 
         // 画两条线（十字）
-        m_GL.DrawArrays(GL_LINES, 0, 2);
-        m_GL.DrawArrays(GL_LINES, 2, 2);
+        if (!m_DrawCallSink || m_DrawCallSink->TryConsumeDrawCall()) {
+            m_GL.DrawArrays(GL_LINES, 0, 2);
+            if (!m_DrawCallSink || m_DrawCallSink->TryConsumeDrawCall()) {
+                m_GL.DrawArrays(GL_LINES, 2, 2);
+            }
+        }
 
         m_GL.BindBuffer(GL_ARRAY_BUFFER, 0);
         m_GL.BindVertexArray(0);

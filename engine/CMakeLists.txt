@@ -34,6 +34,7 @@ file(GLOB ENGINE_SOURCES CONFIGURE_DEPENDS
     src/Rendering/DebugDraw/OpenGL/*.cpp
     src/Rendering/DebugDraw/Physics/*.cpp
     src/Scripting/*.cpp
+    src/Wasm/*.cpp
     src/UI/*.cpp
     src/UI/Layout/*.cpp
 )
@@ -72,6 +73,7 @@ file(GLOB ENGINE_HEADERS CONFIGURE_DEPENDS
     include/Engine/Rendering/DebugDraw/OpenGL/*.h
     include/Engine/Rendering/DebugDraw/Physics/*.h
     include/Engine/Scripting/*.h
+    include/Engine/Wasm/*.h
     include/Engine/UI/*.h
     include/Engine/UI/Layout/*.h
     include/Engine/Vulkan/*.h
@@ -81,6 +83,13 @@ file(GLOB ENGINE_HEADERS CONFIGURE_DEPENDS
 add_library(EngineCore STATIC
     ${ENGINE_SOURCES}
     ${ENGINE_HEADERS}
+)
+
+# Single source of truth: engine version metadata comes from the root
+# project(GameEngineDemo VERSION ...) declaration.
+target_compile_definitions(EngineCore PUBLIC
+    ENGINE_PROJECT_VERSION="${PROJECT_VERSION}"
+    ENGINE_VERSION_STRING="${PROJECT_VERSION}-dev"
 )
 
 # The SSE blend kernel and the scalar LERP reference must stay bit-exact
@@ -387,6 +396,17 @@ if(EXISTS "${PROJECT_SOURCE_DIR}/third_party/lua/src/lua.h")
     target_include_directories(lua PUBLIC "${PROJECT_SOURCE_DIR}/third_party/lua/src")
     target_link_libraries(EngineCore PUBLIC lua)
     target_compile_definitions(EngineCore PRIVATE ENGINE_ENABLE_LUA)
+endif()
+
+# ── WAMR：单一 WASM 第二运行时（U3.2，经典解释器 + 指令计量）──
+if(TARGET wamr)
+    target_link_libraries(EngineCore PUBLIC wamr)
+    target_compile_definitions(EngineCore PRIVATE ENGINE_ENABLE_WASM)
+    # 64-bit x86_64 and AArch64 both use WAMR's upstream assembly trampoline;
+    # register the f32/f64 host imports there as well.
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        target_compile_definitions(EngineCore PUBLIC NOVA_WASM_HOST_FLOAT_ABI=1)
+    endif()
 endif()
 
 # source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${ENGINE_SOURCES} ${ENGINE_HEADERS})

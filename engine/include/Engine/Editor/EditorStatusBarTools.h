@@ -11,6 +11,9 @@
 #include <cctype>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -63,10 +66,107 @@ namespace Engine {
         return true;
     }
 
+    namespace EditorStatusBarToolsDetail {
+        inline void TrimStatusBarLine(std::string& line) {
+            while (!line.empty() &&
+                   (line.back() == '\r' || line.back() == '\n' ||
+                    line.back() == ' ' || line.back() == '\t')) {
+                line.pop_back();
+            }
+            size_t first = 0;
+            while (first < line.size() &&
+                   (line[first] == ' ' || line[first] == '\t')) {
+                ++first;
+            }
+            if (first > 0) line.erase(0, first);
+        }
+
+        inline std::string ReadGitBranchFromHeadFile(
+            const std::filesystem::path& head) {
+            std::ifstream in(head);
+            std::string line;
+            if (!std::getline(in, line)) return {};
+            TrimStatusBarLine(line);
+            const std::string prefix = "ref: refs/heads/";
+            if (line.rfind(prefix, 0) == 0 && line.size() > prefix.size())
+                return line.substr(prefix.size());
+            if (!line.empty())
+                return line.substr(0, (std::min)(line.size(),
+                                                  static_cast<size_t>(12)));
+            return {};
+        }
+    } // namespace EditorStatusBarToolsDetail
+
+    /// Reads the current git branch from the nearest `.git` walking up from
+    /// @p start. Supports both a normal `.git/HEAD` directory and a worktree /
+    /// submodule `.git` pointer file (`gitdir: <path>`). Returns empty when no
+    /// repository/HEAD is available (status bar omits the branch segment).
+    inline std::string DetectGitBranchFromPath(
+        const std::filesystem::path& start) {
+        std::error_code ec;
+        std::filesystem::path dir = start;
+        if (std::filesystem::is_regular_file(dir, ec)) dir = dir.parent_path();
+        while (!dir.empty()) {
+            const std::filesystem::path dotGit = dir / ".git";
+            if (std::filesystem::is_directory(dotGit, ec) && !ec) {
+                const std::filesystem::path head = dotGit / "HEAD";
+                if (std::filesystem::is_regular_file(head, ec) && !ec) {
+                    return EditorStatusBarToolsDetail::ReadGitBranchFromHeadFile(
+                        head);
+                }
+            } else if (std::filesystem::is_regular_file(dotGit, ec) && !ec) {
+                std::ifstream pointer(dotGit);
+                std::string line;
+                if (std::getline(pointer, line)) {
+                    EditorStatusBarToolsDetail::TrimStatusBarLine(line);
+                    const std::string prefix = "gitdir:";
+                    if (line.rfind(prefix, 0) == 0) {
+                        std::string target = line.substr(prefix.size());
+                        EditorStatusBarToolsDetail::TrimStatusBarLine(target);
+                        if (!target.empty()) {
+                            std::filesystem::path gitDir(target);
+                            if (gitDir.is_relative()) gitDir = dir / gitDir;
+                            gitDir = gitDir.lexically_normal();
+                            const std::filesystem::path head = gitDir / "HEAD";
+                            if (std::filesystem::is_regular_file(head, ec) &&
+                                !ec) {
+                                return EditorStatusBarToolsDetail::
+                                    ReadGitBranchFromHeadFile(head);
+                            }
+                        }
+                    }
+                }
+            }
+            const std::filesystem::path parent = dir.parent_path();
+            if (parent == dir) break;
+            dir = parent;
+        }
+        return {};
+    }
+
     inline float ClampEditorStatusBarProgress(float progress) {
         if (!std::isfinite(progress) || progress < 0.0f) return 0.0f;
         if (progress > 1.0f) return 1.0f;
         return progress;
+    }
+
+    /// Status-bar memory label. With a real total budget show usage/percent;
+    /// with total == 0 (no real budget known) show the measured amount only
+    /// instead of inventing a denominator.
+    inline std::string FormatStatusBarMemoryLabel(uint64 usedMB,
+                                                  uint64 totalMB) {
+        char buf[96];
+        if (totalMB > 0) {
+            const float pct = static_cast<float>(usedMB) /
+                              static_cast<float>(totalMB) * 100.0f;
+            std::snprintf(buf, sizeof(buf), "Mem: %llu/%llu MB (%.0f%%)",
+                          static_cast<unsigned long long>(usedMB),
+                          static_cast<unsigned long long>(totalMB), pct);
+        } else {
+            std::snprintf(buf, sizeof(buf), "VRAM: %llu MB",
+                          static_cast<unsigned long long>(usedMB));
+        }
+        return std::string(buf);
     }
 
     /// Advances notification timers by @p dt and removes expired/malformed

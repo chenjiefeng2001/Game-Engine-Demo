@@ -4,6 +4,7 @@
  */
 
 #include "Engine/Rendering/HiZPyramid.h"
+#include "Engine/Core/IRenderContext.h"
 
 #include "Engine/Core/Log.h"
 #include "Engine/OpenGL/OpenGLContext.h"
@@ -103,7 +104,8 @@ uint32_t CompileStage(GladGLContext& gl, uint32_t stage, const char* source) {
 namespace Engine {
 namespace Rendering {
 
-HiZPyramid::HiZPyramid(GladGLContext& gl) : m_GL(gl) {}
+HiZPyramid::HiZPyramid(GladGLContext& gl, IRenderContext* drawCallSink)
+    : m_GL(gl), m_DrawCallSink(drawCallSink) {}
 
 HiZPyramid::~HiZPyramid() {
     for (uint32_t tex : m_LevelTextures) {
@@ -366,6 +368,7 @@ bool HiZPyramid::BuildFromDepthTexture(uint32_t depthTexture, uint32_t width,
     if (locInvProj >= 0) {
         m_GL.UniformMatrix4fv(locInvProj, 1, GL_FALSE, invProjColumnMajor16);
     }
+    bool budgetExhausted = false;
     for (uint32_t l = 0; l < levelCount; ++l) {
         const uint32_t lw = sizes[l].first;
         const uint32_t lh = sizes[l].second;
@@ -408,6 +411,10 @@ bool HiZPyramid::BuildFromDepthTexture(uint32_t depthTexture, uint32_t width,
             m_GL.Uniform2i(locSrcSize, static_cast<GLint>(sw),
                            static_cast<GLint>(sh));
         }
+        if (m_DrawCallSink && !m_DrawCallSink->TryConsumeDrawCall()) {
+            budgetExhausted = true;
+            break;
+        }
         m_GL.DrawArrays(GL_TRIANGLES, 0, 3);
     }
 
@@ -422,6 +429,10 @@ bool HiZPyramid::BuildFromDepthTexture(uint32_t depthTexture, uint32_t width,
     if (scissorWas) m_GL.Enable(GL_SCISSOR_TEST);
     m_GL.DepthMask(depthMaskWas);
 
+    if (budgetExhausted) {
+        m_Ready = false;
+        return false;
+    }
     m_Ready = true;
     return true;
 }

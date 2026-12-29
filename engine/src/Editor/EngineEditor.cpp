@@ -25,7 +25,9 @@
 #include "Engine/Editor/Sculpt/SculptPanel.h"
 #include "Engine/Editor/UvEditorPanel.h"
 #include "Engine/Editor/MaterialGraphPanel.h"
+#include "Engine/Core/EngineVersion.h"
 #include "Engine/Core/EventBus.h"
+#include <filesystem>
     #include "Engine/Editor/SceneManagerPanel.h"
     #include "Engine/Editor/SceneViewerPanel.h"
     #include "Engine/Editor/ViewModePanel.h"
@@ -341,6 +343,11 @@ namespace Engine {
     void EngineEditor::Init(Application* app) {
         m_Impl->m_App = app;
         if (!app) return;
+
+        m_Impl->m_StatusBar.SetTargetPlatform(EnginePlatformName());
+        m_Impl->m_StatusBar.SetEditorVersion(kEngineVersion);
+        m_Impl->m_StatusBar.SetGitBranch(
+            DetectGitBranchFromPath(std::filesystem::current_path()));
 
         m_Impl->m_MenuBar.SetPanelVisibility(&m_Impl->m_Visibility);
         // Preferences 的 Save & Apply 写盘后立即经 Application 重新加载并应用，
@@ -1574,10 +1581,13 @@ namespace Engine {
             if (auto* ctx = m_Impl->m_App ? m_Impl->m_App->GetRenderContext() : nullptr) {
                 m_Impl->m_StatusBar.SetFPS(ImGui::GetIO().Framerate);
                 m_Impl->m_StatusBar.SetFrameTime(ImGui::GetIO().DeltaTime * 1000.0f);
-                m_Impl->m_StatusBar.SetDrawCalls(ctx->GetAndResetDrawCallCount());
-                m_Impl->m_StatusBar.SetTriangleCount(ctx->GetAndResetTriangleCount());
+                m_Impl->m_StatusBar.SetDrawCalls(ctx->GetDrawCallCount());
+                m_Impl->m_StatusBar.SetTriangleCount(ctx->GetTriangleCount());
                 uint64 vram = ctx->GetTextureVRAMBytes() + ctx->GetBufferVRAMBytes();
-                m_Impl->m_StatusBar.SetMemoryUsage(static_cast<uint64>(vram / (1024 * 1024)), 1024);
+                // Texture/buffer VRAM only; no real memory budget exists here,
+                // so pass total=0 to avoid inventing a 1024 MB denominator.
+                m_Impl->m_StatusBar.SetMemoryUsage(
+                    static_cast<uint64>(vram / (1024 * 1024)), 0);
             }
             m_Impl->m_StatusBar.OnImGui();
         }
@@ -1589,9 +1599,9 @@ namespace Engine {
         if (m_Impl->m_Visibility.rendererDebug) {
             ImGui::Begin("Renderer Debug", &m_Impl->m_Visibility.rendererDebug);
             if (auto* ctx = m_Impl->m_App ? m_Impl->m_App->GetRenderContext() : nullptr) {
-                ImGui::Text("Draw Calls:  %u", ctx->GetAndResetDrawCallCount());
-                ImGui::Text("Vertices:    %u", ctx->GetAndResetVertexCount());
-                ImGui::Text("Triangles:   %u", ctx->GetAndResetTriangleCount());
+                ImGui::Text("Draw Calls:  %u", ctx->GetDrawCallCount());
+                ImGui::Text("Vertices:    %u", ctx->GetVertexCount());
+                ImGui::Text("Triangles:   %u", ctx->GetTriangleCount());
             }
 
             if (m_Impl->m_Performance) {

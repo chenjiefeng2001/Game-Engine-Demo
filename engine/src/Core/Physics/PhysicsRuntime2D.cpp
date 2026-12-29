@@ -82,6 +82,14 @@ bool PhysicsRuntime2D::Start(Scene& scene, std::string* error,
     if (!std::isfinite(gravityScale)) gravityScale = 1.0f;
     gravityScale = (std::max)(0.0f, (std::min)(10.0f, gravityScale));
 
+    // Fixed step: non-finite falls back to 1/60; values are clamped to
+    // [1/240, 1/10] so a user-edited settings file cannot stall or explode
+    // the simulation.
+    float32 fixedDt = config.fixedTimestep;
+    if (!std::isfinite(fixedDt)) fixedDt = kFixedDt;
+    fixedDt = (std::max)(1.0f / 240.0f, (std::min)(0.1f, fixedDt));
+    m_FixedStepDt = fixedDt;
+
     const Vec2 sceneGravity = scene.GetGravity();
     const Vec2 effectiveGravity(sceneGravity.x * gravityScale,
                                 sceneGravity.y * gravityScale);
@@ -138,27 +146,43 @@ bool PhysicsRuntime2D::Step(float32 realDt, std::string* error) {
         return false;
     }
 
-    // 运行时可能由 Lua 生成/销毁实体，每帧刷新观察集合。
+    m_Accumulator += (std::min)(realDt, kMaxFrameDt);
+    int32 steps = static_cast<int32>(m_Accumulator / m_FixedStepDt);
+    steps = (std::min)(steps, kMaxSubSteps);
+    m_Accumulator -= static_cast<float32>(steps) * m_FixedStepDt;
+    if (m_Accumulator < 0.0f) m_Accumulator = 0.0f;
+    return StepSubsteps(steps, error);
+}
+
+bool PhysicsRuntime2D::StepSubsteps(int32 steps, std::string* error) {
+    if (!m_Running || !m_World || !m_Adapter) {
+        m_LastError = "physics runtime is not running";
+        if (error) *error = m_LastError;
+        return false;
+    }
+    if (steps < 0) {
+        m_LastError = "invalid physics substep count";
+        if (error) *error = m_LastError;
+        return false;
+    }
+
+    // 运行时可能由 Lua 生成/销毁实体，每次进入子步阶段刷新观察集合。
     RefreshObservations();
 
     const auto debugDrawIfEnabled = [&] {
         if (m_DebugDrawEnabled && m_DebugDraw) m_World->DebugDraw();
     };
 
-    m_Accumulator += (std::min)(realDt, kMaxFrameDt);
-    int32 steps = static_cast<int32>(m_Accumulator / kFixedDt);
-    steps = (std::min)(steps, kMaxSubSteps);
-    if (steps <= 0) {
+    const int32 applied = (std::min)(steps, kMaxSubSteps);
+    if (applied <= 0) {
         debugDrawIfEnabled();
         return true;
     }
 
     SyncKinematicBodies();
-    for (int32 i = 0; i < steps; ++i) {
-        m_World->Step(kFixedDt, m_VelocityIterations, m_PositionIterations);
+    for (int32 i = 0; i < applied; ++i) {
+        m_World->Step(m_FixedStepDt, m_VelocityIterations, m_PositionIterations);
     }
-    m_Accumulator -= static_cast<float32>(steps) * kFixedDt;
-    if (m_Accumulator < 0.0f) m_Accumulator = 0.0f;
 
     SyncPhysicsToTransforms();
     debugDrawIfEnabled();

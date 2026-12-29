@@ -113,8 +113,8 @@ void OpenGLContext::DrawIndexed(const std::shared_ptr<VertexArray>& va)
 		if (indexBuffer)
 		{
 			uint32 indexCount = indexBuffer->GetCount();
+			if (!TryConsumeDrawCall()) return;
 			m_GL.DrawElements(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT, nullptr);
-			++m_DrawCallCount;
 
 			uint32 triCount = indexCount / 3;
 			m_TriangleCount += triCount;
@@ -135,8 +135,8 @@ void OpenGLContext::DrawIndexed(const std::shared_ptr<VertexArray>& va)
 				return;
 			const void* offset = reinterpret_cast<const void*>(
 				static_cast<uintptr_t>(firstIndex) * sizeof(uint32));
+			if (!TryConsumeDrawCall()) return;
 			m_GL.DrawElements(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT, offset);
-			++m_DrawCallCount;
 
 			// A sub-range draw is still a real submission: fold it into the
 			// same triangle/vertex counters the HUD and stats readback use.
@@ -193,6 +193,7 @@ void OpenGLContext::DrawIndexed(const std::shared_ptr<VertexArray>& va)
 		if (firstIndex > available || indexCount > available - firstIndex) return;
 		if (m_InstanceTransforms.size() <
 		    static_cast<size_t>(instanceCount) * 16u) return;
+		if (!TryConsumeDrawCall()) return;
 
 		if (m_InstanceSsbo == 0) {
 			m_GL.GenBuffers(1, &m_InstanceSsbo);
@@ -242,7 +243,6 @@ void OpenGLContext::DrawIndexed(const std::shared_ptr<VertexArray>& va)
 			static_cast<uintptr_t>(firstIndex) * sizeof(uint32));
 		m_GL.DrawElementsInstanced(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT,
 		                           offset, instanceCount);
-		++m_DrawCallCount;
 		m_TriangleCount += (indexCount / 3) * instanceCount;
 		m_VertexCount += indexCount * instanceCount;
 		if (boundEntityIds)
@@ -259,8 +259,8 @@ void OpenGLContext::DrawIndexed(const std::shared_ptr<VertexArray>& va)
 		uint32 indexCount = va->GetIndexCount();
 		if (indexCount > 0)
 		{
+			if (!TryConsumeDrawCall()) return;
 			m_GL.DrawElements(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT, nullptr);
-			++m_DrawCallCount;
 
 			uint32 triCount = indexCount / 3;
 			m_TriangleCount += triCount;
@@ -346,7 +346,7 @@ void OpenGLContext::DrawIndexed(const std::shared_ptr<VertexArray>& va)
 		m_GL.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 		m_GL.Enable(GL_MULTISAMPLE);
 
-		m_AntiAliasing = std::make_unique<OpenGLAntiAliasing>(m_GL);
+		m_AntiAliasing = std::make_unique<OpenGLAntiAliasing>(m_GL, this);
 		m_AntiAliasingInitialized = true;
 
 		InitGPUQueries();

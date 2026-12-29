@@ -1,4 +1,5 @@
 #include "Engine/OpenGL/OpenGLAntiAliasing.h"
+#include "Engine/Core/IRenderContext.h"
 
 #include <string>
 #include <vector>
@@ -127,8 +128,10 @@ void main() {
 // 构造 / 析构
 // ============================================================
 
-OpenGLAntiAliasing::OpenGLAntiAliasing(GladGLContext& gl)
+OpenGLAntiAliasing::OpenGLAntiAliasing(GladGLContext& gl,
+                                       IRenderContext* drawCallSink)
     : m_GL(gl)
+    , m_DrawCallSink(drawCallSink)
     , m_Log("OpenGLAntiAliasing")
 {
     QueryCaps();
@@ -755,6 +758,7 @@ void OpenGLAntiAliasing::InitFullscreenQuad()
 
 void OpenGLAntiAliasing::RenderFullscreenQuad()
 {
+    if (m_DrawCallSink && !m_DrawCallSink->TryConsumeDrawCall()) return;
     m_GL.BindVertexArray(m_FullscreenVAO);
     m_GL.DrawArrays(GL_TRIANGLES, 0, 6);
     m_GL.BindVertexArray(0);

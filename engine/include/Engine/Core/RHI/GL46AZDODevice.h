@@ -28,6 +28,7 @@
 #include <unordered_map>
 
 namespace Engine {
+class IRenderContext;
 namespace RHI {
 
     // ══════════════════════════════════════════════════════
@@ -72,6 +73,9 @@ namespace RHI {
         /** 获取 GladGLContext 引用 */
         GladGLContext& GetGL() const { return *m_GL; }
 
+        /// Optional frame draw-call sink for command-list graphics draws.
+        void SetDrawCallSink(IRenderContext* sink) { m_DrawCallSink = sink; }
+
         /** 获取计算着色器程序 */
         GL46ComputeProgram* GetComputeProgram(uint64_t nameHash) const;
 
@@ -79,6 +83,7 @@ namespace RHI {
         struct Impl;
         std::unique_ptr<Impl> m_Impl;
         GladGLContext* m_GL = nullptr;
+        IRenderContext* m_DrawCallSink = nullptr;
         bool m_OwnsContext = false;
         bool m_IsStub = true;
         std::string m_DeviceName;
@@ -199,6 +204,7 @@ namespace RHI {
         // ── 命令镜像专用 ──
         /** 在主线程执行所有录制的命令 */
         void SetGLContext(GladGLContext* gl) { m_GL = gl; }
+        void SetDrawCallSink(IRenderContext* sink) { m_DrawCallSink = sink; }
         void ExecuteOnMainThread();
         uint32_t GetRecordedCommandCount() const noexcept;
 
@@ -206,6 +212,7 @@ namespace RHI {
         struct Impl;
         std::unique_ptr<Impl> m_Impl;
         GladGLContext* m_GL = nullptr;
+        IRenderContext* m_DrawCallSink = nullptr;
 
         /// (Re)configure the command list VAO from the PSO vertex
         /// layout and currently bound vertex buffers (G2).

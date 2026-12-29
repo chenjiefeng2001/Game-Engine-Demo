@@ -70,6 +70,12 @@ namespace Engine { namespace Audio {
                      const Vec3& position = Vec3(0.0f, 0.0f, 0.0f),
                      float volume = 1.0f);
 
+    /// Same as PlayOneShot but reports whether a source was actually started
+    /// (false for invalid clip, channel budget exhaustion, or engine failure).
+    bool TryPlayOneShot(class IAudioEngine& engine, class AudioClip& clip,
+                        const Vec3& position = Vec3(0.0f, 0.0f, 0.0f),
+                        float volume = 1.0f);
+
     /**
      * @brief 按总线增益播放一次性音效：源音量 = EffectiveBusGain(volume, gains.Gain(bus))
      */
@@ -77,6 +83,11 @@ namespace Engine { namespace Audio {
                      AudioBus bus, const AudioBusGains& gains,
                      const Vec3& position = Vec3(0.0f, 0.0f, 0.0f),
                      float volume = 1.0f);
+
+    bool TryPlayOneShot(class IAudioEngine& engine, class AudioClip& clip,
+                        AudioBus bus, const AudioBusGains& gains,
+                        const Vec3& position = Vec3(0.0f, 0.0f, 0.0f),
+                        float volume = 1.0f);
 
     /**
      * @brief 更新并回收已播放完的一次性音效
@@ -97,5 +108,9 @@ namespace Engine { namespace Audio {
      * @brief 获取当前活跃的一次性音效数量
      */
     int32 GetActiveOneShotCount();
+
+    /// Maximum concurrent one-shot voices; 0 = unlimited (default).
+    void SetMaxActiveOneShots(int32 maxChannels);
+    int32 GetMaxActiveOneShots();
 
 }} // namespace Engine::Audio

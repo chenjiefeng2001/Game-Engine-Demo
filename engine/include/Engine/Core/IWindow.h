@@ -53,8 +53,19 @@ namespace Engine {
 		virtual float GetContentScale() const { return 1.0f; }
 		/// @brief 切换全屏；不支持的后端可以保持默认 no-op。
 		virtual void SetFullscreen(bool fullscreen) { (void)fullscreen; }
+		/// @brief 在指定显示器上切换全屏；默认退化为 SetFullscreen(bool)。
+		virtual void SetFullscreen(bool fullscreen, int monitorIndex) {
+			(void)monitorIndex;
+			SetFullscreen(fullscreen);
+		}
 		/// @brief 当前是否处于全屏。
 		virtual bool IsFullscreen() const { return false; }
+		/// @brief 已连接显示器数量；无枚举能力的后端返回 1。
+		virtual int GetMonitorCount() const { return 1; }
+		/// @brief 主显示器索引；未知时返回 0。
+		virtual int GetPrimaryMonitorIndex() const { return 0; }
+		/// @brief 当前全屏显示器索引；窗口化时返回 0。
+		virtual int GetFullscreenMonitorIndex() const { return 0; }
 		/// @brief 开关垂直同步（交换间隔）；不支持的后端默认无操作。
 		virtual void SetVSync(bool enable) { (void)enable; }
 		/// @brief 当前 VSync 是否启用。

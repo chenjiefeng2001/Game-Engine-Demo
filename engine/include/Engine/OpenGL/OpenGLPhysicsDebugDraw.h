@@ -21,9 +21,12 @@
 
 namespace Engine {
 
+    class IRenderContext;
+
     class OpenGLPhysicsDebugDraw : public IPhysicsDebugDraw {
     public:
-        explicit OpenGLPhysicsDebugDraw(GladGLContext& gl);
+        explicit OpenGLPhysicsDebugDraw(GladGLContext& gl,
+                                        IRenderContext* drawCallSink = nullptr);
         ~OpenGLPhysicsDebugDraw() override;
 
         // ── 每帧调用 ──
@@ -61,6 +64,7 @@ namespace Engine {
         uint32 LinkProgram(uint32 vs, uint32 fs);
 
         GladGLContext& m_GL;
+        IRenderContext* m_DrawCallSink = nullptr;
 
         uint32 m_Flags = DebugDraw_All;
 

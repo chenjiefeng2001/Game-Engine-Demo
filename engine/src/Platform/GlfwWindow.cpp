@@ -282,17 +282,72 @@ namespace Engine {
 		}
 	}
 
+	int GlfwWindow::GetMonitorCount() const
+	{
+		int count = 0;
+		GLFWmonitor** monitors = glfwGetMonitors(&count);
+		(void)monitors;
+		return count > 0 ? count : 0;
+	}
+
+	int GlfwWindow::GetPrimaryMonitorIndex() const
+	{
+		int count = 0;
+		GLFWmonitor** monitors = glfwGetMonitors(&count);
+		GLFWmonitor* primary = glfwGetPrimaryMonitor();
+		if (!monitors || count <= 0) return 0;
+		for (int i = 0; i < count; ++i) {
+			if (monitors[i] == primary) return i;
+		}
+		return 0;
+	}
+
 	void GlfwWindow::SetFullscreen(bool fullscreen)
 	{
+		SetFullscreen(fullscreen, fullscreen ? GetPrimaryMonitorIndex() : 0);
+	}
+
+	void GlfwWindow::SetFullscreen(bool fullscreen, int monitorIndex)
+	{
 		if (m_OwnerThreadId != std::this_thread::get_id()) return;
-		if (!m_Window || fullscreen == m_Fullscreen) return;
+		if (!m_Window) return;
 
-		if (fullscreen) {
-			GLFWmonitor* monitor = glfwGetPrimaryMonitor();
-			if (!monitor) return;
-			const GLFWvidmode* mode = glfwGetVideoMode(monitor);
-			if (!mode) return;
+		if (!fullscreen) {
+			if (!m_Fullscreen) return;
+			glfwSetWindowMonitor(m_Window, nullptr,
+			                     m_WindowedX, m_WindowedY,
+			                     m_WindowedWidth, m_WindowedHeight, 0);
+			m_Fullscreen = false;
+			m_FullscreenMonitorIndex = 0;
+			return;
+		}
 
+		GLFWmonitor* monitor = nullptr;
+		int resolvedIndex = 0;
+		int count = 0;
+		GLFWmonitor** monitors = glfwGetMonitors(&count);
+		if (monitors && count > 0) {
+			resolvedIndex = monitorIndex;
+			if (resolvedIndex < 0 || resolvedIndex >= count) {
+				resolvedIndex = GetPrimaryMonitorIndex();
+			}
+			if (resolvedIndex < 0 || resolvedIndex >= count) {
+				resolvedIndex = 0;
+			}
+			monitor = monitors[resolvedIndex];
+		} else {
+			monitor = glfwGetPrimaryMonitor();
+			resolvedIndex = 0;
+		}
+		if (!monitor) return;
+		const GLFWvidmode* mode = glfwGetVideoMode(monitor);
+		if (!mode) return;
+		if (m_Fullscreen && m_FullscreenMonitorIndex == resolvedIndex &&
+		    glfwGetWindowMonitor(m_Window) == monitor) {
+			return;
+		}
+
+		if (!m_Fullscreen) {
 			glfwGetWindowPos(m_Window, &m_WindowedX, &m_WindowedY);
 			glfwGetWindowSize(m_Window, &m_WindowedWidth, &m_WindowedHeight);
 			// 防止最小化时把 0 尺寸记成恢复矩形。
@@ -300,14 +355,11 @@ namespace Engine {
 				m_WindowedWidth = 800;
 				m_WindowedHeight = 600;
 			}
-			glfwSetWindowMonitor(m_Window, monitor, 0, 0,
-			                     mode->width, mode->height, mode->refreshRate);
-		} else {
-			glfwSetWindowMonitor(m_Window, nullptr,
-			                     m_WindowedX, m_WindowedY,
-			                     m_WindowedWidth, m_WindowedHeight, 0);
 		}
-		m_Fullscreen = fullscreen;
+		glfwSetWindowMonitor(m_Window, monitor, 0, 0,
+		                     mode->width, mode->height, mode->refreshRate);
+		m_Fullscreen = true;
+		m_FullscreenMonitorIndex = resolvedIndex;
 	}
 
 	void GlfwWindow::SetVSync(bool enable)

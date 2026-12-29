@@ -51,6 +51,31 @@ namespace Engine {
         }
     }
 
+    std::string PerformanceWindow::FormatTargetFpsLabel(int32_t cap) {
+        if (cap <= 0) return "target: uncapped";
+        return "target: " + std::to_string(cap);
+    }
+
+    bool PerformanceWindow::IsTextureDebugPanelExposed(
+        const IRenderContext* ctx) {
+        return ctx != nullptr && ctx->HasTextureDebugConsumer();
+    }
+
+    bool PerformanceWindow::IsBufferVisModeExposed(const IRenderContext* ctx,
+                                                  BufferVisMode mode) {
+        return ctx != nullptr && ctx->SupportsBufferVisMode(mode);
+    }
+
+    float32 PerformanceWindow::ComputeCPUTimeMs(float32 frameTimeMs,
+                                                float32 gpuTimeMs,
+                                                bool gpuValid) {
+        if (!std::isfinite(frameTimeMs) || frameTimeMs <= 0.0f) return 0.0f;
+        if (!gpuValid || !std::isfinite(gpuTimeMs) || gpuTimeMs <= 0.0f) {
+            return frameTimeMs;
+        }
+        return (std::max)(0.0f, frameTimeMs - gpuTimeMs);
+    }
+
     // ── FeedStats ────────────────────────────────────────────────
 
     void PerformanceWindow::FeedStats(float32 frameTimeMs,
@@ -133,8 +158,10 @@ namespace Engine {
             DrawViewModes();
         if (ImGui::CollapsingHeader("Buffer Visualization"))
             DrawBufferVisualization();
-        if (ImGui::CollapsingHeader("Textures & Assets"))
+        if (IsTextureDebugPanelExposed(m_RenderContext) &&
+            ImGui::CollapsingHeader("Textures & Assets")) {
             DrawTexturesAndAssets();
+        }
     }
 
     // ── 1. FPS / Frame Time ──────────────────────────────────────
@@ -156,7 +183,13 @@ namespace Engine {
                             : ImVec4(1,0,0,1);
             ImGui::TextColored(fpsColor, "%s", fpsBuf);
             ImGui::TableSetColumnIndex(2);
-            ImGui::TextColored(ImVec4(0.6f,0.6f,0.6f,1), "target: 60");
+            int32_t targetCap = 0;
+            if (Application* app = Application::GetInstance()) {
+                targetCap = app->ProductionTargetFpsCap();
+            }
+            const std::string targetLabel = FormatTargetFpsLabel(targetCap);
+            ImGui::TextColored(ImVec4(0.6f,0.6f,0.6f,1), "%s",
+                               targetLabel.c_str());
 
             // 行 1: Total Frame Time
             ImGui::TableNextRow();
@@ -710,25 +743,35 @@ namespace Engine {
             ViewMode::Normal,
             ViewMode::Wireframe,
             ViewMode::Unlit,
+            ViewMode::XRay,
+            ViewMode::Cavity,
             ViewMode::LightingOnly,
-            ViewMode::GBuffer_Normal  // was NormalMap — now G-Buffer Normal
+            ViewMode::Rendered,
+            ViewMode::GBuffer_Normal
         };
         static const char* basicDesc[] = {
             "Standard shaded rendering",
             "Show wireframe only — inspect topology & tiny triangles",
             "Texture-only (Albedo) — eliminate lighting interference",
+            "See-through translucent shell without depth rejection",
+            "Shaded color with screen-space Cavity/AO post",
             "Grey objects with lighting only — inspect shadows & highlights",
+            "Filmic exposure + ACES tone mapping + sRGB encode",
             "Visualize world-space normals — detect inverted channels"
         };
         static const ImVec4 basicColors[] = {
             ImVec4(0.4f,1.0f,0.4f,1),  // Normal: green
             ImVec4(1.0f,1.0f,0.4f,1),  // Wireframe: yellow
             ImVec4(0.4f,0.6f,1.0f,1),  // Unlit: blue
+            ImVec4(0.8f,0.8f,0.8f,1),  // X-Ray: light grey
+            ImVec4(0.4f,0.9f,0.9f,1),  // Cavity: cyan
             ImVec4(1.0f,0.6f,0.4f,1),  // Lighting: orange
+            ImVec4(1.0f,0.9f,0.6f,1),  // Rendered: warm white
             ImVec4(0.6f,0.4f,1.0f,1),  // G-Buffer Normal: purple
         };
 
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < IM_ARRAYSIZE(basicModes); ++i) {
+            if (!IsViewModeExposed(basicModes[i])) continue;
             ImGui::PushID(static_cast<int>(basicModes[i]));
 
             bool isActive = (currentMode == basicModes[i]);
@@ -788,6 +831,7 @@ namespace Engine {
         };
 
         for (int i = 0; i < 4; ++i) {
+            if (!IsViewModeExposed(pbrModes[i])) continue;
             ImGui::PushID(100 + i);
 
             bool isActive = (currentMode == pbrModes[i]);
@@ -813,30 +857,9 @@ namespace Engine {
         ImGui::Separator();
         ImGui::Spacing();
 
-        // ── 分组: 着色器复杂度 ──
-        ImGui::TextColored(ImVec4(1.0f,0.4f,0.4f,1), "Overdraw Detection");
-        ImGui::Separator();
-
-        {
-            bool isComplexity = (currentMode == ViewMode::ShaderComplexity);
-            ImGui::BeginGroup();
-            ImGui::AlignTextToFramePadding();
-
-            if (ImGui::RadioButton("##complexity", isComplexity)) {
-                m_RenderContext->SetViewMode(
-                    isComplexity ? ViewMode::Normal : ViewMode::ShaderComplexity);
-            }
-            ImGui::SameLine();
-
-            ImGui::TextColored(ImVec4(1,0.4f,0.4f,1), "%s",
-                               ViewModeToString(ViewMode::ShaderComplexity));
-            ImGui::TextColored(ImVec4(0.5f,0.5f,0.5f,1),
-                               "  Visualize shader instruction cost via color gradient\n"
-                               "  Green = cheap, Yellow = moderate, Red = expensive\n"
-                               "  Helps identify overdraw and heavy fragment shaders");
-
-            ImGui::EndGroup();
-        }
+        // ShaderComplexity / Overdraw / Velocity / LightmapDensity and the
+        // diagnostic views have no production renderer consumer and are
+        // intentionally not exposed here (matching ViewModePanel/r_debug).
 
         // ── 当前模式生效提示 ──
         ImGui::Spacing();
@@ -863,25 +886,50 @@ namespace Engine {
             return;
         }
 
-        // ── 模式选择 ──
+        // ── 模式选择（只列出当前渲染上下文真实提供数据的模式） ──
         ImGui::Text("View Buffer:");
         ImGui::SameLine();
         {
-            const char* items[] = {
-                "Depth Buffer",
-                "G-Buffer: Normal",
-                "G-Buffer: Albedo",
-                "G-Buffer: Roughness",
-                "G-Buffer: Metallic",
-                "Stencil Buffer",
-                "Motion Vectors"
+            struct Entry {
+                BufferVisMode mode;
+                const char* label;
             };
-            int currentItem = static_cast<int>(m_BufferVisSelectedMode) - 1;
-            if (currentItem < 0) currentItem = 0;
+            static const Entry entries[] = {
+                {BufferVisMode::Depth, "Depth Buffer"},
+                {BufferVisMode::Normal, "G-Buffer: Normal"},
+                {BufferVisMode::Albedo, "G-Buffer: Albedo"},
+                {BufferVisMode::Roughness, "G-Buffer: Roughness"},
+                {BufferVisMode::Metallic, "G-Buffer: Metallic"},
+                {BufferVisMode::Stencil, "Stencil Buffer"},
+                {BufferVisMode::MotionVec, "Motion Vectors"}
+            };
+            const Entry* supported[IM_ARRAYSIZE(entries)] = {};
+            const char* labels[IM_ARRAYSIZE(entries)] = {};
+            int supportedCount = 0;
+            for (const Entry& entry : entries) {
+                if (!IsBufferVisModeExposed(m_RenderContext, entry.mode)) continue;
+                supported[supportedCount] = &entry;
+                labels[supportedCount] = entry.label;
+                ++supportedCount;
+            }
+            if (supportedCount == 0) {
+                ImGui::TextColored(ImVec4(0.5f, 0.5f, 0.5f, 1),
+                                   "No buffer visualization data available.");
+                return;
+            }
+            int currentItem = 0;
+            for (int i = 0; i < supportedCount; ++i) {
+                if (supported[i]->mode == m_BufferVisSelectedMode) {
+                    currentItem = i;
+                    break;
+                }
+            }
+            m_BufferVisSelectedMode = supported[currentItem]->mode;
 
             ImGui::PushItemWidth(220);
-            if (ImGui::Combo("##BufferSelect", &currentItem, items, IM_ARRAYSIZE(items))) {
-                m_BufferVisSelectedMode = static_cast<BufferVisMode>(currentItem + 1);
+            if (ImGui::Combo("##BufferSelect", &currentItem, labels,
+                             supportedCount)) {
+                m_BufferVisSelectedMode = supported[currentItem]->mode;
             }
             ImGui::PopItemWidth();
         }

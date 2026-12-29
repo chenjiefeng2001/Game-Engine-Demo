@@ -59,8 +59,8 @@ namespace Engine {
         void DestroyGPUResources();
 
         GladGLContext& m_GL;
-        // Optional: receives one AddDrawCalls(1) per Flush() so the frame
-        // draw-call counter stays correct for batch submissions.
+        // Optional: TryConsumeDrawCall() is checked before each Flush()
+        // submission so the frame draw-call counter and budget stay correct.
         IRenderContext* m_DrawCallSink = nullptr;
 
         // ── CPU 缓冲区 ──

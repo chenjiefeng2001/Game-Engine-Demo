@@ -1,4 +1,5 @@
 #include "Engine/Editor/EditorOverlay.h"
+#include "Engine/Core/IRenderContext.h"
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/RenderResources/Shader.h"
 #include "Engine/Core/RenderResources/VertexArray.h"
@@ -198,6 +199,7 @@ namespace Engine {
         m_GridShader->SetVec4("u_Color", gridColor);
 
         // ── 绘制 ──
+        if (m_DrawCallSink && !m_DrawCallSink->TryConsumeDrawCall()) return;
         gl->LineWidth(1.0f);
         gl->DrawArrays(GL_LINES, 0, m_GridVertexCount[lod]);
 
@@ -213,9 +215,11 @@ namespace Engine {
             m_GridShader->SetMat4("u_MVP", glm::value_ptr(centerMVP));
             m_GridShader->SetMat4("u_Model", glm::value_ptr(centerModel));
 
-            gl->LineWidth(1.5f);
-            gl->DrawArrays(GL_LINES, 0, 4);
-            gl->LineWidth(1.0f);
+            if (!m_DrawCallSink || m_DrawCallSink->TryConsumeDrawCall()) {
+                gl->LineWidth(1.5f);
+                gl->DrawArrays(GL_LINES, 0, 4);
+                gl->LineWidth(1.0f);
+            }
         }
     }
 
@@ -273,6 +277,7 @@ namespace Engine {
         };
         gl->LineWidth(2.0f);
         for (int axis = 0; axis < 3; ++axis) {
+            if (m_DrawCallSink && !m_DrawCallSink->TryConsumeDrawCall()) break;
             float color[4] = {kAxisColors[axis][0], kAxisColors[axis][1],
                               kAxisColors[axis][2], kAxisColors[axis][3]};
             m_AxisShader->SetVec4("u_Color", color);

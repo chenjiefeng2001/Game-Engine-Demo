@@ -32,11 +32,13 @@
 struct GladGLContext;
 
 namespace Engine {
+class IRenderContext;
 namespace Rendering {
 
 class HiZPyramid {
 public:
-    explicit HiZPyramid(GladGLContext& gl);
+    explicit HiZPyramid(GladGLContext& gl,
+                        IRenderContext* drawCallSink = nullptr);
     ~HiZPyramid();
 
     HiZPyramid(const HiZPyramid&) = delete;
@@ -122,6 +124,7 @@ private:
     void ReleaseTexture();
 
     GladGLContext& m_GL;
+    IRenderContext* m_DrawCallSink = nullptr;
     uint32_t m_Program = 0;
     uint32_t m_Vao = 0;
     uint32_t m_Fbo = 0;

@@ -1,4 +1,5 @@
 #include "Engine/Core/RHI/MeshRenderer.h"
+#include "Engine/Rendering/LightProbeAtlasLayout.h"
 #include "AssetImport/MaterialRuntimeBinding.h"
 #include "Engine/Core/RHI/PotentiallyVisibleSet.h"
 #include "Engine/Core/RHI/IPrimitiveBatch.h"
@@ -847,6 +848,21 @@ namespace Engine {
 
     void MeshRenderer::ApplyLightProbe(Shader& shader,
                                        const Vec3& worldPosition) {
+        // Single source of truth for the probe atlas layout and max sampled
+        // mip; raising LightProbeAtlas::kMaxLod widens the gutter, stride and
+        // atlas and updates the shader sampling LOD together.
+        namespace ProbeAtlas = Rendering::LightProbeAtlas;
+        shader.SetFloat("u_ProbeMaxLod", ProbeAtlas::kMaxLodF);
+        shader.SetFloat("u_ProbeInnerSize",
+                        static_cast<float>(ProbeAtlas::kInnerSize));
+        shader.SetFloat("u_ProbeGutter",
+                        static_cast<float>(ProbeAtlas::kGutter));
+        shader.SetFloat("u_ProbeStride",
+                        static_cast<float>(ProbeAtlas::kStride));
+        const float atlasSize[2] = {
+            static_cast<float>(ProbeAtlas::kAtlasWidth),
+            static_cast<float>(ProbeAtlas::kAtlasHeight)};
+        shader.SetVec2("u_ProbeAtlasSize", atlasSize);
         // Nearest two baked probes; the shader blends them by relative
         // weight and mixes toward the result by the clamped weight sum.
         const auto selection = SelectLightProbes(m_LightProbes, worldPosition);

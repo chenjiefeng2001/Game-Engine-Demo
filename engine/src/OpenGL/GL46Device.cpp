@@ -528,7 +528,10 @@ std::shared_ptr<IRHIPipelineState> GL46Device::CreateComputePSO(const ComputePSO
 }
 
 std::unique_ptr<IRHICommandList> GL46Device::CreateCommandList(CommandListType) {
-    auto cmd = std::make_unique<GL46CommandList>(); cmd->SetGLContext(m_GL); return cmd;
+    auto cmd = std::make_unique<GL46CommandList>();
+    cmd->SetGLContext(m_GL);
+    cmd->SetDrawCallSink(m_DrawCallSink);
+    return cmd;
 }
 
 IRHICommandQueue* GL46Device::GetQueue(QueueType) {

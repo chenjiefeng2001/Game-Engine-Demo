@@ -7,6 +7,8 @@
 
 namespace Engine {
 
+class IRenderContext;
+
 /**
  * @brief OpenGL 3D 物理调试绘制实现
  *
@@ -15,7 +17,8 @@ namespace Engine {
  */
 class OpenGLPhysicsDebugDraw3D : public IPhysicsDebugDraw3D {
 public:
-    OpenGLPhysicsDebugDraw3D(GladGLContext& gl);
+    OpenGLPhysicsDebugDraw3D(GladGLContext& gl,
+                             IRenderContext* drawCallSink = nullptr);
     virtual ~OpenGLPhysicsDebugDraw3D() override;
 
     // IPhysicsDebugDraw3D
@@ -40,6 +43,7 @@ private:
     void SubmitTriangles();
 
     GladGLContext& m_GL;
+    IRenderContext* m_DrawCallSink = nullptr;
 
     uint32 m_VAO = 0, m_VBO = 0;
     uint32 m_ShaderID = 0;

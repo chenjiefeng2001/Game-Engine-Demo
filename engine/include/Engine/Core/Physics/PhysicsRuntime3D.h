@@ -47,6 +47,8 @@ namespace Engine {
             int32   velocityIterations = 10;
             int32   positionIterations = 2;
             float32 gravityScale       = 1.0f;
+            /// Fixed simulation step in seconds; sanitized at Start.
+            float32 fixedTimestep      = kFixedDt;
         };
 
         bool Start(Scene& scene, std::string* error = nullptr);
@@ -54,6 +56,11 @@ namespace Engine {
                    const Config& config);
         void Stop();
         bool Step(float32 realDt, std::string* error = nullptr);
+
+        /// 以固定步长精确推进 steps 个子步（无内部累加器，钳制到
+        /// kMaxSubSteps）。供已自持固定步调度的所有者（如 EditorSession）
+        /// 使用，使物理子步与脚本 OnFixedUpdate 一一对应。
+        bool StepSubsteps(int32 steps, std::string* error = nullptr);
 
         /// 重力由存活的 World 持有：未运行时读写均返回 false。
         /// SetGravity 同时以 (x,y) 写回 Scene（Scene 重力为 Vec2，
@@ -85,6 +92,8 @@ namespace Engine {
         bool IsRunning() const noexcept { return m_Running; }
         size_t GetBodyCount() const;
         size_t GetObservedObjectCount() const { return m_Observed.size(); }
+        /// Effective fixed step applied after Start sanitization.
+        float32 GetFixedTimestep() const noexcept { return m_FixedStepDt; }
         const std::string& GetLastError() const noexcept { return m_LastError; }
 
     private:
@@ -97,6 +106,7 @@ namespace Engine {
         Scene* m_Scene = nullptr;
         std::vector<std::weak_ptr<GameObject>> m_Observed;
         float32 m_Accumulator = 0.0f;
+        float32 m_FixedStepDt = kFixedDt;
         IPhysicsDebugDraw3D* m_DebugDraw = nullptr;
         bool m_DebugDrawEnabled = false;
         std::string m_LastError;

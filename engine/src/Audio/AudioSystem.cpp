@@ -38,6 +38,7 @@ namespace Engine { namespace Audio {
 
     // 全局活跃列表
     static std::vector<OneShotEntry> s_ActiveOneShots;
+    static int32 s_MaxActiveOneShots = 0;
 
     // ============================================================
     // Bus gains
@@ -60,22 +61,40 @@ namespace Engine { namespace Audio {
     void PlayOneShot(IAudioEngine& engine, AudioClip& clip,
                      AudioBus bus, const AudioBusGains& gains,
                      const Vec3& position, float volume) {
-        PlayOneShot(engine, clip, position,
-                    EffectiveBusGain(volume, gains.Gain(bus)));
+        (void)TryPlayOneShot(engine, clip, bus, gains, position, volume);
+    }
+
+    bool TryPlayOneShot(IAudioEngine& engine, AudioClip& clip,
+                        AudioBus bus, const AudioBusGains& gains,
+                        const Vec3& position, float volume) {
+        return TryPlayOneShot(engine, clip, position,
+                              EffectiveBusGain(volume, gains.Gain(bus)));
     }
 
     void PlayOneShot(IAudioEngine& engine, AudioClip& clip,
                      const Vec3& position, float volume) {
+        (void)TryPlayOneShot(engine, clip, position, volume);
+    }
+
+    bool TryPlayOneShot(IAudioEngine& engine, AudioClip& clip,
+                        const Vec3& position, float volume) {
         if (!clip.IsValid()) {
             s_Log.Error("[Audio::PlayOneShot] AudioClip is not valid");
-            return;
+            return false;
+        }
+        if (s_MaxActiveOneShots > 0 &&
+            static_cast<int32>(s_ActiveOneShots.size()) >=
+                s_MaxActiveOneShots) {
+            s_Log.Warn("[Audio::PlayOneShot] channel limit reached ({})",
+                       s_MaxActiveOneShots);
+            return false;
         }
 
         // 创建临时音源
         auto source = engine.CreateSource();
         if (!source) {
             s_Log.Error("[Audio::PlayOneShot] Failed to create audio source");
-            return;
+            return false;
         }
 
         // 先设属性（位置/循环/音量/音调与缓冲区绑定无关；先行设置使
@@ -93,18 +112,18 @@ namespace Engine { namespace Audio {
             if (!buffer) {
                 s_Log.Error("[Audio::PlayOneShot] Failed to create audio buffer");
                 engine.DestroySource(source.get());
-                return;
+                return false;
             }
             if (source->Play(buffer) != AudioStatus::Ok) {
                 s_Log.Error("[Audio::PlayOneShot] Failed to play buffer (status {})",
                             static_cast<int>(source->GetLastStatus()));
                 engine.DestroyBuffer(buffer.get());
                 engine.DestroySource(source.get());
-                return;
+                return false;
             }
             s_ActiveOneShots.push_back(
                 {std::move(source), &clip, std::move(buffer)});
-            return;
+            return true;
         }
 
         // legacy 路径：绑定 AudioClip 的裸 OpenAL 缓冲区
@@ -116,7 +135,7 @@ namespace Engine { namespace Audio {
         if (err != AL_NO_ERROR) {
             s_Log.Error("[Audio::PlayOneShot] Failed to bind buffer (error: {})", err);
             engine.DestroySource(source.get());
-            return;
+            return false;
         }
 
         // 直接调用 OpenAL 播放（buffer 已通过 alSourcei 绑定，
@@ -126,11 +145,12 @@ namespace Engine { namespace Audio {
         if (playErr != AL_NO_ERROR) {
             s_Log.Error("[Audio::PlayOneShot] Failed to play (error: {})", playErr);
             engine.DestroySource(source.get());
-            return;
+            return false;
         }
 
         // 加入跟踪列表
         s_ActiveOneShots.push_back({std::move(source), &clip, nullptr});
+        return true;
     }
 
     // ============================================================
@@ -180,6 +200,14 @@ namespace Engine { namespace Audio {
 
     int32 GetActiveOneShotCount() {
         return static_cast<int32>(s_ActiveOneShots.size());
+    }
+
+    void SetMaxActiveOneShots(int32 maxChannels) {
+        s_MaxActiveOneShots = (std::max)(0, maxChannels);
+    }
+
+    int32 GetMaxActiveOneShots() {
+        return s_MaxActiveOneShots;
     }
 
 }} // namespace Engine::Audio

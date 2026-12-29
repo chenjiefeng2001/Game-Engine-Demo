@@ -1,11 +1,13 @@
 #include "OpenGLPhysicsDebugDraw3D.h"
+#include "Engine/Core/IRenderContext.h"
 #include <cstring>
 #include <cmath>
 
 namespace Engine {
 
-OpenGLPhysicsDebugDraw3D::OpenGLPhysicsDebugDraw3D(GladGLContext& gl)
-    : m_GL(gl)
+OpenGLPhysicsDebugDraw3D::OpenGLPhysicsDebugDraw3D(
+    GladGLContext& gl, IRenderContext* drawCallSink)
+    : m_GL(gl), m_DrawCallSink(drawCallSink)
 {
     std::memset(m_ViewProj, 0, sizeof(m_ViewProj));
     m_ViewProj[0] = m_ViewProj[5] = m_ViewProj[10] = m_ViewProj[15] = 1.0f;
@@ -83,7 +85,9 @@ void OpenGLPhysicsDebugDraw3D::SubmitLines() {
 
     m_GL.Enable(GL_BLEND);
     m_GL.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    m_GL.DrawArrays(GL_LINES, 0, (GLsizei)(m_Lines.size() / 2 * 2));
+    if (!m_DrawCallSink || m_DrawCallSink->TryConsumeDrawCall()) {
+        m_GL.DrawArrays(GL_LINES, 0, (GLsizei)(m_Lines.size() / 2 * 2));
+    }
     m_GL.BindVertexArray(0);
     m_GL.UseProgram(0);
 }
@@ -106,7 +110,9 @@ void OpenGLPhysicsDebugDraw3D::SubmitTriangles() {
     m_GL.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     m_GL.Enable(GL_DEPTH_TEST);
     m_GL.DepthFunc(GL_LESS);
-    m_GL.DrawArrays(GL_TRIANGLES, 0, (GLsizei)m_Triangles.size());
+    if (!m_DrawCallSink || m_DrawCallSink->TryConsumeDrawCall()) {
+        m_GL.DrawArrays(GL_TRIANGLES, 0, (GLsizei)m_Triangles.size());
+    }
     m_GL.BindVertexArray(0);
     m_GL.UseProgram(0);
 }

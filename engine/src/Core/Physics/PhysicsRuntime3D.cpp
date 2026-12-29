@@ -60,6 +60,13 @@ bool PhysicsRuntime3D::Start(Scene& scene, std::string* error,
     if (!std::isfinite(gravityScale)) gravityScale = 1.0f;
     gravityScale = (std::max)(0.0f, (std::min)(10.0f, gravityScale));
 
+    // Fixed step sanitization mirrors the 2D runtime: non-finite falls back
+    // to 1/60, otherwise clamp to [1/240, 1/10].
+    float32 fixedDt = runtimeConfig.fixedTimestep;
+    if (!std::isfinite(fixedDt)) fixedDt = kFixedDt;
+    fixedDt = (std::max)(1.0f / 240.0f, (std::min)(0.1f, fixedDt));
+    m_FixedStepDt = fixedDt;
+
     PhysicsWorldConfig3D config;
     const Vec2 gravity2d = scene.GetGravity();
     config.gravity = {gravity2d.x * gravityScale,
@@ -119,25 +126,41 @@ bool PhysicsRuntime3D::Step(float32 realDt, std::string* error) {
         return false;
     }
 
+    m_Accumulator += (std::min)(realDt, kMaxFrameDt);
+    int32 steps = static_cast<int32>(m_Accumulator / m_FixedStepDt);
+    steps = (std::min)(steps, kMaxSubSteps);
+    m_Accumulator -= static_cast<float32>(steps) * m_FixedStepDt;
+    if (m_Accumulator < 0.0f) m_Accumulator = 0.0f;
+    return StepSubsteps(steps, error);
+}
+
+bool PhysicsRuntime3D::StepSubsteps(int32 steps, std::string* error) {
+    if (!m_Running || !m_World || !m_Adapter) {
+        m_LastError = "physics3D runtime is not running";
+        if (error) *error = m_LastError;
+        return false;
+    }
+    if (steps < 0) {
+        m_LastError = "invalid physics3D substep count";
+        if (error) *error = m_LastError;
+        return false;
+    }
+
     RefreshObservations();
 
     const auto debugDrawIfEnabled = [&] {
         if (m_DebugDrawEnabled && m_DebugDraw) m_World->DebugDraw();
     };
 
-    m_Accumulator += (std::min)(realDt, kMaxFrameDt);
-    int32 steps = static_cast<int32>(m_Accumulator / kFixedDt);
-    steps = (std::min)(steps, kMaxSubSteps);
-    if (steps <= 0) {
+    const int32 applied = (std::min)(steps, kMaxSubSteps);
+    if (applied <= 0) {
         debugDrawIfEnabled();
         return true;
     }
 
     SyncKinematicBodies();
-    for (int32 i = 0; i < steps; ++i)
-        m_World->Step(kFixedDt, 1);
-    m_Accumulator -= static_cast<float32>(steps) * kFixedDt;
-    if (m_Accumulator < 0.0f) m_Accumulator = 0.0f;
+    for (int32 i = 0; i < applied; ++i)
+        m_World->Step(m_FixedStepDt, 1);
 
     SyncPhysicsToTransforms();
     debugDrawIfEnabled();

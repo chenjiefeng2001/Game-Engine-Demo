@@ -18,6 +18,7 @@
 #include "Engine/Core/PauseController.h"
 #include "Engine/Core/Scene/SceneManager.h"
 #include "Engine/PerformanceWindow.h"
+#include "Engine/MemoryPanel.h"
 #include "Engine/Types.h"
 #include "Engine/UIManager.h"
 #include "Engine/Editor/EditorCamera.h"
@@ -116,7 +117,15 @@ public:
   // EngineSettings::Load) and re-applies to live state immediately.
   bool SaveEngineSettingsFile(const std::string& path);
   void LoadEngineSettingsFile(const std::string& path);
+  /// Reset to defaults, load and apply a settings file WITHOUT changing the
+  /// active auto-persist path (project-scoped host settings; no implicit
+  /// disk writes from runtime setters/console commands).
+  void LoadEngineSettingsSnapshot(const std::string& path);
   void ResetEngineSettingsToDefaults();
+  /// Poll the active settings file for external changes and reload/apply it.
+  /// Returns true when a reload happened. The main loop calls this every
+  /// 120 frames; headless/host loops may call it explicitly.
+  bool PollEngineSettingsHotReload();
 
   // ── 全局实例（Phase 7 bridge 访问用） ──
   static Application* s_Instance;
@@ -134,6 +143,12 @@ public:
   /// Ask the main window to close (console `exit`); false when there
   /// is no window to close (headless).
   bool RequestQuit();
+  /// Test seam: attach a window to a headless Application so real-window
+  /// display commands and settings reload can be exercised without GL init.
+  void SetWindowForTesting(std::unique_ptr<IWindow> window);
+  /// Test seam: set the auto-persist target used by live display commands
+  /// (production uses the main engine_settings.json path from InitWindow).
+  void SetActiveSettingsPathForTesting(const std::string& path);
 
   /// Monotonic application frame counter used by structured logging. It
   /// advances once per PumpOneFrame, independent of render success.
@@ -376,7 +391,14 @@ public:
   // UI-EC EC-05 (ABI v1.26): render mode for the production 3D mesh pass only.
   // It is applied around RenderProduction3DFrame's visible-mesh draw and reset
   // before the Object-ID pick pass, so wireframe can never hollow out picking.
-  void SetProductionViewMode(ViewMode mode) { m_ProductionViewMode = mode; }
+  /// Set the production 3D view mode. Returns false and leaves the previous
+  /// mode untouched when the mode has no production shader/post consumer
+  /// (same supported set as r_debug and the EngineHost boundary).
+  bool SetProductionViewMode(ViewMode mode) {
+    if (!IsSupportedViewModeValue(static_cast<int32>(mode))) return false;
+    m_ProductionViewMode = mode;
+    return true;
+  }
   ViewMode ProductionViewMode() const { return m_ProductionViewMode; }
 
   // E2.2 (ABI v1.42): screen-space AO for the Shaded channel. The depth
@@ -394,25 +416,35 @@ public:
   // the fixed production light direction when enabled and a valid GL
   // shadow mapper was created during production initialization.
   void SetProductionShadowEnabled(bool enabled);
-  // v1.57: filmic exposure for the Rendered view mode.
-  void SetProductionExposure(float exposure);
+  // v1.57: filmic exposure for the Rendered view mode. Cached so a value set
+  // before lazy MeshRenderer initialization is applied when it is created.
+  // Returns false and leaves the previous value unchanged for non-finite or
+  // out-of-range input (same [0.05, 16] range as the EngineHost op-116 bound).
+  bool SetProductionExposure(float exposure);
+  float ProductionExposure() const { return m_ProductionExposure; }
   bool ProductionShadowEnabled() const { return m_ProductionShadowEnabled; }
   bool ProductionPostFxEnabled() const { return m_PostFxEnabled; }
   // Build the production shadow config from current engine settings
   // (clamped); shared by initial setup and settings hot-reload.
   Rendering::ShadowMapperConfig BuildProductionShadowConfig() const;
   // Apply loaded graphics settings to live state (vsync, fps cap,
-  // postfx gate; optionally re-initialize the shadow mapper for
-  // size/cascade/distance changes). MSAA samples apply lazily via
-  // EnsureProductionMsaaTarget's cache key.
+  // postfx gate, render scale; optionally re-initialize the shadow mapper
+  // for size/cascade/distance changes). MSAA samples and render scale apply
+  // lazily via EnsureProductionMsaaTarget's cache key (render scale uses a
+  // single-sample offscreen target when MSAA is off).
   void ApplyEngineSettings(bool reinitializeShadow);
   bool ProductionShadowValid() const;
   uint32_t ProductionShadowMapSize() const;
   // Frame-rate cap from settings (0 = uncapped); applied by sleeping
   // the remainder of the frame budget at the end of Run()'s loop.
   int32_t ProductionTargetFpsCap() const { return m_TargetFpsCap; }
-  /// Transient FPS cap (console); settings reload remains authoritative.
+  /// Set the FPS cap (console); clamps [0,1000], updates EngineSettings and
+  /// persists to the active settings path. Settings reload remains authoritative.
   void SetProductionTargetFpsCap(int32_t cap);
+  int32_t ProductionDrawCallLimit() const { return m_DrawCallLimit; }
+  /// Set the per-frame draw-call budget (0 = unlimited, clamped to
+  /// [0, 100000]); persists to active settings and applies to the live context.
+  void SetProductionDrawCallLimit(int32_t limit);
   /// Transient camera mouse sensitivity / Y inversion (console
   /// cl_sensitivity/cl_invert). Applied live to the editor camera
   /// and (when created) the production 3D camera; cached across
@@ -422,13 +454,15 @@ public:
   void SetProductionCameraInvertY(bool invert);
   bool ProductionCameraInvertY() const { return m_CameraInvertY; }
 
-  /// Transient MSAA sample count snapped to {0,2,4,8} (console).
+  /// MSAA sample count snapped to {0,2,4,8} (console); updates
+  /// EngineSettings and persists to the active settings path.
   /// EnsureProductionMsaaTarget's cache key includes the sample
-  /// count, so the next frame rebuilds the target at the new tier.
-  /// Settings reload remains authoritative.
+  /// count, so the next frame rebuilds the target at the new tier;
+  /// render scale still resolves through a single-sample target at 0.
   void SetProductionMsaaSamples(int32_t samples);
   int32_t ProductionMsaaSamples() const;
-  /// Transient VSync state; applied live when a window exists.
+  /// VSync state; updates EngineSettings and persists to the active
+  /// settings path, applied live when a window exists.
   /// Returns true when applied to a window (false headless: stored only).
   bool ProductionVSyncEnabled() const { return m_VSyncEnabled; }
   bool SetProductionVSync(bool enabled);
@@ -437,17 +471,37 @@ public:
   /// applied at window creation).
   bool ProductionCursorVisible() const { return m_CursorVisible; }
   bool SetProductionCursorVisible(bool visible);
-  /// Transient window size (console r_resolution); returns true when
+  /// In-game crosshair overlay state (drawn during Play in the ImGui frame).
+  bool ProductionCrosshairEnabled() const { return m_CrosshairEnabled; }
+  const std::string& ProductionCrosshairStyle() const {
+    return m_CrosshairStyle;
+  }
+  void SetProductionCrosshairEnabled(bool enabled) {
+    m_CrosshairEnabled = enabled;
+  }
+  bool SetProductionCrosshairStyle(const std::string& style);
+  /// Set window size (console r_resolution), clamped to [320,16384] x
+  /// [200,16384] and persisted to EngineSettings; returns true when
   /// applied to a live window (false headless: stored, used at next
-  /// window creation instead of the settings size). Values <= 0 are
-  /// rejected and leave the cache unchanged.
+  /// window creation). Values <= 0 are rejected and leave state unchanged.
   bool SetProductionWindowSize(int32_t width, int32_t height);
   void ProductionWindowSize(int32_t* outWidth, int32_t* outHeight) const;
   /// Toggle fullscreen on the live window; false when headless/no window.
   bool ToggleProductionFullscreen();
+  /// Set fullscreen on/off on the live window; false when headless/no window.
+  bool SetProductionFullscreen(bool fullscreen);
   bool ProductionFullscreen() const {
     return m_Window && m_Window->IsFullscreen();
   }
+  /// Connected monitor count reported by the live window (0 headless).
+  int32_t ProductionMonitorCount() const;
+  /// Effective fullscreen monitor index (clamped to [0, 15], falls back
+  /// to the primary monitor when the configured index exceeds the count).
+  int32_t ProductionFullscreenMonitor() const;
+  /// Select the fullscreen monitor (0..15, within connected count when a
+  /// window is live); applies immediately when already fullscreen and
+  /// persists to the active settings file.
+  bool SetProductionFullscreenMonitor(int32_t monitorIndex);
   float ProductionRenderScale() const { return m_RenderScale; }
 
   // ── Hi-Z occlusion (gated; default off = zero behavior change) ──
@@ -490,9 +544,9 @@ public:
   // non-null but uninitialized when device open failed.
   IAudioEngine* GetAudioEngine() { return m_AudioEngine.get(); }
   bool ProductionAudioReady() const;
-  // Sanitized settings gains (applied to the engine where the backend
-  // exposes a control: master only today; music/sfx are cached for the
-  // future source-bus routing slice).
+  // Sanitized settings gains: master is applied to the IAudioEngine;
+  // music/sfx are applied to PlayProductionOneShot bus gains and cached
+  // for diagnostics.
   float ProductionAudioMasterVolume() const { return m_AudioMasterVolume; }
   float ProductionAudioMusicVolume() const { return m_AudioMusicVolume; }
   float ProductionAudioSfxVolume() const { return m_AudioSfxVolume; }
@@ -512,17 +566,15 @@ public:
   }
 
   /// Play a one-shot through the owned audio engine with the cached
-  /// bus gains. Returns false when audio is not ready (headless or
-  /// no device); true means dispatched (per-source failures are
-  /// logged by AudioSystem, mirroring its free-function contract).
+  /// bus gains. Returns false when audio is not ready, the one-shot
+  /// channel limit is reached, or AudioSystem fails to start a source.
   bool PlayProductionOneShot(AudioClip& clip, Audio::AudioBus bus,
                              const Vec3& position = Vec3(0.0f, 0.0f, 0.0f),
                              float volume = 1.0f);
 
-  // Transient (non-persisted) audio controls for the console: volume
-  // set clears mute; mute remembers the pre-mute volume. Settings-file
-  // values (ApplyEngineSettings) remain authoritative on reload and
-  // also clear the mute state.
+  // Live audio controls for the console: volume set clears mute and both
+  // update EngineSettings and persist to the active settings path; mute
+  // remembers the pre-mute volume. Settings reload remains authoritative.
   void SetProductionAudioMasterVolume(float volume);
   void SetProductionAudioMuted(bool muted);
   bool ProductionAudioMuted() const { return m_AudioMuted; }
@@ -695,12 +747,24 @@ public:
   IGraphicsFactory &GetFactory() { return m_Factory; }
   TextureManager &GetTextureManager() { return m_TextureManager; }
   IWindow &GetWindow() { return *m_Window; }
+  /// Host-owned render context for headless hosts (EngineHost). When no
+  /// IWindow is attached, GetRenderContext() resolves to this pointer so
+  /// draw-call budgets, stats sinks and console queries use the live context.
+  void SetExternalRenderContext(IRenderContext *context) {
+    m_ExternalRenderContext = context;
+    if (m_ExternalRenderContext) {
+      m_ExternalRenderContext->SetDrawCallLimit(
+          static_cast<uint32>(m_DrawCallLimit));
+    }
+  }
   IRenderContext *GetRenderContext() {
-    return m_Window ? m_Window->GetContext() : nullptr;
+    return m_Window ? m_Window->GetContext() : m_ExternalRenderContext;
   }
 
   // ── Phase 7: Viewport FBO readback ──
   ViewportPanel& GetViewportPanel() { return m_ViewportPanel; }
+  MemoryPanel& GetMemoryPanel() { return m_MemoryPanel; }
+  const MemoryPanel& GetMemoryPanel() const { return m_MemoryPanel; }
 
   // ── 循环模式控制 ──
   LoopMode GetLoopMode() const { return m_LoopMode; }
@@ -828,12 +892,14 @@ protected:
   StackAllocator m_SubsystemAllocator{256 * 1024}; // 256KB 连续内存池
   IGraphicsFactory &m_Factory;
     std::unique_ptr<class IWindow> m_Window;
+  IRenderContext *m_ExternalRenderContext = nullptr;
     TextureManager m_TextureManager;
   std::shared_ptr<class Shader> m_Shader;
   std::shared_ptr<class VertexArray> m_VAO;
   std::shared_ptr<class Texture> m_Texture;
   OrthographicCamera m_Camera; // 直接成员，零动态分配
   PerformanceWindow m_PerfWindow;
+  MemoryPanel m_MemoryPanel;
   MenuManager m_MenuManager;
   PauseController m_PauseController;
 
@@ -877,6 +943,13 @@ private:
   bool InitAudio();
   void ShutdownAudio();
   void ApplyAudioSettingsToEngine();
+  void WireMenuManagerCallbacks();
+  void ApplyFullscreenToWindow(bool fullscreen);
+  bool TryBeginProductionDrawCall();
+  void DrawCrosshairOverlay();
+  /// Persist live display/settings mutations to the active settings file
+  /// (startup engine_settings.json or the last loaded/saved config path).
+  void PersistLiveSettings();
 
   // ── 视口 FBO ──
   void InitViewportFBO();           // 第一次初始化
@@ -984,15 +1057,21 @@ private:
   std::string m_ProductionWeightBoneName;
   Vec4 StyleOverlayColor(const Vec4 &color) const;
   ViewMode m_ProductionViewMode = ViewMode::Normal;
+  float m_ProductionExposure = 1.0f;
   bool m_ProductionSSAOEnabled = false;
   float m_ProductionSSAOStrength = 1.0f;
   bool m_ProductionShadowEnabled = false;
   bool m_PostFxEnabled = true; // settings enablePostFX; gates FXAA post
   std::filesystem::file_time_type m_SettingsLastWrite{};
+  std::string m_SettingsPath; // empty until startup load or test/config activation
+  bool m_SyncingMenuManager = false;
   std::unique_ptr<Rendering::GLShadowMapper> m_ProductionShadowMapper;
   int32_t m_TargetFpsCap = 0; // settings targetFPS (0=uncapped)
+  int32_t m_DrawCallLimit = 0; // settings drawCallLimit (0=unlimited)
   bool m_VSyncEnabled = true; // settings vsync / transient console state
   bool m_CursorVisible = true; // transient console cursor state
+  bool m_CrosshairEnabled = true; // in-game overlay state (cl_crosshair)
+  std::string m_CrosshairStyle = "cross";
   int32_t m_PendingWindowWidth = 0;  // 0 = unset (use settings size)
   int32_t m_PendingWindowHeight = 0;
   float m_CameraSensitivity = 1.0f; // transient console camera state
@@ -1028,6 +1107,9 @@ private:
   uint32_t m_MaterialPreviewFbo = 0;
   uint32_t m_MaterialPreviewColorTex = 0;
   uint32_t m_MaterialPreviewDepthTex = 0;
+  // v1.50: probe atlas environment background fill (prefiltered IBL cube).
+  std::shared_ptr<class Shader> m_ProbeEnvShader;
+  bool m_ProbeEnvReady = false;
   // v1.50: per-probe bake captures keyed by scene entity id.
   struct LightProbeBake {
     uint32_t fbo = 0;

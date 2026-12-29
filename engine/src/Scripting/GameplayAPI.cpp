@@ -23,6 +23,8 @@ extern "C" {
 
 #include <unordered_map>
 #include <cstring>
+#include <cmath>
+#include <limits>
 
 namespace Engine {
 namespace Scripting {
@@ -161,6 +163,7 @@ namespace {
         auto eIt = c.entities.find(it->second.first);
         if (eIt == c.entities.end()) return false;
         GameObject* obj = eIt->second.get();
+        if (!obj) return false;
         Component* comp = obj->GetComponentByName(it->second.second);
         if (!comp) return false;
         *outObj = obj;
@@ -203,152 +206,98 @@ namespace {
         return -1;
     }
 
-    // ── Engine.component.add(entity, type) -> bool ──
+    // ── Lua Engine.component.* → 共享 C++ API ──
     int L_ComponentAdd(lua_State* L) {
-        const auto        eh = static_cast<uint32_t>(luaL_checkinteger(L, 1));
-        const char*        type = luaL_checkstring(L, 2);
-        auto& c = Ctx();
-        auto it = c.entities.find(eh);
-        if (it == c.entities.end() || !type) { lua_pushboolean(L, 0); return 1; }
-        GameObject* obj = it->second.get();
-        Component* comp = obj->AddComponentByName(type);
-        lua_pushboolean(L, comp ? 1 : 0);
+        const auto eh = static_cast<uint32_t>(luaL_checkinteger(L, 1));
+        const char* type = luaL_checkstring(L, 2);
+        lua_pushboolean(L, ComponentAdd(eh, type ? type : "") ? 1 : 0);
         return 1;
     }
 
-    // ── Engine.component.has(entity, type) -> bool ──
     int L_ComponentHas(lua_State* L) {
         const auto eh = static_cast<uint32_t>(luaL_checkinteger(L, 1));
         const char* type = luaL_checkstring(L, 2);
-        auto it = Ctx().entities.find(eh);
-        bool has = (it != Ctx().entities.end() && type
-                    && it->second->HasComponentByName(type));
-        lua_pushboolean(L, has ? 1 : 0);
+        lua_pushboolean(L, ComponentHas(eh, type ? type : "") ? 1 : 0);
         return 1;
     }
 
-    // ── Engine.component.get(entity, type) -> compHandle|nil ──
     int L_ComponentGet(lua_State* L) {
         const auto eh = static_cast<uint32_t>(luaL_checkinteger(L, 1));
         const char* type = luaL_checkstring(L, 2);
-        auto it = Ctx().entities.find(eh);
-        if (it == Ctx().entities.end() || !type
-            || !it->second->HasComponentByName(type)) { lua_pushnil(L); return 1; }
-        lua_pushinteger(L, static_cast<lua_Integer>(
-            EnsureComponentHandle(it->second.get(), type)));
+        const uint32_t ch = ComponentGet(eh, type ? type : "");
+        if (ch == 0) { lua_pushnil(L); return 1; }
+        lua_pushinteger(L, static_cast<lua_Integer>(ch));
         return 1;
     }
 
-    // ── Engine.component.remove(entity, type) -> bool ──
     int L_ComponentRemove(lua_State* L) {
-        const auto       eh = static_cast<uint32_t>(luaL_checkinteger(L, 1));
-        const char*       type = luaL_checkstring(L, 2);
-        auto& c = Ctx();
-        auto it = c.entities.find(eh);
-        if (it == c.entities.end() || !type) { lua_pushboolean(L, 0); return 1; }
-        const bool removed = it->second->RemoveComponentByName(type);
-        if (removed) {
-            // 失效本实体对应组件句柄（即便非本句柄）
-            for (auto jt = c.components.begin(); jt != c.components.end();) {
-                if (jt->second.first == eh && jt->second.second == type) {
-                    jt = c.components.erase(jt);
-                } else ++jt;
-            }
-            // 实体已无任何组件句柄也可能残留空映射 —— 统一 Evict 由调用方决定，这里
-            // 再扫一次实体销毁场景（EntityDestroy 见下）。
-        }
-        lua_pushboolean(L, removed ? 1 : 0);
+        const auto eh = static_cast<uint32_t>(luaL_checkinteger(L, 1));
+        const char* type = luaL_checkstring(L, 2);
+        lua_pushboolean(L, ComponentRemove(eh, type ? type : "") ? 1 : 0);
         return 1;
     }
 
-    // ── Engine.component.get_number(comp, prop) -> number|nil ──
     int L_ComponentGetNumber(lua_State* L) {
-        const auto   ch  = static_cast<uint32_t>(luaL_checkinteger(L, 1));
-        const char*  prop = luaL_checkstring(L, 2);
-        GameObject* obj; Component* comp;
-        if (!ResolveComponent(ch, &obj, &comp) || !prop) { lua_pushnil(L); return 1; }
-        const int i = FindPropIndex(comp, prop);
-        if (i < 0) { lua_pushnil(L); return 1; }
-        ComponentPropertyValue v; if (!comp->GetPropertyValue(static_cast<size_t>(i), &v)) { lua_pushnil(L); return 1; }
-        if (v.type == ComponentValueType::Float) lua_pushnumber(L, v.floatValue);
-        else if (v.type == ComponentValueType::Int) lua_pushinteger(L, v.intValue);
-        else { lua_pushnil(L); }
+        const auto ch = static_cast<uint32_t>(luaL_checkinteger(L, 1));
+        const char* prop = luaL_checkstring(L, 2);
+        double value = 0.0;
+        if (!prop || !ComponentGetNumber(ch, prop, value)) {
+            lua_pushnil(L);
+            return 1;
+        }
+        lua_pushnumber(L, value);
         return 1;
     }
 
-    // ── Engine.component.set_number(comp, prop, value) -> bool ──
     int L_ComponentSetNumber(lua_State* L) {
-        const auto ch  = static_cast<uint32_t>(luaL_checkinteger(L, 1));
+        const auto ch = static_cast<uint32_t>(luaL_checkinteger(L, 1));
         const char* prop = luaL_checkstring(L, 2);
-        const double val = luaL_checknumber(L, 3);
-        GameObject* obj; Component* comp;
-        if (!ResolveComponent(ch, &obj, &comp) || !prop) { lua_pushboolean(L, 0); return 1; }
-        const int i = FindPropIndex(comp, prop);
-        if (i < 0) { lua_pushboolean(L, 0); return 1; }
-        ComponentPropertyDesc d; comp->GetPropertyDesc(static_cast<size_t>(i), &d);
-        ComponentPropertyValue v;
-        if (d.type == ComponentValueType::Float) { v.type = ComponentValueType::Float; v.floatValue = static_cast<float>(val); }
-        else if (d.type == ComponentValueType::Int) { v.type = ComponentValueType::Int; v.intValue = static_cast<int32>(val); }
-        else { lua_pushboolean(L, 0); return 1; }
-        lua_pushboolean(L, comp->SetPropertyValue(static_cast<size_t>(i), v) ? 1 : 0);
+        const double value = luaL_checknumber(L, 3);
+        const bool ok = prop && ComponentSetNumber(ch, prop, value);
+        lua_pushboolean(L, ok ? 1 : 0);
         return 1;
     }
 
-    // ── Engine.component.get_bool(comp, prop) -> bool|nil ──
     int L_ComponentGetBool(lua_State* L) {
-        const auto ch  = static_cast<uint32_t>(luaL_checkinteger(L, 1));
+        const auto ch = static_cast<uint32_t>(luaL_checkinteger(L, 1));
         const char* prop = luaL_checkstring(L, 2);
-        GameObject* obj; Component* comp;
-        if (!ResolveComponent(ch, &obj, &comp) || !prop) { lua_pushnil(L); return 1; }
-        const int i = FindPropIndex(comp, prop);
-        if (i < 0) { lua_pushnil(L); return 1; }
-        ComponentPropertyValue v;
-        if (!comp->GetPropertyValue(static_cast<size_t>(i), &v)
-            || v.type != ComponentValueType::Bool) { lua_pushnil(L); return 1; }
-        lua_pushboolean(L, v.boolValue ? 1 : 0);
+        bool value = false;
+        if (!prop || !ComponentGetBool(ch, prop, value)) {
+            lua_pushnil(L);
+            return 1;
+        }
+        lua_pushboolean(L, value ? 1 : 0);
         return 1;
     }
 
-    // ── Engine.component.set_bool(comp, prop, bool) -> bool ──
     int L_ComponentSetBool(lua_State* L) {
-        const auto ch  = static_cast<uint32_t>(luaL_checkinteger(L, 1));
+        const auto ch = static_cast<uint32_t>(luaL_checkinteger(L, 1));
         const char* prop = luaL_checkstring(L, 2);
-        const int b = lua_toboolean(L, 3);
-        GameObject* obj; Component* comp;
-        if (!ResolveComponent(ch, &obj, &comp) || !prop) { lua_pushboolean(L, 0); return 1; }
-        const int i = FindPropIndex(comp, prop);
-        if (i < 0) { lua_pushboolean(L, 0); return 1; }
-        ComponentPropertyValue v; v.type = ComponentValueType::Bool; v.boolValue = (b != 0);
-        lua_pushboolean(L, comp->SetPropertyValue(static_cast<size_t>(i), v) ? 1 : 0);
+        const int value = lua_toboolean(L, 3);
+        const bool ok = prop && ComponentSetBool(ch, prop, value != 0);
+        lua_pushboolean(L, ok ? 1 : 0);
         return 1;
     }
 
-    // ── Engine.component.get_string(comp, prop) -> string|nil ──
     int L_ComponentGetString(lua_State* L) {
-        const auto ch  = static_cast<uint32_t>(luaL_checkinteger(L, 1));
+        const auto ch = static_cast<uint32_t>(luaL_checkinteger(L, 1));
         const char* prop = luaL_checkstring(L, 2);
-        GameObject* obj; Component* comp;
-        if (!ResolveComponent(ch, &obj, &comp) || !prop) { lua_pushnil(L); return 1; }
-        const int i = FindPropIndex(comp, prop);
-        if (i < 0) { lua_pushnil(L); return 1; }
-        ComponentPropertyValue v;
-        if (!comp->GetPropertyValue(static_cast<size_t>(i), &v)
-            || v.type != ComponentValueType::String) { lua_pushnil(L); return 1; }
-        lua_pushstring(L, v.stringValue.c_str());
+        std::string value;
+        if (!prop || !ComponentGetString(ch, prop, value)) {
+            lua_pushnil(L);
+            return 1;
+        }
+        lua_pushlstring(L, value.data(), value.size());
         return 1;
     }
 
-    // ── Engine.component.set_string(comp, prop, str) -> bool ──
     int L_ComponentSetString(lua_State* L) {
-        const auto ch  = static_cast<uint32_t>(luaL_checkinteger(L, 1));
+        const auto ch = static_cast<uint32_t>(luaL_checkinteger(L, 1));
         const char* prop = luaL_checkstring(L, 2);
-        const char* str = luaL_checkstring(L, 3);
-        GameObject* obj; Component* comp;
-        if (!ResolveComponent(ch, &obj, &comp) || !prop) { lua_pushboolean(L, 0); return 1; }
-        const int i = FindPropIndex(comp, prop);
-        if (i < 0) { lua_pushboolean(L, 0); return 1; }
-        ComponentPropertyValue v; v.type = ComponentValueType::String; v.stringValue = str ? str : "";
-        lua_pushboolean(L, comp->SetPropertyValue(static_cast<size_t>(i), v) ? 1 : 0);
+        const char* value = luaL_checkstring(L, 3);
+        const bool ok =
+            prop && ComponentSetString(ch, prop, value ? value : "");
+        lua_pushboolean(L, ok ? 1 : 0);
         return 1;
     }
 
@@ -371,14 +320,28 @@ namespace {
 // ── 上下文注入 ─────────────────────────────────────────
 
 void SetScene(Scene* scene) {
-    Ctx().scene = scene;
-    if (!scene) Ctx().entities.clear();
+    auto& c = Ctx();
+    if (c.scene != scene) {
+        // A different scene invalidates every entity/component handle from
+        // the old world; stale shared_ptrs must never leak across worlds.
+        // Keep the monotonic allocators advancing so a stale handle cached by
+        // a script (_PERSIST) cannot alias an entity spawned in the new world.
+        c.entities.clear();
+        c.components.clear();
+    }
+    c.scene = scene;
 }
 
 bool HasScene() { return Ctx().scene != nullptr; }
 
 void SetInputProvider(IScriptInputProvider* provider) {
     Ctx().input = provider;
+}
+
+bool InputIsKeyDown(const std::string& keyName) {
+    auto& c = Ctx();
+    return c.input != nullptr && !keyName.empty() &&
+           c.input->IsKeyDown(keyName.c_str());
 }
 
 void Reset() {
@@ -394,9 +357,14 @@ void Reset() {
 
 uint32_t HandleFindByName(const std::string& name) {
     auto& c = Ctx();
-    for (auto& [h, obj] : c.entities)
-        if (obj->GetName() == name) return h;
-    return 0;
+    uint32_t found = 0;
+    for (auto& [h, obj] : c.entities) {
+        if (obj && obj->GetName() == name &&
+            (found == 0 || h < found)) {
+            found = h;
+        }
+    }
+    return found;
 }
 
 uint32_t HandleSpawn(const std::string& name) {
@@ -412,6 +380,9 @@ uint32_t HandleSpawn(const std::string& name) {
 uint32_t HandleAdopt(std::shared_ptr<GameObject> obj) {
     auto& c = Ctx();
     if (!c.scene || !obj) return 0;
+    for (const auto& [h, existing] : c.entities) {
+        if (existing.get() == obj.get()) return h;
+    }
     // 已在场景中的对象直接登记句柄；否则加入场景
     bool inScene = false;
     for (auto& o : c.scene->GetObjects())
@@ -425,7 +396,8 @@ uint32_t HandleAdopt(std::shared_ptr<GameObject> obj) {
 std::string HandleGetName(uint32_t h) {
     auto& c = Ctx();
     auto it = c.entities.find(h);
-    return it != c.entities.end() ? it->second->GetName() : std::string();
+    return it != c.entities.end() && it->second
+        ? it->second->GetName() : std::string();
 }
 
 bool HandleDestroy(uint32_t handle) {
@@ -499,6 +471,218 @@ bool HandleSetScale(uint32_t h, float x, float y, float z) {
 }
 
 uint32_t HandleCount() { return static_cast<uint32_t>(Ctx().entities.size()); }
+
+// ── 组件句柄操作（Lua/WASM 共享）──
+
+uint32_t ComponentAdd(uint32_t entityHandle, const std::string& typeName) {
+    if (typeName.empty()) return 0;
+    auto& c = Ctx();
+    auto it = c.entities.find(entityHandle);
+    if (it == c.entities.end() || !it->second) return 0;
+    Component* comp = it->second->AddComponentByName(typeName.c_str());
+    return comp ? 1u : 0u;
+}
+
+bool ComponentHas(uint32_t entityHandle, const std::string& typeName) {
+    if (typeName.empty()) return false;
+    auto& c = Ctx();
+    auto it = c.entities.find(entityHandle);
+    return it != c.entities.end() && it->second &&
+           it->second->HasComponentByName(typeName.c_str());
+}
+
+uint32_t ComponentGet(uint32_t entityHandle, const std::string& typeName) {
+    if (!ComponentHas(entityHandle, typeName)) return 0;
+    auto& c = Ctx();
+    auto it = c.entities.find(entityHandle);
+    if (it == c.entities.end() || !it->second) return 0;
+    return EnsureComponentHandle(it->second.get(), typeName.c_str());
+}
+
+bool ComponentRemove(uint32_t entityHandle, const std::string& typeName) {
+    if (typeName.empty()) return false;
+    auto& c = Ctx();
+    auto it = c.entities.find(entityHandle);
+    if (it == c.entities.end() || !it->second) return false;
+    const bool removed =
+        it->second->RemoveComponentByName(typeName.c_str());
+    if (removed) {
+        for (auto jt = c.components.begin(); jt != c.components.end();) {
+            if (jt->second.first == entityHandle &&
+                jt->second.second == typeName) {
+                jt = c.components.erase(jt);
+            } else {
+                ++jt;
+            }
+        }
+    }
+    return removed;
+}
+
+ComponentPropertyKind ComponentPropertyKindOf(
+    uint32_t componentHandle, const std::string& propName) {
+    GameObject* obj = nullptr;
+    Component* comp = nullptr;
+    if (!ResolveComponent(componentHandle, &obj, &comp) ||
+        !comp || propName.empty()) {
+        return ComponentPropertyKind::Invalid;
+    }
+    const int index = FindPropIndex(comp, propName.c_str());
+    if (index < 0) return ComponentPropertyKind::Invalid;
+    ComponentPropertyValue value;
+    if (!comp->GetPropertyValue(static_cast<size_t>(index), &value)) {
+        return ComponentPropertyKind::Invalid;
+    }
+    switch (value.type) {
+        case ComponentValueType::Float:
+        case ComponentValueType::Int:
+            return ComponentPropertyKind::Number;
+        case ComponentValueType::Bool:
+            return ComponentPropertyKind::Bool;
+        case ComponentValueType::String:
+            return ComponentPropertyKind::String;
+        default:
+            return ComponentPropertyKind::Invalid;
+    }
+}
+
+bool ComponentGetNumber(uint32_t componentHandle,
+                        const std::string& propName, double& out) {
+    GameObject* obj = nullptr;
+    Component* comp = nullptr;
+    if (!ResolveComponent(componentHandle, &obj, &comp) ||
+        !comp || propName.empty()) {
+        return false;
+    }
+    const int index = FindPropIndex(comp, propName.c_str());
+    if (index < 0) return false;
+    ComponentPropertyValue value;
+    if (!comp->GetPropertyValue(static_cast<size_t>(index), &value)) {
+        return false;
+    }
+    if (value.type == ComponentValueType::Float) {
+        out = static_cast<double>(value.floatValue);
+        return true;
+    }
+    if (value.type == ComponentValueType::Int) {
+        out = static_cast<double>(value.intValue);
+        return true;
+    }
+    return false;
+}
+
+bool ComponentSetNumber(uint32_t componentHandle,
+                        const std::string& propName, double value) {
+    if (!std::isfinite(value)) return false;
+    GameObject* obj = nullptr;
+    Component* comp = nullptr;
+    if (!ResolveComponent(componentHandle, &obj, &comp) ||
+        !comp || propName.empty()) {
+        return false;
+    }
+    const int index = FindPropIndex(comp, propName.c_str());
+    if (index < 0) return false;
+    ComponentPropertyDesc desc;
+    if (!comp->GetPropertyDesc(static_cast<size_t>(index), &desc)) {
+        return false;
+    }
+    ComponentPropertyValue encoded;
+    if (desc.type == ComponentValueType::Float) {
+        encoded.type = ComponentValueType::Float;
+        encoded.floatValue = static_cast<float>(value);
+    } else if (desc.type == ComponentValueType::Int) {
+        if (value < static_cast<double>(std::numeric_limits<int32_t>::min()) ||
+            value > static_cast<double>(std::numeric_limits<int32_t>::max())) {
+            return false;
+        }
+        encoded.type = ComponentValueType::Int;
+        encoded.intValue = static_cast<int32_t>(value);
+    } else {
+        return false;
+    }
+    return comp->SetPropertyValue(static_cast<size_t>(index), encoded);
+}
+
+bool ComponentGetBool(uint32_t componentHandle,
+                      const std::string& propName, bool& out) {
+    GameObject* obj = nullptr;
+    Component* comp = nullptr;
+    if (!ResolveComponent(componentHandle, &obj, &comp) ||
+        !comp || propName.empty()) {
+        return false;
+    }
+    const int index = FindPropIndex(comp, propName.c_str());
+    if (index < 0) return false;
+    ComponentPropertyValue value;
+    if (!comp->GetPropertyValue(static_cast<size_t>(index), &value) ||
+        value.type != ComponentValueType::Bool) {
+        return false;
+    }
+    out = value.boolValue;
+    return true;
+}
+
+bool ComponentSetBool(uint32_t componentHandle,
+                      const std::string& propName, bool value) {
+    GameObject* obj = nullptr;
+    Component* comp = nullptr;
+    if (!ResolveComponent(componentHandle, &obj, &comp) ||
+        !comp || propName.empty()) {
+        return false;
+    }
+    const int index = FindPropIndex(comp, propName.c_str());
+    if (index < 0) return false;
+    ComponentPropertyDesc desc;
+    if (!comp->GetPropertyDesc(static_cast<size_t>(index), &desc) ||
+        desc.type != ComponentValueType::Bool) {
+        return false;
+    }
+    ComponentPropertyValue encoded;
+    encoded.type = ComponentValueType::Bool;
+    encoded.boolValue = value;
+    return comp->SetPropertyValue(static_cast<size_t>(index), encoded);
+}
+
+bool ComponentGetString(uint32_t componentHandle,
+                        const std::string& propName, std::string& out) {
+    GameObject* obj = nullptr;
+    Component* comp = nullptr;
+    if (!ResolveComponent(componentHandle, &obj, &comp) ||
+        !comp || propName.empty()) {
+        return false;
+    }
+    const int index = FindPropIndex(comp, propName.c_str());
+    if (index < 0) return false;
+    ComponentPropertyValue value;
+    if (!comp->GetPropertyValue(static_cast<size_t>(index), &value) ||
+        value.type != ComponentValueType::String) {
+        return false;
+    }
+    out = value.stringValue;
+    return true;
+}
+
+bool ComponentSetString(uint32_t componentHandle,
+                        const std::string& propName,
+                        const std::string& value) {
+    GameObject* obj = nullptr;
+    Component* comp = nullptr;
+    if (!ResolveComponent(componentHandle, &obj, &comp) ||
+        !comp || propName.empty()) {
+        return false;
+    }
+    const int index = FindPropIndex(comp, propName.c_str());
+    if (index < 0) return false;
+    ComponentPropertyDesc desc;
+    if (!comp->GetPropertyDesc(static_cast<size_t>(index), &desc) ||
+        desc.type != ComponentValueType::String) {
+        return false;
+    }
+    ComponentPropertyValue encoded;
+    encoded.type = ComponentValueType::String;
+    encoded.stringValue = value;
+    return comp->SetPropertyValue(static_cast<size_t>(index), encoded);
+}
 
 // ── 分域注册 ───────────────────────────────────────────
 
