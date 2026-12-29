@@ -130,6 +130,69 @@ public sealed class ViewportFrameCodecTests
     }
 
     [TestMethod]
+    public void Frame_generation_invalidates_borrowed_leases_on_new_decode()
+    {
+        var generation = new ViewportFrameGeneration();
+        var firstPacket = MakePacket(4, 2, 21);
+        var firstGeneration = generation.Advance();
+        Assert.IsTrue(ViewportFrameCodec.TryDecodeTopLeft(
+            firstPacket, firstPacket.Length, out var first, out _,
+            firstGeneration, generation));
+        Assert.IsNotNull(first);
+        using var firstLease = first!.AcquireLease();
+        Assert.IsTrue(firstLease.IsValid);
+        Assert.IsTrue(firstLease.TryGetFrame(out var leased));
+        Assert.AreSame(first, leased);
+
+        var secondPacket = MakePacket(4, 2, 22);
+        var secondGeneration = generation.Advance();
+        Assert.IsTrue(ViewportFrameCodec.TryDecodeTopLeft(
+            secondPacket, secondPacket.Length, out var second, out _,
+            secondGeneration, generation));
+        Assert.IsNotNull(second);
+
+        Assert.IsFalse(first.IsLeaseValid);
+        Assert.IsFalse(firstLease.IsValid);
+        Assert.IsFalse(firstLease.TryGetFrame(out var stale));
+        Assert.IsNull(stale);
+        using var secondLease = second!.AcquireLease();
+        Assert.IsTrue(secondLease.IsValid);
+        Assert.AreEqual(secondGeneration, secondLease.Generation);
+        secondLease.Dispose();
+        Assert.IsFalse(secondLease.IsValid);
+    }
+
+    [TestMethod]
+    public void WithMetadata_preserves_generation_and_lease_validity()
+    {
+        var generation = new ViewportFrameGeneration();
+        var packet = MakePacket(2, 2, 41);
+        var token = generation.Advance();
+        Assert.IsTrue(ViewportFrameCodec.TryDecodeTopLeft(
+            packet, packet.Length, out var frame, out _, token, generation));
+        Assert.IsNotNull(frame);
+        var withMetadata = frame!.WithMetadata(new ViewportFrameMetadata(
+            41, 0, 2, 2, 0, 1, 0, 0));
+        Assert.AreEqual(token, withMetadata.Generation);
+        using var lease = withMetadata.AcquireLease();
+        Assert.IsTrue(lease.IsValid);
+        generation.Advance();
+        Assert.IsFalse(lease.IsValid);
+    }
+
+    [TestMethod]
+    public void Owned_frames_stay_valid_without_a_generation_source()
+    {
+        var packet = MakePacket(4, 2, 31);
+        Assert.IsTrue(ViewportFrameCodec.TryDecode(
+            packet, packet.Length, out var frame, out _));
+        Assert.IsNotNull(frame);
+        using var lease = frame!.AcquireLease();
+        Assert.IsTrue(lease.IsValid);
+        Assert.IsTrue(frame.IsLeaseValid);
+    }
+
+    [TestMethod]
     public void TopLeft_decode_rejects_a_truncated_packet()
     {
         var packet = new byte[ViewportFrameCodec.HeaderBytes + 4];

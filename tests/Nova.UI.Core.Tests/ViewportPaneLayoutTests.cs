@@ -17,6 +17,29 @@ public sealed class ViewportPaneLayoutTests
     }
 
     [TestMethod]
+    public void Splitter_hit_test_respects_layout_axis_and_tolerance()
+    {
+        Assert.AreEqual(1, ViewportPaneLayout.HitTestSplitterDip(
+            100d, 20d, 200d, 100d, 1d,
+            ViewportPaneLayout.LayoutColumns, 0.5d, 0.5d));
+        Assert.AreEqual(0, ViewportPaneLayout.HitTestSplitterDip(
+            20d, 50d, 200d, 100d, 1d,
+            ViewportPaneLayout.LayoutColumns, 0.5d, 0.5d));
+        Assert.AreEqual(2, ViewportPaneLayout.HitTestSplitterDip(
+            20d, 50d, 200d, 100d, 1d,
+            ViewportPaneLayout.LayoutRows, 0.5d, 0.5d));
+        Assert.AreEqual(1, ViewportPaneLayout.HitTestSplitterDip(
+            100d, 48d, 200d, 100d, 1d,
+            ViewportPaneLayout.LayoutQuad, 0.5d, 0.5d));
+        Assert.AreEqual(2, ViewportPaneLayout.HitTestSplitterDip(
+            104d, 50d, 200d, 100d, 1d,
+            ViewportPaneLayout.LayoutQuad, 0.5d, 0.5d));
+        Assert.AreEqual(0, ViewportPaneLayout.HitTestSplitterDip(
+            100d, 50d, 200d, 100d, 1d,
+            ViewportPaneLayout.LayoutSingle, 0.5d, 0.5d));
+    }
+
+    [TestMethod]
     public void Pane_rects_cover_every_pixel_exactly_once()
     {
         const double width = 801d;

@@ -107,9 +107,13 @@ public sealed class ConsoleAuditFixTests
     public void Native_levels_map_onto_the_three_console_levels()
     {
         // Trace/Debug/Info -> Info, Warn -> Warning, Error/Critical -> Error.
-        var scriptSource = File.ReadAllText(Path.Combine(
+        var viewModels = Path.Combine(
             FindRepositoryRoot() ?? throw new InvalidOperationException("no repo root"),
-            "src", "Nova.Editor.Views", "ViewModels", "EditorShellViewModel.cs"));
+            "src", "Nova.Editor.Views", "ViewModels");
+        var scriptSource = string.Join(Environment.NewLine,
+            Directory.EnumerateFiles(viewModels, "EditorShellViewModel*.cs")
+                .OrderBy(path => path, StringComparer.Ordinal)
+                .Select(File.ReadAllText));
 
         StringAssert.Contains(scriptSource, "<= 2 => EditorLogLevel.Info");
         StringAssert.Contains(scriptSource, "3 => EditorLogLevel.Warning");

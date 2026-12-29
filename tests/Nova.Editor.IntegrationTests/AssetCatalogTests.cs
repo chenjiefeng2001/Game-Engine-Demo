@@ -123,6 +123,51 @@ public sealed class AssetCatalogTests
     }
 
     [TestMethod]
+    public void Wasm_modules_are_supported_and_preview_validates_the_real_header()
+    {
+        var valid = Path.Combine(_source, "probe.wasm");
+        File.WriteAllBytes(valid, [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+        var invalid = Path.Combine(_source, "broken.wasm");
+        File.WriteAllBytes(invalid, [0x00, 0x61, 0x73, 0x6d, 0x02, 0x00, 0x00, 0x00]);
+        var truncated = Path.Combine(_source, "truncated.wasm");
+        File.WriteAllBytes(truncated, [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x05, 0x00]);
+        var sectioned = Path.Combine(_source, "sectioned.wasm");
+        File.WriteAllBytes(sectioned, [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x00, 0x02, 0x01, 0x61]);
+        var catalog = new AssetCatalog(_root);
+
+        Assert.IsTrue(AssetCatalog.IsSupported("scripts/probe.wasm"));
+        CollectionAssert.Contains(AssetCatalog.ImportableExtensions.ToArray(), ".wasm");
+        var good = catalog.Import(valid);
+        var bad = catalog.Import(invalid);
+        var badTruncated = catalog.Import(truncated);
+        var validSectioned = catalog.Import(sectioned);
+        Assert.IsTrue(good.Success, good.Error);
+        Assert.IsTrue(bad.Success, bad.Error);
+        Assert.IsTrue(badTruncated.Success, badTruncated.Error);
+        Assert.IsTrue(validSectioned.Success, validSectioned.Error);
+        Assert.AreEqual(AssetKind.Wasm, good.Asset!.Kind);
+        Assert.AreEqual(AssetKind.Wasm, bad.Asset!.Kind);
+        Assert.AreEqual(AssetKind.Wasm, badTruncated.Asset!.Kind);
+        Assert.AreEqual(AssetKind.Wasm, validSectioned.Asset!.Kind);
+
+        var goodPreview = catalog.Preview(good.Asset);
+        Assert.IsFalse(goodPreview.HasError);
+        Assert.AreEqual("WASM Module", goodPreview.Kind);
+        CollectionAssert.Contains(goodPreview.Lines.ToArray(),
+            "WebAssembly binary, version 1");
+        CollectionAssert.Contains(goodPreview.Lines.ToArray(), "Sections: 0");
+        var badPreview = catalog.Preview(bad.Asset);
+        Assert.IsTrue(badPreview.HasError);
+        StringAssert.Contains(badPreview.Error!, "WebAssembly");
+        var truncatedPreview = catalog.Preview(badTruncated.Asset);
+        Assert.IsTrue(truncatedPreview.HasError);
+        StringAssert.Contains(truncatedPreview.Error!, "WebAssembly");
+        var sectionedPreview = catalog.Preview(validSectioned.Asset);
+        Assert.IsFalse(sectionedPreview.HasError);
+        CollectionAssert.Contains(sectionedPreview.Lines.ToArray(), "Sections: 1");
+    }
+
+    [TestMethod]
     public void Browser_selection_projects_the_catalog_preview()
     {
         var png = WritePng("hero.png", 10, 20);

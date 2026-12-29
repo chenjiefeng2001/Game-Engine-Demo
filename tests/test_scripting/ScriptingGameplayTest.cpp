@@ -472,3 +472,24 @@ TEST_F(ScriptingGameplayTest, F2C_LuaCollider_ReflectedOnGameObject) {
     EXPECT_STREQ(col->GetComponentTypeName(), "Collider");
     EXPECT_EQ(col->GetPropertyCount(), 10u); // incl. halfZ + capsuleHeight
 }
+
+TEST_F(ScriptingGameplayTest, G9_SceneSwitchClearsHandlesAndLookupDeterministic) {
+    const uint32_t first = GameplayAPI::HandleSpawn("dup");
+    const uint32_t second = GameplayAPI::HandleSpawn("dup");
+    ASSERT_NE(first, 0u);
+    ASSERT_NE(second, 0u);
+    ASSERT_NE(first, second);
+    EXPECT_EQ(GameplayAPI::HandleFindByName("dup"), first);
+
+    auto objects = scene.GetObjects();
+    ASSERT_FALSE(objects.empty());
+    const uint32_t adopted = GameplayAPI::HandleAdopt(objects[0]);
+    EXPECT_EQ(adopted, first);
+    EXPECT_EQ(GameplayAPI::HandleCount(), 2u);
+
+    Engine::Scene other;
+    GameplayAPI::SetScene(&other);
+    EXPECT_EQ(GameplayAPI::HandleCount(), 0u);
+    EXPECT_TRUE(GameplayAPI::HandleGetName(first).empty());
+    EXPECT_EQ(GameplayAPI::HandleFindByName("dup"), 0u);
+}

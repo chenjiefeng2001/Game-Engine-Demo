@@ -135,6 +135,44 @@ public sealed class ConsoleRemoteLogSourceTests
     }
 
     [TestMethod]
+    public async Task Remote_source_faults_on_oversized_log_line()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var endpoint = (IPEndPoint)listener.LocalEndpoint;
+            using var source = new RemoteEngineLogSource(
+                new PlayerLogEndpoint("127.0.0.1", endpoint.Port));
+            var connectTask = source.ConnectAsync();
+            using var client = await listener.AcceptTcpClientAsync();
+            Assert.IsTrue(await connectTask, source.LastError);
+            await using var writer = new StreamWriter(
+                client.GetStream(), new UTF8Encoding(false))
+            {
+                AutoFlush = true,
+            };
+            await writer.WriteAsync(
+                new string('x', PlayerLogProtocol.MaxLineChars + 64));
+
+            var deadline = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < deadline &&
+                   source.State != EngineLogSourceState.Faulted)
+            {
+                await Task.Delay(20);
+            }
+            Assert.AreEqual(EngineLogSourceState.Faulted, source.State);
+            StringAssert.Contains(source.LastError ?? string.Empty, "exceeds");
+            Assert.IsFalse(source.TryPoll(0, out _, out _, out var error));
+            Assert.IsFalse(string.IsNullOrWhiteSpace(error));
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    [TestMethod]
     public void Console_source_selector_tracks_local_and_player_sessions()
     {
         var console = new ConsoleViewModel(new ObservableCollection<LogEntryViewModel>());

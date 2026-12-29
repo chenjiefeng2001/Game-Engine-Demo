@@ -529,6 +529,112 @@ TEST(EngineHostAbiTest, LegacyCreationRequiresRegisteredMainThread) {
     EXPECT_EQ(session, nullptr);
 }
 
+TEST(EngineHostAbiTest, RuntimeTickHonorsSimulationPause) {
+    ASSERT_EQ(EditorBridge_RegisterMainThread(), 1);
+    RuntimeResult result = {};
+    EngineHostHandle host = EngineHost_Create(&result);
+    ASSERT_NE(host, nullptr);
+    auto* hostImpl = static_cast<editor_bridge::EngineHost*>(host);
+    ASSERT_EQ(EngineHost_OpenProject(host,
+                                     "assets/gp01/manifest.json",
+                                     "assets/gp01/Main.scene",
+                                     &result), 0);
+    ASSERT_EQ(EngineHost_Play(host, -1, &result), 0);
+    const auto tickCount = [&]() -> uint64_t {
+        int32_t applicationReady = 0, fboReady = 0, sessionAttached = 0;
+        int32_t readbackVerified = 0;
+        uint32_t fboId = 0, fboWidth = 0, fboHeight = 0;
+        uint64_t frameCount = 0, ticks = 0;
+        EXPECT_EQ(EngineHost_GetRuntimeProofState(
+                      host, &applicationReady, &fboReady, &sessionAttached,
+                      &readbackVerified, &fboId, &fboWidth, &fboHeight,
+                      &frameCount, &ticks), 0);
+        return ticks;
+    };
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    EXPECT_EQ(tickCount(), 1u);
+
+    hostImpl->SetRuntimePauseForTesting(true);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    EXPECT_EQ(tickCount(), 1u)
+        << "Physics pause gate must gate the EditorSession runtime tick";
+    hostImpl->SetRuntimePauseForTesting(false);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    EXPECT_EQ(tickCount(), 2u);
+
+    ASSERT_EQ(EngineHost_Stop(host, &result), 0);
+    ASSERT_EQ(EngineHost_CloseProject(host, &result), 0);
+    ASSERT_EQ(EngineHost_Shutdown(host, &result), 0);
+}
+
+TEST(EngineHostAbiTest, RuntimeTickAppliesTimeScaleOnce) {
+    ASSERT_EQ(EditorBridge_RegisterMainThread(), 1);
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() / "nova_host_timescale_audit";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    std::filesystem::create_directories(root / "assets" / "project");
+    struct Cleanup {
+        std::filesystem::path root;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove_all(root, ec);
+        }
+    } cleanup{root};
+    {
+        std::ofstream out(root / "assets" / "project" / "manifest.json",
+                          std::ios::binary | std::ios::trunc);
+        out << R"({"version":1,"assets":[]})";
+    }
+    {
+        std::ofstream out(root / "assets" / "project" / "Main.scene",
+                          std::ios::binary | std::ios::trunc);
+        out << R"({"format":"engine.scene","version":2,"entities":[]})";
+    }
+    {
+        std::ofstream out(root / "assets" / "project" / "fixed.lua",
+                          std::ios::binary | std::ios::trunc);
+        out << "_PERSIST = _PERSIST or { steps = 0 }\n"
+               "function OnCreate() _PERSIST.steps = 0 end\n"
+               "function OnUpdate(dt) end\n"
+               "function OnFixedUpdate(fixedDt)\n"
+               "  _PERSIST.steps = (_PERSIST.steps or 0) + 1\n"
+               "end\n";
+    }
+
+    RuntimeResult result = {};
+    EngineHostHandle host = EngineHost_Create(&result);
+    ASSERT_NE(host, nullptr);
+    auto* hostImpl = static_cast<editor_bridge::EngineHost*>(host);
+    struct TimeScaleReset {
+        editor_bridge::EngineHost* host;
+        ~TimeScaleReset() { host->SetTimeScaleForTesting(1.0f); }
+    } reset{hostImpl};
+    hostImpl->SetTimeScaleForTesting(2.0f);
+    ASSERT_EQ(EngineHost_OpenProjectRooted(
+                  host, root.string().c_str(),
+                  "assets/project/manifest.json",
+                  "assets/project/Main.scene", &result), 0);
+    auto* session = hostImpl->SessionForTesting();
+    ASSERT_NE(session, nullptr);
+    const int32_t entity = EditorSession_CreateEntity(session, "Timed");
+    ASSERT_GE(entity, 0);
+    const int32_t script =
+        EditorSession_ImportAsset(session, "assets/project/fixed.lua", 1);
+    ASSERT_GE(script, 0);
+    ASSERT_EQ(EditorSession_AssignScript(session, script, entity), 0);
+    ASSERT_EQ(EngineHost_Play(host, -1, &result), 0);
+
+    // 0.01 s at timescale 2 -> 0.02 s once-scaled -> exactly one 1/60 s step.
+    // A second EngineHost-side multiply would advance ~2-4 steps instead.
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.01f, &result), 0);
+    EXPECT_EQ(EditorSession_RuntimePersistInt(session, "steps", -1), 1);
+
+    ASSERT_EQ(EngineHost_Stop(host, &result), 0);
+    ASSERT_EQ(EngineHost_CloseProject(host, &result), 0);
+    ASSERT_EQ(EngineHost_Shutdown(host, &result), 0);
+}
+
 TEST(EngineHostAbiTest, RuntimeSeamProofThreeCycles) {
     ASSERT_EQ(EditorBridge_RegisterMainThread(), 1);
     int32_t baselineUsers = 0;
@@ -1726,7 +1832,17 @@ TEST_F(EditorBridgeTest, MissingGuidAssetWarnsAndEntityRemains) {
 
 std::string EditorBridgeTest::MakeScratchFacing() {
     namespace fs = std::filesystem;
-    fs::remove_all(kScratchDir);
+    const fs::path scratch(kScratchDir);
+    std::error_code scanEc;
+    if (fs::exists(scratch)) {
+        for (const auto& entry : fs::directory_iterator(scratch, scanEc)) {
+            // The process-wide async logger keeps logs/engine.log open for the
+            // lifetime of the DLL, so deleting that directory fails on Windows.
+            if (entry.path().filename() == "logs") continue;
+            std::error_code removeEc;
+            fs::remove_all(entry.path(), removeEc);
+        }
+    }
     // 目标�?scratch>/assets/gp01/<内容>
     const fs::path dst = fs::path(kScratchDir) / "assets" / "gp01";
     fs::create_directories(dst);

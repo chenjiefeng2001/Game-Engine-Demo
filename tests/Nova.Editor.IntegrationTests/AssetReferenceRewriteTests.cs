@@ -95,6 +95,39 @@ public sealed class AssetReferenceRewriteTests
     }
 
     [TestMethod]
+    public void Move_rewrites_wasm_prefab_script_references()
+    {
+        WriteFile("scripts/agent.wasm");
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var prefabRoot = Path.Combine(_root, "prefabs");
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"), prefabRoot: prefabRoot);
+        var template = SceneNodeSchema.CreateNode(
+            new UiId("entity.prefab"), "Agent", "Entity");
+        template.AttachComponent(SceneComponentTypes.Script);
+        template.SetProperty("script.asset", "scripts/agent.wasm");
+        var prefab = workspace.Prefabs.Create(template);
+
+        var result = workspace.MoveAsset(
+            catalog, "scripts/agent.wasm", "moved/agent.wasm");
+
+        Assert.IsTrue(result.Success, result.Message);
+        var rewritten = workspace.Prefabs.Find(prefab.Id)!
+            .Template.GetProperty("script.asset");
+        Assert.AreEqual("moved/agent.wasm", rewritten);
+        Assert.AreEqual(AssetKind.Wasm,
+            catalog.FindByRelativePath("moved/agent.wasm")!.Kind);
+
+        workspace.History.Undo();
+
+        var restored = workspace.Prefabs.Find(prefab.Id)!
+            .Template.GetProperty("script.asset");
+        Assert.AreEqual("scripts/agent.wasm", restored);
+        Assert.IsTrue(File.Exists(Path.Combine(_root, "scripts", "agent.wasm")));
+    }
+
+    [TestMethod]
     public void Move_rewrites_prefab_overrides_and_preserves_the_assets_prefix()
     {
         WriteFile("sprites/player.png");

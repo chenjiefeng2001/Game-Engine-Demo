@@ -2975,6 +2975,235 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Editor_script_runner_rejects_wasm_assets_without_native_execution()
+    {
+        var (fixture, root) = CreateEditorScriptFixture();
+        try
+        {
+            File.WriteAllBytes(Path.Combine(root, "scripts", "agent.wasm"),
+                [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+            fixture.Workspace.AssetCatalog = new AssetCatalog(root);
+            fixture.Workspace.AssetCatalog.Rebuild();
+            Assert.IsNotNull(fixture.Workspace.AssetCatalog
+                .FindByRelativePath("scripts/agent.wasm"));
+            var callsBefore = fixture.Source.ExecuteEditorScriptCalls;
+
+            Assert.IsFalse(fixture.Scene.RunEditorScript("scripts/agent.wasm"));
+            Assert.AreEqual(callsBefore, fixture.Source.ExecuteEditorScriptCalls,
+                "WASM must never reach the native Lua editor-script op");
+            Assert.AreEqual(NovaStrings.Get("viewport.script.unsupported"),
+                fixture.Scene.DeltaText);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public void Editor_script_logs_native_profile_line_when_present()
+    {
+        var (fixture, root) = CreateEditorScriptFixture();
+        try
+        {
+            fixture.Source.EditorScriptJson =
+                "{\"ok\":true,\"ops\":[],\"profile\":{" +
+                "\"elapsedMicros\":1234,\"instructions\":5000," +
+                "\"memoryPeakBytes\":4096,\"allocatedBytes\":8192}}";
+            Assert.IsTrue(fixture.Scene.RunEditorScript("scripts/test.lua"));
+            Assert.IsTrue(fixture.Scene.ScriptLogEntries.Any(entry =>
+                entry.Message.Contains("Script profile", StringComparison.Ordinal) &&
+                entry.Message.Contains("1234", StringComparison.Ordinal) &&
+                entry.Message.Contains("5000", StringComparison.Ordinal) &&
+                entry.Message.Contains("8192", StringComparison.Ordinal)));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    private static (Fixture Fixture, string Root) CreateEditorScriptFixture()
+    {
+        var fixture = new Fixture(editorScripts: true);
+        var root = Path.Combine(
+            Path.GetTempPath(), $"nova-script-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(root, "scripts"));
+        File.WriteAllText(Path.Combine(root, "scripts", "test.lua"),
+            "editor_log(\"x\")\n");
+        fixture.Workspace.AssetCatalog = new AssetCatalog(root);
+        fixture.Workspace.AssetCatalog.Rebuild();
+        return (fixture, root);
+    }
+
+    [TestMethod]
+    public void Editor_script_select_then_move_selected_uses_script_selection()
+    {
+        var (fixture, root) = CreateEditorScriptFixture();
+        try
+        {
+            var player = fixture.Workspace.Document.Find(new UiId("entity.player"))!;
+            var enemy = fixture.Workspace.Document.Find(new UiId("entity.enemy"))!;
+            var playerX = Convert.ToDouble(player.GetProperty("position.x"));
+            var enemyX = Convert.ToDouble(enemy.GetProperty("position.x"));
+            var expected = TransformGizmoMath.TranslateWorld(
+                enemy, new Vector3(1, 2, 3));
+            fixture.Source.EditorScriptJson =
+                "{\"ok\":true,\"ops\":[" +
+                "{\"op\":\"select\",\"name\":\"Enemy\"}," +
+                "{\"op\":\"moveSelected\",\"dx\":1,\"dy\":2,\"dz\":3}]}";
+
+            Assert.IsTrue(fixture.Scene.RunEditorScript("scripts/test.lua"));
+            Assert.AreEqual("entity.enemy",
+                fixture.Workspace.Selection.SelectedId!.Value.Value);
+            Assert.AreEqual(playerX,
+                Convert.ToDouble(player.GetProperty("position.x")), 1e-9,
+                "moveSelected must not move the pre-script primary selection");
+            Assert.AreEqual(expected[0],
+                Convert.ToDouble(enemy.GetProperty("position.x")), 1e-6);
+            Assert.AreEqual(expected[1],
+                Convert.ToDouble(enemy.GetProperty("position.y")), 1e-6);
+            Assert.AreNotEqual(enemyX,
+                Convert.ToDouble(enemy.GetProperty("position.x")));
+        }
+        finally
+        {
+            fixture.Dispose();
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public void Editor_script_rejects_late_failure_without_partial_mutation()
+    {
+        var (fixture, root) = CreateEditorScriptFixture();
+        try
+        {
+            var document = fixture.Workspace.Document;
+            var nodeCount = document.AllNodes().Count();
+            var undoBefore = fixture.Workspace.History.UndoCount;
+            var selectionBefore = fixture.Workspace.Selection.SelectedId;
+            fixture.Source.EditorScriptJson =
+                "{\"ok\":true,\"ops\":[" +
+                "{\"op\":\"createEntity\",\"name\":\"Scratch\"}," +
+                "{\"op\":\"setPosition\",\"name\":\"Scratch\",\"x\":1,\"y\":2,\"z\":3}," +
+                "{\"op\":\"setPosition\",\"name\":\"Scratch\",\"y\":2,\"z\":3}," +
+                "{\"op\":\"log\",\"message\":\"never\"}]}";
+
+            Assert.IsFalse(fixture.Scene.RunEditorScript("scripts/test.lua"));
+            Assert.AreEqual(nodeCount, document.AllNodes().Count());
+            Assert.IsFalse(document.Root.Descendants().Any(n => n.Name == "Scratch"));
+            Assert.AreEqual(undoBefore, fixture.Workspace.History.UndoCount);
+            Assert.AreEqual(selectionBefore, fixture.Workspace.Selection.SelectedId);
+            Assert.IsFalse(fixture.Scene.HasScriptLogEntries);
+        }
+        finally
+        {
+            fixture.Dispose();
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public void Editor_script_structural_and_transform_ops_undo_as_one_entry()
+    {
+        var (fixture, root) = CreateEditorScriptFixture();
+        try
+        {
+            var document = fixture.Workspace.Document;
+            var undoBefore = fixture.Workspace.History.UndoCount;
+            fixture.Source.EditorScriptJson =
+                "{\"ok\":true,\"ops\":[" +
+                "{\"op\":\"createEntity\",\"name\":\"Scripted\"}," +
+                "{\"op\":\"setPosition\",\"name\":\"Scripted\",\"x\":5,\"y\":5,\"z\":5}," +
+                "{\"op\":\"deleteEntity\",\"name\":\"Player\"}," +
+                "{\"op\":\"log\",\"message\":\"structural done\"}]}";
+
+            Assert.IsTrue(fixture.Scene.RunEditorScript("scripts/test.lua"));
+            Assert.AreEqual(undoBefore + 1, fixture.Workspace.History.UndoCount,
+                "structural and transform operations must share one history entry");
+            var scripted = document.Root.Descendants().Single(n => n.Name == "Scripted");
+            Assert.AreEqual(5d, scripted.GetProperty("position.x"));
+            Assert.IsNull(document.Find(new UiId("entity.player")));
+
+            fixture.Workspace.History.Undo();
+            Assert.IsNotNull(document.Find(new UiId("entity.player")));
+            Assert.IsFalse(document.Root.Descendants().Any(n => n.Name == "Scripted"));
+            fixture.Workspace.History.Redo();
+            Assert.IsNull(document.Find(new UiId("entity.player")));
+            Assert.IsNotNull(document.Root.Descendants().Single(n => n.Name == "Scripted"));
+        }
+        finally
+        {
+            fixture.Dispose();
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public void Editor_script_snapshot_uses_lua_safe_string_escapes()
+    {
+        var (fixture, root) = CreateEditorScriptFixture();
+        try
+        {
+            var node = SceneNodeSchema.CreateNode(
+                new UiId("entity.cjk"), "Enemy \"中文\"\\line", "Entity");
+            fixture.Workspace.Document.AddNode(fixture.Workspace.Document.Root, node);
+            fixture.Source.EditorScriptJson = "{\"ok\":true,\"ops\":[]}";
+
+            Assert.IsTrue(fixture.Scene.RunEditorScript("scripts/test.lua"));
+            var snapshot = fixture.Source.LastSnapshotChunk;
+            Assert.IsNotNull(snapshot);
+            StringAssert.Contains(snapshot, "中文");
+            Assert.IsFalse(snapshot.Contains("\\u4E2D", StringComparison.OrdinalIgnoreCase),
+                "non-ASCII node names must not become JSON \\uXXXX escapes");
+            StringAssert.Contains(snapshot, "[\"Enemy \\\"中文\\\"\\\\line\"]={");
+        }
+        finally
+        {
+            fixture.Dispose();
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public void Editor_script_snapshot_keeps_duplicate_names_deterministic()
+    {
+        var (fixture, root) = CreateEditorScriptFixture();
+        try
+        {
+            var first = SceneNodeSchema.CreateNode(
+                new UiId("entity.dup1"), "Dup", "Entity");
+            first.SetProperty("position.x", 1d);
+            var second = SceneNodeSchema.CreateNode(
+                new UiId("entity.dup2"), "Dup", "Entity");
+            second.SetProperty("position.x", 9d);
+            fixture.Workspace.Document.AddNode(
+                fixture.Workspace.Document.Root, first);
+            fixture.Workspace.Document.AddNode(
+                fixture.Workspace.Document.Root, second);
+            fixture.Source.EditorScriptJson = "{\"ok\":true,\"ops\":[]}";
+
+            Assert.IsTrue(fixture.Scene.RunEditorScript("scripts/test.lua"));
+            var snapshot = fixture.Source.LastSnapshotChunk;
+            Assert.IsNotNull(snapshot);
+            const string key = "[\"Dup\"]={";
+            var firstIndex = snapshot.IndexOf(key, StringComparison.Ordinal);
+            var secondIndex = snapshot.IndexOf(
+                key, firstIndex + key.Length, StringComparison.Ordinal);
+            Assert.IsTrue(firstIndex >= 0 && secondIndex > firstIndex,
+                "duplicate names stay deterministic in declaration order");
+            StringAssert.Contains(snapshot[firstIndex..secondIndex], "x=1");
+            StringAssert.Contains(snapshot[secondIndex..], "x=9");
+        }
+        finally
+        {
+            fixture.Dispose();
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
     public void Skeleton_overlay_is_gated_by_the_v145_capability()
     {
         using var legacy = new Fixture();

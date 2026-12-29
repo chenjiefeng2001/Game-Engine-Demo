@@ -4354,6 +4354,68 @@ TEST(UndoStack, AddAndRemoveComponentCommandsRestoreRegisteredComponents) {
     EXPECT_EQ(rig.GetComponentByName("Light"), nullptr);
 }
 
+TEST(EditorStatusBarTools, DetectsGitBranchFromHeadFile) {
+    using namespace Engine;
+    const auto root =
+        std::filesystem::temp_directory_path() / "nova_statusbar_git_test";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    std::filesystem::create_directories(root / ".git");
+    std::filesystem::create_directories(root / "sub");
+    {
+        std::ofstream head(root / ".git" / "HEAD");
+        head << "ref: refs/heads/feature-x\n";
+    }
+    EXPECT_EQ(DetectGitBranchFromPath(root / "sub"), "feature-x");
+    {
+        std::ofstream head(root / ".git" / "HEAD",
+                           std::ios::binary | std::ios::trunc);
+        head << "0123456789abcdef\n";
+    }
+    EXPECT_EQ(DetectGitBranchFromPath(root), "0123456789ab");
+    std::filesystem::remove_all(root, ec);
+
+    const auto missing =
+        std::filesystem::temp_directory_path() / "nova_statusbar_git_missing";
+    std::filesystem::remove_all(missing, ec);
+    std::filesystem::create_directories(missing);
+    EXPECT_TRUE(DetectGitBranchFromPath(missing).empty());
+    std::filesystem::remove_all(missing, ec);
+}
+
+TEST(EditorStatusBarTools, DetectsGitBranchFromWorktreePointerFile) {
+    using namespace Engine;
+    const auto root =
+        std::filesystem::temp_directory_path() / "nova_statusbar_git_worktree";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    std::filesystem::create_directories(root / "real_git");
+    std::filesystem::create_directories(root / "worktree" / "sub");
+    {
+        std::ofstream head(root / "real_git" / "HEAD");
+        head << "ref: refs/heads/worktree-branch\n";
+    }
+    {
+        std::ofstream pointer(root / "worktree" / ".git");
+        pointer << "gitdir: ../real_git\n";
+    }
+    EXPECT_EQ(DetectGitBranchFromPath(root / "worktree" / "sub"),
+              "worktree-branch");
+
+    // A pointer to a missing gitdir must be ignored honestly.
+    std::filesystem::remove_all(root / "real_git", ec);
+    EXPECT_TRUE(DetectGitBranchFromPath(root / "worktree").empty());
+    std::filesystem::remove_all(root, ec);
+}
+
+TEST(EditorStatusBarTools, MemoryLabelAvoidsFakeBudgetWhenTotalUnknown) {
+    using namespace Engine;
+    EXPECT_EQ(FormatStatusBarMemoryLabel(128, 0), "VRAM: 128 MB");
+    EXPECT_EQ(FormatStatusBarMemoryLabel(256, 1024),
+              "Mem: 256/1024 MB (25%)");
+    EXPECT_EQ(FormatStatusBarMemoryLabel(0, 0), "VRAM: 0 MB");
+}
+
 TEST(EditorStatusBarTools, NotificationsSanitizeAdvanceAndProgressClamps) {
     using namespace Engine;
     std::vector<StatusBarNotification> notes;
@@ -6239,37 +6301,45 @@ TEST(EditorPreferencesTools, SanitizesPreferencesToRuntimeRanges) {
     low.windowWidth = 0;
     low.windowHeight = -1;
     low.targetFPS = -5;
+    low.drawCallLimit = -1;
     low.renderScale = 0.01f;
     low.shadowMapSize = 1;
     low.msaaSamples = 1;
     low.shadowCascades = 0;
     low.shadowDistance = -20.0f;
+    low.fullscreenMonitor = -2;
     auto gfx = SanitizeEditorGraphicsPreferences(low);
     EXPECT_EQ(gfx.windowWidth, 320);
-    EXPECT_EQ(gfx.windowHeight, 240);
+    EXPECT_EQ(gfx.windowHeight, 200);
     EXPECT_EQ(gfx.targetFPS, 0);
+    EXPECT_EQ(gfx.drawCallLimit, 0);
     EXPECT_FLOAT_EQ(gfx.renderScale, 0.25f);
     EXPECT_EQ(gfx.shadowMapSize, 256);
     EXPECT_EQ(gfx.msaaSamples, 0);
     EXPECT_EQ(gfx.shadowCascades, 1);
     EXPECT_FLOAT_EQ(gfx.shadowDistance, 0.0f);
+    EXPECT_EQ(gfx.fullscreenMonitor, 0);
 
     EngineSettings::Graphics high;
     high.windowWidth = 999999;
     high.windowHeight = 999999;
     high.targetFPS = 999999;
+    high.drawCallLimit = 999999;
     high.renderScale = 5.0f;
     high.shadowMapSize = 99999;
     high.shadowCascades = 99;
     high.shadowDistance = 999.0f;
+    high.fullscreenMonitor = 99;
     gfx = SanitizeEditorGraphicsPreferences(high);
     EXPECT_EQ(gfx.windowWidth, 16384);
     EXPECT_EQ(gfx.windowHeight, 16384);
     EXPECT_EQ(gfx.targetFPS, 1000);
+    EXPECT_EQ(gfx.drawCallLimit, 100000);
     EXPECT_FLOAT_EQ(gfx.renderScale, 2.0f);
     EXPECT_EQ(gfx.shadowMapSize, 8192);
     EXPECT_EQ(gfx.shadowCascades, 4);
     EXPECT_FLOAT_EQ(gfx.shadowDistance, 500.0f);
+    EXPECT_EQ(gfx.fullscreenMonitor, 15);
 
     const int msaaIn[] = {-4, 0, 1, 2, 3, 4, 6, 7, 8, 99};
     const int msaaOut[] = {0, 0, 0, 2, 2, 4, 4, 4, 8, 8};
@@ -6303,6 +6373,8 @@ TEST(EditorPreferencesTools, SanitizesPreferencesToRuntimeRanges) {
     EXPECT_EQ(SanitizeEditorAudioPreferences(audio).audioChannels, 512);
     audio.audioChannels = 64;
     EXPECT_EQ(SanitizeEditorAudioPreferences(audio).audioChannels, 64);
+    audio.muted = true;
+    EXPECT_TRUE(SanitizeEditorAudioPreferences(audio).muted);
 
     EngineSettings::Physics physics;
     physics.velocityIterations = 0;
@@ -6310,17 +6382,37 @@ TEST(EditorPreferencesTools, SanitizesPreferencesToRuntimeRanges) {
     physics.gravityScale = std::numeric_limits<float>::quiet_NaN();
     auto cleanPhysics = SanitizeEditorPhysicsPreferences(physics);
     EXPECT_EQ(cleanPhysics.velocityIterations, 1);
-    EXPECT_EQ(cleanPhysics.positionIterations, 64);
+    EXPECT_EQ(cleanPhysics.positionIterations, 128);
     EXPECT_FLOAT_EQ(cleanPhysics.gravityScale, 1.0f);
     physics.velocityIterations = 999;
     physics.positionIterations = -3;
     physics.gravityScale = -1.0f;
     cleanPhysics = SanitizeEditorPhysicsPreferences(physics);
-    EXPECT_EQ(cleanPhysics.velocityIterations, 64);
+    EXPECT_EQ(cleanPhysics.velocityIterations, 128);
     EXPECT_EQ(cleanPhysics.positionIterations, 1);
     EXPECT_FLOAT_EQ(cleanPhysics.gravityScale, 0.0f);
     physics.gravityScale = 9.0f;
-    EXPECT_FLOAT_EQ(SanitizeEditorPhysicsPreferences(physics).gravityScale, 5.0f);
+    EXPECT_FLOAT_EQ(SanitizeEditorPhysicsPreferences(physics).gravityScale, 9.0f);
+    physics.gravityScale = 99.0f;
+    EXPECT_FLOAT_EQ(SanitizeEditorPhysicsPreferences(physics).gravityScale, 10.0f);
+    physics.fixedTimestep = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FLOAT_EQ(SanitizeEditorPhysicsPreferences(physics).fixedTimestep,
+                    1.0f / 60.0f);
+    physics.fixedTimestep = 0.0f;
+    EXPECT_FLOAT_EQ(SanitizeEditorPhysicsPreferences(physics).fixedTimestep,
+                    1.0f / 240.0f);
+    physics.fixedTimestep = 0.5f;
+    EXPECT_FLOAT_EQ(SanitizeEditorPhysicsPreferences(physics).fixedTimestep,
+                    0.1f);
+    physics.fixedTimestep = 1.0f / 30.0f;
+    EXPECT_FLOAT_EQ(SanitizeEditorPhysicsPreferences(physics).fixedTimestep,
+                    1.0f / 30.0f);
+    physics.maxCatchUpSteps = -3;
+    EXPECT_EQ(SanitizeEditorPhysicsPreferences(physics).maxCatchUpSteps, 0);
+    physics.maxCatchUpSteps = 99;
+    EXPECT_EQ(SanitizeEditorPhysicsPreferences(physics).maxCatchUpSteps, 16);
+    physics.maxCatchUpSteps = 5;
+    EXPECT_EQ(SanitizeEditorPhysicsPreferences(physics).maxCatchUpSteps, 5);
 
     EngineSettings settings;
     EditorPreferencesDraft dirty;
@@ -6328,12 +6420,16 @@ TEST(EditorPreferencesTools, SanitizesPreferencesToRuntimeRanges) {
     dirty.graphics.msaaSamples = 3;
     dirty.audio.masterVolume = 7.0f;
     dirty.physics.gravityScale = std::numeric_limits<float>::quiet_NaN();
+    dirty.physics.fixedTimestep = 0.5f;
+    dirty.physics.maxCatchUpSteps = 99;
     const EditorPreferencesDraft clean =
         ApplyEditorPreferencesDraft(settings, dirty);
     EXPECT_EQ(clean.graphics.windowWidth, 320);
     EXPECT_EQ(clean.graphics.msaaSamples, 2);
     EXPECT_FLOAT_EQ(clean.audio.masterVolume, 1.0f);
     EXPECT_FLOAT_EQ(clean.physics.gravityScale, 1.0f);
+    EXPECT_FLOAT_EQ(clean.physics.fixedTimestep, 0.1f);
+    EXPECT_EQ(clean.physics.maxCatchUpSteps, 16);
     const EngineSettings::Graphics stored = settings.GetGraphics();
     const EngineSettings::Audio storedAudio = settings.GetAudio();
     const EngineSettings::Physics storedPhysics = settings.GetPhysics();
@@ -6341,10 +6437,14 @@ TEST(EditorPreferencesTools, SanitizesPreferencesToRuntimeRanges) {
     EXPECT_EQ(stored.msaaSamples, 2);
     EXPECT_FLOAT_EQ(storedAudio.masterVolume, 1.0f);
     EXPECT_FLOAT_EQ(storedPhysics.gravityScale, 1.0f);
+    EXPECT_FLOAT_EQ(storedPhysics.fixedTimestep, 0.1f);
+    EXPECT_EQ(storedPhysics.maxCatchUpSteps, 16);
 
     const EditorPreferencesDraft fromSettings = LoadEditorPreferencesDraft(settings);
     EXPECT_EQ(fromSettings.graphics.windowWidth, 320);
     EXPECT_FLOAT_EQ(fromSettings.audio.masterVolume, 1.0f);
+    EXPECT_FLOAT_EQ(fromSettings.physics.fixedTimestep, 0.1f);
+    EXPECT_EQ(fromSettings.physics.maxCatchUpSteps, 16);
 }
 
 TEST(MainMenuBar, PreferencesDraftPersistsSanitizedAndFailsClosed) {
@@ -6361,17 +6461,23 @@ TEST(MainMenuBar, PreferencesDraftPersistsSanitizedAndFailsClosed) {
     EngineSettings seed;
     EngineSettings::Graphics seedGraphics = seed.GetGraphics();
     seedGraphics.windowWidth = 50;
+    seedGraphics.drawCallLimit = 999999;
+    seedGraphics.exposure = 99.0f;
     seedGraphics.shadowMapSize = 10;
     seedGraphics.msaaSamples = 3;
     seedGraphics.shadowCascades = 9;
+    seedGraphics.fullscreenMonitor = 99;
     seed.SetGraphics(seedGraphics);
     EngineSettings::Audio seedAudio = seed.GetAudio();
     seedAudio.masterVolume = 5.0f;
     seedAudio.audioChannels = 0;
+    seedAudio.muted = true;
     seed.SetAudio(seedAudio);
     EngineSettings::Physics seedPhysics = seed.GetPhysics();
     seedPhysics.velocityIterations = -4;
     seedPhysics.positionIterations = 999;
+    seedPhysics.fixedTimestep = 0.0f;
+    seedPhysics.maxCatchUpSteps = 99;
     seed.SetPhysics(seedPhysics);
     ASSERT_TRUE(seed.Save(path));
 
@@ -6382,35 +6488,66 @@ TEST(MainMenuBar, PreferencesDraftPersistsSanitizedAndFailsClosed) {
     EXPECT_EQ(applied, 0);
     const EditorPreferencesDraft& pending = bar.GetPendingPreferences();
     EXPECT_EQ(pending.graphics.windowWidth, 320);
+    EXPECT_EQ(pending.graphics.drawCallLimit, 100000);
+    EXPECT_FLOAT_EQ(pending.graphics.exposure, 16.0f);
     EXPECT_EQ(pending.graphics.shadowMapSize, 256);
     EXPECT_EQ(pending.graphics.msaaSamples, 2);
     EXPECT_EQ(pending.graphics.shadowCascades, 4);
+    EXPECT_EQ(pending.graphics.fullscreenMonitor, 15);
     EXPECT_FLOAT_EQ(pending.audio.masterVolume, 1.0f);
     EXPECT_EQ(pending.audio.audioChannels, 32);
+    EXPECT_TRUE(pending.audio.muted);
     EXPECT_EQ(pending.physics.velocityIterations, 1);
-    EXPECT_EQ(pending.physics.positionIterations, 64);
+    EXPECT_EQ(pending.physics.positionIterations, 128);
+    EXPECT_FLOAT_EQ(pending.physics.fixedTimestep, 1.0f / 240.0f);
+    EXPECT_EQ(pending.physics.maxCatchUpSteps, 16);
 
     EditorPreferencesDraft dirty = pending;
     dirty.graphics.windowHeight = 1;
+    dirty.graphics.drawCallLimit = -5;
     dirty.graphics.renderScale = std::numeric_limits<float>::quiet_NaN();
+    dirty.graphics.exposure = std::numeric_limits<float>::quiet_NaN();
+    dirty.graphics.fullscreenMonitor = -5;
+    dirty.audio.muted = false;
     dirty.physics.gravityScale = 99.0f;
+    dirty.physics.fixedTimestep = 0.5f;
+    dirty.physics.maxCatchUpSteps = -9;
     bar.SetPendingPreferences(dirty);
     EXPECT_TRUE(bar.ApplyPendingPreferences(path));
     EXPECT_EQ(applied, 1);
     EXPECT_TRUE(bar.GetPreferencesStatus().empty());
-    EXPECT_EQ(bar.GetPendingPreferences().graphics.windowHeight, 240);
+    EXPECT_EQ(bar.GetPendingPreferences().graphics.windowHeight, 200);
+    EXPECT_EQ(bar.GetPendingPreferences().graphics.drawCallLimit, 0);
     EXPECT_FLOAT_EQ(bar.GetPendingPreferences().graphics.renderScale, 1.0f);
-    EXPECT_FLOAT_EQ(bar.GetPendingPreferences().physics.gravityScale, 5.0f);
+    EXPECT_FLOAT_EQ(bar.GetPendingPreferences().graphics.exposure, 1.0f);
+    EXPECT_EQ(bar.GetPendingPreferences().graphics.fullscreenMonitor, 0);
+    EXPECT_FALSE(bar.GetPendingPreferences().audio.muted);
+    EXPECT_FLOAT_EQ(bar.GetPendingPreferences().physics.gravityScale, 10.0f);
+    EXPECT_FLOAT_EQ(bar.GetPendingPreferences().physics.fixedTimestep, 0.1f);
+    EXPECT_EQ(bar.GetPendingPreferences().physics.maxCatchUpSteps, 0);
 
     EngineSettings persisted;
     ASSERT_TRUE(persisted.Load(path));
-    EXPECT_EQ(persisted.GetGraphics().windowHeight, 240);
+    EXPECT_EQ(persisted.GetGraphics().windowHeight, 200);
+    EXPECT_EQ(persisted.GetGraphics().drawCallLimit, 0);
     EXPECT_FLOAT_EQ(persisted.GetGraphics().renderScale, 1.0f);
-    EXPECT_FLOAT_EQ(persisted.GetPhysics().gravityScale, 5.0f);
+    EXPECT_FLOAT_EQ(persisted.GetGraphics().exposure, 1.0f);
+    EXPECT_EQ(persisted.GetGraphics().fullscreenMonitor, 0);
+    EXPECT_FALSE(persisted.GetAudio().muted);
+    EXPECT_FLOAT_EQ(persisted.GetPhysics().gravityScale, 10.0f);
+    EXPECT_FLOAT_EQ(persisted.GetPhysics().fixedTimestep, 0.1f);
+    EXPECT_EQ(persisted.GetPhysics().maxCatchUpSteps, 0);
 
     // 保存失败：不触发应用回调、保留可见错误状态。
+    // EngineSettings::Save 会自动创建缺失父目录，因此这里用“父路径是普通文件”
+    // 构造真正不可写的目标路径。
+    const std::string blocker = (dir / "not_a_directory").string();
+    {
+        std::ofstream out(blocker, std::ios::binary | std::ios::trunc);
+        out << "x";
+    }
     const std::string unwritable =
-        (dir / "missing_parent" / "engine_settings.json").string();
+        (dir / "not_a_directory" / "engine_settings.json").string();
     EXPECT_FALSE(bar.ApplyPendingPreferences(unwritable));
     EXPECT_EQ(applied, 1);
     EXPECT_FALSE(bar.GetPreferencesStatus().empty());

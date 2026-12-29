@@ -186,6 +186,67 @@ TEST(T1C_PhysicsRuntime, StopAndRestartRebuildsRuntimeState) {
     EXPECT_EQ(runtime.GetBodyCount(), 0u);
 }
 
+TEST(T1C_PhysicsRuntime, StepSubstepsAdvancesExactlyRequestedFixedSteps) {
+    auto run = [](int substeps) {
+        Scene scene;
+        auto ground = AddObject(scene, "Ground", 0.0f, 0.0f);
+        AddBoxCollider(*ground, 5.0f, 0.5f);
+        auto body = AddObject(scene, "Body", 0.0f, 3.0f);
+        AddBoxCollider(*body, 0.5f, 0.5f);
+        AddRigidBody(*body, RigidBodyMotionType::Dynamic);
+        PhysicsRuntime2D runtime;
+        EXPECT_TRUE(runtime.Start(scene));
+        std::string error;
+        EXPECT_TRUE(runtime.StepSubsteps(substeps, &error)) << error;
+        return body->GetTransform().GetPosition().y;
+    };
+
+    // 6 explicit substeps at 1/60 s must match 6 accumulator-driven frames.
+    const float explicitSteps = run(6);
+
+    Scene scene;
+    auto body = AddObject(scene, "Body", 0.0f, 3.0f);
+    AddBoxCollider(*body, 0.5f, 0.5f);
+    AddRigidBody(*body, RigidBodyMotionType::Dynamic);
+    PhysicsRuntime2D runtime;
+    ASSERT_TRUE(runtime.Start(scene));
+    std::string error;
+    for (int i = 0; i < 6; ++i) ASSERT_TRUE(runtime.Step(1.0f / 60.0f, &error));
+    EXPECT_NEAR(explicitSteps, body->GetTransform().GetPosition().y, 1e-4f)
+        << "StepSubsteps(n) must equal n accumulator frames";
+
+    // Zero substeps is a no-op; negative counts fail cleanly.
+    const float before = body->GetTransform().GetPosition().y;
+    ASSERT_TRUE(runtime.StepSubsteps(0, &error)) << error;
+    EXPECT_NEAR(before, body->GetTransform().GetPosition().y, 1e-6f);
+    EXPECT_FALSE(runtime.StepSubsteps(-1, &error));
+    EXPECT_FALSE(error.empty());
+}
+
+TEST(T1C_PhysicsRuntime, StepSubstepsClampsToMaxSubSteps) {
+    Scene scene;
+    auto body = AddObject(scene, "Body", 0.0f, 3.0f);
+    AddBoxCollider(*body, 0.5f, 0.5f);
+    AddRigidBody(*body, RigidBodyMotionType::Dynamic);
+
+    PhysicsRuntime2D runtime;
+    ASSERT_TRUE(runtime.Start(scene));
+    std::string error;
+    // 100 requested substeps must clamp to kMaxSubSteps.
+    ASSERT_TRUE(runtime.StepSubsteps(100, &error)) << error;
+    const float clampedY = body->GetTransform().GetPosition().y;
+
+    PhysicsRuntime2D reference;
+    Scene refScene;
+    auto refBody = AddObject(refScene, "Body", 0.0f, 3.0f);
+    AddBoxCollider(*refBody, 0.5f, 0.5f);
+    AddRigidBody(*refBody, RigidBodyMotionType::Dynamic);
+    ASSERT_TRUE(reference.Start(refScene));
+    ASSERT_TRUE(reference.StepSubsteps(PhysicsRuntime2D::kMaxSubSteps, &error))
+        << error;
+    EXPECT_NEAR(clampedY, refBody->GetTransform().GetPosition().y, 1e-6f);
+}
+
 TEST(T1C_PhysicsRuntime, FixedStepIsIndependentOfFrameDelta) {
     auto run = [](float frameDt, int frames) {
         Scene scene;
@@ -298,6 +359,36 @@ TEST(T1C_PhysicsRuntime, StartAppliesGravityScaleFromConfig) {
     ASSERT_TRUE(runtime.Start(scene, &error, config)) << error;
     ASSERT_TRUE(runtime.GetGravity(gravity));
     EXPECT_NEAR(gravity.y, -9.81f, 1e-4f);
+    runtime.Stop();
+}
+
+TEST(T1C_PhysicsRuntime, FixedTimestepConfigIsAppliedAndClamped) {
+    Scene scene;
+    PhysicsRuntime2D::Config config;
+    config.fixedTimestep = 1.0f / 30.0f;
+
+    PhysicsRuntime2D runtime;
+    std::string error;
+    ASSERT_TRUE(runtime.Start(scene, &error, config)) << error;
+    EXPECT_NEAR(runtime.GetFixedTimestep(), 1.0f / 30.0f, 1e-6f);
+    runtime.Stop();
+
+    // Non-finite falls back to the documented default.
+    config.fixedTimestep = std::numeric_limits<float>::quiet_NaN();
+    ASSERT_TRUE(runtime.Start(scene, &error, config)) << error;
+    EXPECT_NEAR(runtime.GetFixedTimestep(), PhysicsRuntime2D::kFixedDt,
+                1e-6f);
+    runtime.Stop();
+
+    // Sub-millisecond steps clamp up, oversized steps clamp down.
+    config.fixedTimestep = 0.0f;
+    ASSERT_TRUE(runtime.Start(scene, &error, config)) << error;
+    EXPECT_NEAR(runtime.GetFixedTimestep(), 1.0f / 240.0f, 1e-6f);
+    runtime.Stop();
+
+    config.fixedTimestep = 0.5f;
+    ASSERT_TRUE(runtime.Start(scene, &error, config)) << error;
+    EXPECT_NEAR(runtime.GetFixedTimestep(), 0.1f, 1e-6f);
     runtime.Stop();
 }
 

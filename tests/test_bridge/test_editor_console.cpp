@@ -60,6 +60,31 @@ TEST(EditorConsole, SessionShadowsStubsAndUnregistersAfter) {
     EXPECT_NE(out.find("NYI: serialization"), std::string::npos) << out;
 }
 
+TEST(EditorConsole, PlayStopShadowLifecycle) {
+    std::string out;
+    ASSERT_TRUE(Execute("play", out));
+    EXPECT_NE(out.find("Click the Play button"), std::string::npos) << out;
+    ASSERT_TRUE(Execute("stop", out));
+    EXPECT_NE(out.find("returned to Editor"), std::string::npos) << out;
+
+    {
+        editor_bridge::EditorSession session;
+        // Session live without a project: play fails cleanly instead of
+        // printing the builtin instruction text.
+        ASSERT_TRUE(Execute("play", out));
+        EXPECT_NE(out.find("Play failed"), std::string::npos) << out;
+        EXPECT_FALSE(session.IsPlaying());
+
+        ASSERT_TRUE(Execute("stop", out));
+        EXPECT_NE(out.find("Not playing"), std::string::npos) << out;
+    }
+    // Session destroyed: builtin stubs restored by Unregister.
+    ASSERT_TRUE(Execute("play", out));
+    EXPECT_NE(out.find("Click the Play button"), std::string::npos) << out;
+    ASSERT_TRUE(Execute("stop", out));
+    EXPECT_NE(out.find("returned to Editor"), std::string::npos) << out;
+}
+
 TEST(EditorConsole, PhysGravityShadowLifecycle) {
     // No session: the EngineCore stub must not fabricate a value.
     std::string out;

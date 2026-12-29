@@ -45,14 +45,16 @@ TEST(WindowVSync, ToggleAppliesAndRestoresCurrentContext) {
 
     {
         GlfwWindow window(win, nullptr);
-        EXPECT_FALSE(window.IsVSyncEnabled());
-        glfwMakeContextCurrent(other);
-        window.SetVSync(true);
+        // GLFW initializes every new context with swap interval 1 (vsync on);
+        // reporting false here would also make SetVSync(false) a no-op.
         EXPECT_TRUE(window.IsVSyncEnabled());
-        // Caller's current context must be untouched by the toggle.
-        EXPECT_EQ(glfwGetCurrentContext(), other);
+        glfwMakeContextCurrent(other);
         window.SetVSync(false);
         EXPECT_FALSE(window.IsVSyncEnabled());
+        // Caller's current context must be untouched by the toggle.
+        EXPECT_EQ(glfwGetCurrentContext(), other);
+        window.SetVSync(true);
+        EXPECT_TRUE(window.IsVSyncEnabled());
         EXPECT_EQ(glfwGetCurrentContext(), other);
         glfwMakeContextCurrent(nullptr);
     } // GlfwWindow dtor destroys the native window

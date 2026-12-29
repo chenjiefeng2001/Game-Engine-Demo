@@ -323,6 +323,10 @@ public sealed class AssetSafetyTests
             ("sprites/hero.png", AssetKind.Image, true),
             ("meshes/box.obj", AssetKind.Mesh, true),
             ("scripts/move.lua", AssetKind.Script, true),
+            ("scripts/move.cs", AssetKind.Code, false),
+            ("scripts/move.py", AssetKind.Code, false),
+            ("scripts/move.js", AssetKind.Code, false),
+            ("scripts/module.wasm", AssetKind.Wasm, true),
             ("materials/skin.mat", AssetKind.Material, true),
             ("scenes/arena.scene", AssetKind.Scene, false),
             ("prefabs/hero.prefab", AssetKind.Prefab, false),
@@ -336,6 +340,60 @@ public sealed class AssetSafetyTests
             Assert.AreEqual(kind, AssetCatalog.Classify(path), path);
             Assert.AreEqual(expected, workspace.CanAssignAsset(path), path);
         }
+    }
+
+    [TestMethod]
+    public void Lua_and_wasm_are_executable_script_assets_and_code_is_not()
+    {
+        File.WriteAllText(Path.Combine(_root, "scripts_move.lua"), "-- lua\n");
+        File.WriteAllText(Path.Combine(_root, "scripts_move.cs"), "class C {}\n");
+        File.WriteAllText(Path.Combine(_root, "scripts_move.py"), "print(1)\n");
+        File.WriteAllText(Path.Combine(_root, "scripts_move.js"), "console.log(1)\n");
+        File.WriteAllBytes(Path.Combine(_root, "scripts_move.wasm"),
+            [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"));
+        workspace.AssetCatalog = catalog;
+
+        Assert.AreEqual(AssetKind.Script, AssetCatalog.Classify("scripts/move.lua"));
+        Assert.AreEqual(AssetKind.Code, AssetCatalog.Classify("scripts/move.cs"));
+        Assert.AreEqual(AssetKind.Code, AssetCatalog.Classify("scripts/move.py"));
+        Assert.AreEqual(AssetKind.Code, AssetCatalog.Classify("scripts/move.js"));
+        Assert.AreEqual(AssetKind.Wasm, AssetCatalog.Classify("scripts/move.wasm"));
+        Assert.IsTrue(AssetReferenceValidator.TryNormalize(
+            "script.asset", "scripts/move.lua", out _, out _));
+        Assert.IsFalse(AssetReferenceValidator.TryNormalize(
+            "script.asset", "scripts/move.cs", out _, out var error));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(error));
+        Assert.IsTrue(AssetReferenceValidator.TryNormalize(
+            "script.asset", "scripts/move.wasm", out _, out var wasmError));
+        Assert.IsTrue(string.IsNullOrWhiteSpace(wasmError));
+        Assert.IsTrue(AssetReferenceValidator.TryValidate(
+            "script.asset", "scripts/move.wasm", catalog, out _, out var wasmValidateError));
+        Assert.IsTrue(string.IsNullOrWhiteSpace(wasmValidateError));
+        Assert.IsFalse(workspace.CanAssignAsset("scripts/move.cs"));
+        Assert.IsFalse(workspace.CanCreateEntityFromAsset("scripts/move.cs"));
+        Assert.IsTrue(workspace.CanAssignAsset("scripts/move.wasm"));
+        Assert.IsTrue(workspace.CanCreateEntityFromAsset("scripts/move.wasm"));
+        Assert.IsTrue(workspace.CanAssignAsset("scripts/move.lua"));
+        var wasmAssignment = workspace.AssignAsset(
+            workspace.Document.Root.Id, "scripts/move.wasm");
+        Assert.IsTrue(wasmAssignment.Success, wasmAssignment.Message);
+        Assert.IsTrue(workspace.Document.Root.Children[^1].HasComponent(
+            Nova.Editor.Services.Model.SceneComponentTypes.Script));
+        Assert.AreEqual("scripts/move.wasm",
+            workspace.Document.Root.Children[^1].GetProperty("script.asset"));
+        workspace.History.Undo();
+        Directory.CreateDirectory(Path.Combine(_root, "modules"));
+        var moved = workspace.MoveAsset(catalog, "scripts_move.wasm",
+            "scripts/modules/move.wasm");
+        Assert.IsTrue(moved.Success, moved.Message);
+        Assert.IsTrue(File.Exists(Path.Combine(_root, "scripts", "modules",
+            "move.wasm")));
+        Assert.AreEqual(AssetKind.Wasm,
+            catalog.FindByRelativePath("scripts/modules/move.wasm")!.Kind);
     }
 
     [TestMethod]
@@ -369,6 +427,33 @@ public sealed class AssetSafetyTests
         workspace.History.Undo();
         workspace.History.Undo();
         Assert.AreEqual(before, root.Children.Count);
+    }
+
+    [TestMethod]
+    public void Wasm_asset_creates_a_script_entity_through_workspace_routing()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "scripts"));
+        File.WriteAllBytes(Path.Combine(_root, "scripts", "agent.wasm"),
+            [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"));
+        workspace.AssetCatalog = catalog;
+        var before = workspace.Document.Root.Children.Count;
+
+        var result = workspace.AddEntityFromAsset(
+            "scripts/agent.wasm", workspace.Document.Root.Id);
+
+        Assert.IsTrue(result.Success, result.Message);
+        Assert.AreEqual(before + 1, workspace.Document.Root.Children.Count);
+        var created = workspace.Document.Root.Children[^1];
+        Assert.IsTrue(created.HasComponent(
+            Nova.Editor.Services.Model.SceneComponentTypes.Script));
+        Assert.IsFalse(created.HasComponent(
+            Nova.Editor.Services.Model.SceneComponentTypes.Sprite));
+        Assert.AreEqual("scripts/agent.wasm",
+            created.GetProperty("script.asset"));
     }
 
     [TestMethod]

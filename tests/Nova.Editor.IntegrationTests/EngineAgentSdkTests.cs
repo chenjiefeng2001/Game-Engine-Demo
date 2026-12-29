@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Nova.Editor.Services;
@@ -1141,5 +1142,77 @@ public sealed class EngineAgentSdkTests
         Assert.IsTrue(client.IsPreempted);
         sink.PreemptionCleared("agent:sink");
         Assert.IsFalse(client.IsPreempted);
+    }
+
+    [TestMethod]
+    public async Task Actor_serializes_concurrent_requests_and_disposes_cleanly()
+    {
+        var actor = EngineAgentActor.Start(new EngineAgentOptions
+        {
+            ActorTag = "agent:actor-test",
+            PermissionMask = EngineAgentPermissions.ReadOnly |
+                             EngineAgentPermissions.SceneAuthoring,
+        });
+        try
+        {
+            var threads = new ConcurrentBag<int>();
+            var tasks = Enumerable.Range(0, 32).Select(index =>
+                Task.Run(async () =>
+                {
+                    var handle = await actor.InvokeAsync(client =>
+                    {
+                        threads.Add(Environment.CurrentManagedThreadId);
+                        return client.CreateEntity("Actor" + index);
+                    });
+                    Assert.IsTrue(handle.IsValid);
+                    return handle;
+                })).ToArray();
+            await Task.WhenAll(tasks);
+            Assert.AreEqual(1, threads.Distinct().Count(),
+                "all mailbox work must run on the single actor thread");
+            Assert.AreEqual(32, await actor.InvokeAsync(c => c.EntityCount));
+            Assert.AreEqual(0, actor.PendingCount);
+
+            var asyncCreated = await actor.InvokeAsync(async (client, _) =>
+            {
+                await Task.Yield();
+                return client.CreateEntity("AsyncActor");
+            });
+            Assert.IsTrue(asyncCreated.IsValid);
+            Assert.AreEqual(33, await actor.InvokeAsync(c => c.EntityCount));
+
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() =>
+                actor.InvokeAsync<int>(
+                    (Func<EngineAgentClient, int>)(_ =>
+                        throw new InvalidOperationException("actor boom"))));
+            Assert.AreEqual(33, await actor.InvokeAsync(c => c.EntityCount),
+                "a failed request must not poison the actor loop");
+
+            using var canceled = new CancellationTokenSource();
+            canceled.Cancel();
+            await Assert.ThrowsExceptionAsync<TaskCanceledException>(() =>
+                actor.InvokeAsync<int>(_ => 42, canceled.Token));
+            Assert.AreEqual(33, await actor.InvokeAsync(c => c.EntityCount));
+
+            await actor.DisposeAsync();
+            Assert.IsTrue(actor.IsDisposed);
+            Assert.IsTrue(actor.Completion.IsCompletedSuccessfully);
+            await Assert.ThrowsExceptionAsync<ObjectDisposedException>(() =>
+                actor.InvokeAsync(c => 1));
+        }
+        finally
+        {
+            await actor.DisposeAsync();
+        }
+    }
+
+    [TestMethod]
+    public void Actor_start_failure_surfaces_creation_error()
+    {
+        Assert.ThrowsException<EngineAgentException>(() =>
+            EngineAgentActor.Start(new EngineAgentOptions
+            {
+                MaxEntitiesPerTransaction = 0,
+            }));
     }
 }

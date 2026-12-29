@@ -20,6 +20,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <string>
@@ -552,6 +554,36 @@ TEST_F(P4B3DProof, ProductionParticlesCollideWithSceneDepth) {
     EXPECT_NEAR(data[1].position[0], freePos.x, 1e-4f);
     EXPECT_NEAR(data[1].position[1], freePos.y, 1e-4f);
     EXPECT_NEAR(data[1].position[2], freePos.z, 1e-4f);
+}
+
+TEST_F(P4B3DProof, RenderScaleAppliesWithMsaaOffOnRenderGraph) {
+    const auto path = std::filesystem::temp_directory_path() /
+                      "nova_pick_render_scale_msaa_off.json";
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove(path, ec);
+        }
+    } cleanup{path};
+    {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << R"({"Graphics":{"renderScale":0.5,"msaaSamples":0,
+            "enablePostFX":false}})";
+    }
+    host_.App().LoadEngineSettingsFile(path.string());
+    host_.App().SetProductionUseRenderGraph(true);
+    ASSERT_TRUE(host_.BuildMeshScene());
+    ASSERT_TRUE(host_.Render3DFrame());
+    EXPECT_TRUE(host_.App().LastProductionUsedRenderGraph());
+    const auto center = ReadColorPixelAt(host_.Factory(), host_.Fbo(),
+                                         kWidth / 2, kHeight / 2);
+    EXPECT_GT(center[0], 80)
+        << "render scale must resolve the offscreen target even with MSAA off";
+    EXPECT_GT(center[1], 40);
+    EXPECT_GT(center[2], 15);
 }
 
 TEST_F(P4BC53DepthXRay, XRayPrimitiveVisible) {

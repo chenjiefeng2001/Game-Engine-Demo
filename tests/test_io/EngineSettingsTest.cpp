@@ -1,7 +1,7 @@
 // P1: IO/Config 子系统测试 —— EngineSettings
 //
 // EngineSettings（82 行头 + 117 行实现）此前零测试。它是 Config 之上的
-// 薄封装：三个子结构（Graphics / Audio / Physics）共 15 个字段，
+// 薄封装：三个子结构（Graphics / Audio / Physics）共 16 个字段，
 // 每个字段对应 BuildDefaults() 里的一条注册默认值。
 //
 // 断言集中在"封装层自身"的语义，而不是重复 Config 的测试：
@@ -87,12 +87,15 @@ TEST(EngineSettingsTest, FreshInstance_Graphics_ReportsDocumentedDefaults)
     EXPECT_FALSE(g.fullscreen);
     EXPECT_TRUE(g.vsync);
     EXPECT_EQ(g.targetFPS, 60);
+    EXPECT_EQ(g.drawCallLimit, 0);
     EXPECT_FLOAT_EQ(g.renderScale, 1.0f);
+    EXPECT_FLOAT_EQ(g.exposure, 1.0f);
     EXPECT_TRUE(g.enablePostFX);
     EXPECT_EQ(g.shadowMapSize, 2048);
     EXPECT_EQ(g.msaaSamples, 4);
     EXPECT_EQ(g.shadowCascades, 4);
     EXPECT_FLOAT_EQ(g.shadowDistance, 100.0f);
+    EXPECT_EQ(g.fullscreenMonitor, 0);
 }
 
 TEST(EngineSettingsTest, FreshInstance_Audio_ReportsDocumentedDefaults)
@@ -103,6 +106,7 @@ TEST(EngineSettingsTest, FreshInstance_Audio_ReportsDocumentedDefaults)
     EXPECT_FLOAT_EQ(a.musicVolume, 0.8f);
     EXPECT_FLOAT_EQ(a.sfxVolume, 1.0f);
     EXPECT_EQ(a.audioChannels, 32);
+    EXPECT_FALSE(a.muted);
 }
 
 TEST(EngineSettingsTest, FreshInstance_Physics_ReportsDocumentedDefaults)
@@ -112,6 +116,8 @@ TEST(EngineSettingsTest, FreshInstance_Physics_ReportsDocumentedDefaults)
     EXPECT_EQ(p.velocityIterations, 8);
     EXPECT_EQ(p.positionIterations, 3);
     EXPECT_FLOAT_EQ(p.gravityScale, 1.0f);
+    EXPECT_FLOAT_EQ(p.fixedTimestep, 1.0f / 60.0f);
+    EXPECT_EQ(p.maxCatchUpSteps, 0) << "0 means derive from fixed timestep";
 }
 
 TEST(EngineSettingsTest, FreshInstance_RepeatedGets_AreStableAndSideEffectFree)
@@ -139,12 +145,15 @@ TEST(EngineSettingsTest, SetGraphics_ThenGet_ReflectsEveryField)
     g.fullscreen    = true;
     g.vsync         = false;
     g.targetFPS     = 144;
+    g.drawCallLimit = 250;
     g.renderScale   = 1.5f;
+    g.exposure      = 2.5f;
     g.enablePostFX  = true;
     g.shadowMapSize = 2048;
     g.msaaSamples   = 8;
     g.shadowCascades = 2;
     g.shadowDistance = 60.0f;
+    g.fullscreenMonitor = 2;
     s.SetGraphics(g);
 
     const auto r = s.GetGraphics();
@@ -153,12 +162,15 @@ TEST(EngineSettingsTest, SetGraphics_ThenGet_ReflectsEveryField)
     EXPECT_TRUE(r.fullscreen);
     EXPECT_FALSE(r.vsync);
     EXPECT_EQ(r.targetFPS, 144);
+    EXPECT_EQ(r.drawCallLimit, 250);
     EXPECT_FLOAT_EQ(r.renderScale, 1.5f);
+    EXPECT_FLOAT_EQ(r.exposure, 2.5f);
     EXPECT_TRUE(r.enablePostFX);
     EXPECT_EQ(r.shadowMapSize, 2048);
     EXPECT_EQ(r.msaaSamples, 8);
     EXPECT_EQ(r.shadowCascades, 2);
     EXPECT_FLOAT_EQ(r.shadowDistance, 60.0f);
+    EXPECT_EQ(r.fullscreenMonitor, 2);
 }
 
 TEST(EngineSettingsTest, SetAudio_ThenGet_ReflectsEveryField)
@@ -169,6 +181,7 @@ TEST(EngineSettingsTest, SetAudio_ThenGet_ReflectsEveryField)
     a.musicVolume   = 0.5f;
     a.sfxVolume     = 0.75f;
     a.audioChannels = 64;
+    a.muted         = true;
     s.SetAudio(a);
 
     const auto r = s.GetAudio();
@@ -176,6 +189,7 @@ TEST(EngineSettingsTest, SetAudio_ThenGet_ReflectsEveryField)
     EXPECT_FLOAT_EQ(r.musicVolume, 0.5f);
     EXPECT_FLOAT_EQ(r.sfxVolume, 0.75f);
     EXPECT_EQ(r.audioChannels, 64);
+    EXPECT_TRUE(r.muted);
 }
 
 TEST(EngineSettingsTest, SetPhysics_ThenGet_ReflectsEveryField)
@@ -185,12 +199,16 @@ TEST(EngineSettingsTest, SetPhysics_ThenGet_ReflectsEveryField)
     p.velocityIterations = 16;
     p.positionIterations = 7;
     p.gravityScale       = 2.5f;
+    p.fixedTimestep      = 1.0f / 120.0f;
+    p.maxCatchUpSteps    = 6;
     s.SetPhysics(p);
 
     const auto r = s.GetPhysics();
     EXPECT_EQ(r.velocityIterations, 16);
     EXPECT_EQ(r.positionIterations, 7);
     EXPECT_FLOAT_EQ(r.gravityScale, 2.5f);
+    EXPECT_FLOAT_EQ(r.fixedTimestep, 1.0f / 120.0f);
+    EXPECT_EQ(r.maxCatchUpSteps, 6);
 }
 
 TEST(EngineSettingsTest, SetGet_ExtremeValues_AreStoredVerbatim_NoValidationOrClamping)
@@ -243,21 +261,27 @@ TEST(EngineSettingsTest, SaveLoad_AllSections_RoundTripThroughFile)
     g.fullscreen    = true;
     g.vsync         = false;
     g.targetFPS     = 75;
+    g.drawCallLimit = 500;
     g.renderScale   = 0.75f;
+    g.exposure      = 2.25f;
     g.enablePostFX  = true;
     g.shadowMapSize = 4096;
     g.msaaSamples   = 0;
     g.shadowCascades = 3;
     g.shadowDistance = 250.0f;
+    g.fullscreenMonitor = 2;
     EngineSettings::Audio a;
     a.masterVolume  = 0.35f;
     a.musicVolume   = 0.45f;
     a.sfxVolume     = 0.55f;
     a.audioChannels = 16;
+    a.muted         = true;
     EngineSettings::Physics p;
     p.velocityIterations = 12;
     p.positionIterations = 5;
     p.gravityScale       = 1.5f;
+    p.fixedTimestep      = 1.0f / 30.0f;
+    p.maxCatchUpSteps    = 3;
     src.SetGraphics(g);
     src.SetAudio(a);
     src.SetPhysics(p);
@@ -271,21 +295,27 @@ TEST(EngineSettingsTest, SaveLoad_AllSections_RoundTripThroughFile)
     EXPECT_TRUE(rg.fullscreen);
     EXPECT_FALSE(rg.vsync);
     EXPECT_EQ(rg.targetFPS, 75);
+    EXPECT_EQ(rg.drawCallLimit, 500);
     EXPECT_FLOAT_EQ(rg.renderScale, 0.75f);
+    EXPECT_FLOAT_EQ(rg.exposure, 2.25f);
     EXPECT_TRUE(rg.enablePostFX);
     EXPECT_EQ(rg.shadowMapSize, 4096);
     EXPECT_EQ(rg.msaaSamples, 0);
     EXPECT_EQ(rg.shadowCascades, 3);
     EXPECT_FLOAT_EQ(rg.shadowDistance, 250.0f);
+    EXPECT_EQ(rg.fullscreenMonitor, 2);
     const auto ra = dst.GetAudio();
     EXPECT_FLOAT_EQ(ra.masterVolume, 0.35f);
     EXPECT_FLOAT_EQ(ra.musicVolume, 0.45f);
     EXPECT_FLOAT_EQ(ra.sfxVolume, 0.55f);
     EXPECT_EQ(ra.audioChannels, 16);
+    EXPECT_TRUE(ra.muted);
     const auto rp = dst.GetPhysics();
     EXPECT_EQ(rp.velocityIterations, 12);
     EXPECT_EQ(rp.positionIterations, 5);
     EXPECT_FLOAT_EQ(rp.gravityScale, 1.5f);
+    EXPECT_FLOAT_EQ(rp.fixedTimestep, 1.0f / 30.0f);
+    EXPECT_EQ(rp.maxCatchUpSteps, 3);
 }
 
 TEST(EngineSettingsTest, Save_SerializesOnlyActiveData_NotRegisteredDefaults)
@@ -355,17 +385,22 @@ TEST(EngineSettingsTest, Load_JsonArrayNotObject_ReturnsTrue_FallsBackToDefaults
 TEST(EngineSettingsTest, Load_UnwritablePath_StillReturnsTrue)
 {
     EngineSettings s;
-    // 目标目录不存在 → Config::Save 失败，但返回值被忽略
-    const std::string bad =
-        (std::filesystem::temp_directory_path() / "engine_enginesettings_tests" /
-         "no_such_dir_xyz" / "settings.json").string();
+    // EngineSettings::Save 会创建缺失父目录，因此用“父路径是普通文件”构造
+    // 真正不可写的目标路径；Save 失败被忽略但 Load 仍返回 true。
+    const auto root =
+        std::filesystem::temp_directory_path() / "engine_enginesettings_tests";
     std::error_code ec;
-    std::filesystem::remove_all(std::filesystem::temp_directory_path() /
-                                    "engine_enginesettings_tests" / "no_such_dir_xyz",
-                                ec);
+    std::filesystem::create_directories(root, ec);
+    const auto blocker = root / "not_a_directory_file";
+    {
+        std::ofstream out(blocker, std::ios::binary | std::ios::trunc);
+        out << "x";
+    }
+    const std::string bad = (blocker / "settings.json").string();
     EXPECT_TRUE(s.Load(bad));
     // 即便落盘失败，内存状态仍应可用
     EXPECT_EQ(s.GetGraphics().windowWidth, 1280);
+    std::filesystem::remove(blocker, ec);
 }
 
 TEST(EngineSettingsTest, Load_PartialFile_MissingKeysFallBackToDocumentedDefaults)

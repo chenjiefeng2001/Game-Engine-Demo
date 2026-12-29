@@ -386,6 +386,69 @@ TEST(PhysicsRuntime3DGate, StartAppliesGravityScaleFromConfig) {
     runtime.Stop();
 }
 
+TEST(PhysicsRuntime3DGate, FixedTimestepConfigIsAppliedAndClamped) {
+    Scene scene;
+    PhysicsRuntime3D::Config config;
+    config.fixedTimestep = 1.0f / 30.0f;
+
+    PhysicsRuntime3D runtime;
+    std::string error;
+    ASSERT_TRUE(runtime.Start(scene, &error, config)) << error;
+    EXPECT_NEAR(runtime.GetFixedTimestep(), 1.0f / 30.0f, 1e-6f);
+    runtime.Stop();
+
+    config.fixedTimestep = std::numeric_limits<float>::quiet_NaN();
+    ASSERT_TRUE(runtime.Start(scene, &error, config)) << error;
+    EXPECT_NEAR(runtime.GetFixedTimestep(), PhysicsRuntime3D::kFixedDt,
+                1e-6f);
+    runtime.Stop();
+
+    config.fixedTimestep = 0.0f;
+    ASSERT_TRUE(runtime.Start(scene, &error, config)) << error;
+    EXPECT_NEAR(runtime.GetFixedTimestep(), 1.0f / 240.0f, 1e-6f);
+    runtime.Stop();
+
+    config.fixedTimestep = 0.5f;
+    ASSERT_TRUE(runtime.Start(scene, &error, config)) << error;
+    EXPECT_NEAR(runtime.GetFixedTimestep(), 0.1f, 1e-6f);
+    runtime.Stop();
+}
+
+TEST(PhysicsRuntime3DGate, StepSubstepsAdvancesExactlyRequestedFixedSteps) {
+    auto run = [](int substeps) {
+        Scene scene;
+        auto ground = AddObject(scene, "Ground", 0.0f, 0.0f, 0.0f);
+        AddBox3D(*ground, 5.0f, 0.5f, 5.0f);
+        auto body = AddObject(scene, "Body", 0.0f, 3.0f, 0.0f);
+        AddSphere3D(*body, 0.5f);
+        AddRigidBody(*body, RigidBodyMotionType::Dynamic);
+        PhysicsRuntime3D runtime;
+        EXPECT_TRUE(runtime.Start(scene));
+        std::string error;
+        EXPECT_TRUE(runtime.StepSubsteps(substeps, &error)) << error;
+        return body->GetTransform().GetPosition().y;
+    };
+
+    const float explicitSteps = run(6);
+
+    Scene scene;
+    auto body = AddObject(scene, "Body", 0.0f, 3.0f, 0.0f);
+    AddSphere3D(*body, 0.5f);
+    AddRigidBody(*body, RigidBodyMotionType::Dynamic);
+    PhysicsRuntime3D runtime;
+    ASSERT_TRUE(runtime.Start(scene));
+    std::string error;
+    for (int i = 0; i < 6; ++i) ASSERT_TRUE(runtime.Step(1.0f / 60.0f, &error));
+    EXPECT_NEAR(explicitSteps, body->GetTransform().GetPosition().y, 1e-4f)
+        << "StepSubsteps(n) must equal n accumulator frames";
+
+    const float before = body->GetTransform().GetPosition().y;
+    ASSERT_TRUE(runtime.StepSubsteps(0, &error)) << error;
+    EXPECT_NEAR(before, body->GetTransform().GetPosition().y, 1e-6f);
+    EXPECT_FALSE(runtime.StepSubsteps(-1, &error));
+    EXPECT_FALSE(error.empty());
+}
+
 TEST(PhysicsRuntime3DGate, WorldInitAppliesSolverSteps) {
     PhysicsWorldConfig3D config;
     config.velocitySteps = 4;

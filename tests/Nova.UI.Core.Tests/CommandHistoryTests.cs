@@ -143,6 +143,57 @@ public sealed class CommandHistoryTests
         Assert.IsFalse(history.CanRedo);
     }
 
+    [TestMethod]
+    public void Throwing_undo_predicate_is_pruned_without_blocking_earlier_undo()
+    {
+        var value = new[] { 0 };
+        var history = new CommandHistory();
+        history.Execute(new CounterCommand(value, 2));
+        history.Execute(new ContextCommand(value, default, 0)
+        {
+            ThrowOnCanUndo = true,
+        });
+
+        Assert.IsTrue(history.CanUndo);
+        history.Undo();
+
+        Assert.AreEqual(0, value[0]);
+        Assert.AreEqual(0, history.UndoCount);
+        Assert.AreEqual(1, history.RedoCount);
+    }
+
+    [TestMethod]
+    public void Throwing_redo_predicate_is_pruned_without_escaping()
+    {
+        var value = new[] { 0 };
+        var history = new CommandHistory();
+        var command = new ContextCommand(value, default, 3);
+        history.Execute(command);
+        history.Undo();
+        command.ThrowOnCanExecute = true;
+
+        Assert.IsFalse(history.CanRedo);
+        history.Redo();
+
+        Assert.AreEqual(0, value[0]);
+        Assert.AreEqual(0, history.RedoCount);
+        Assert.IsFalse(history.CanRedo);
+    }
+
+    [TestMethod]
+    public void Throwing_authoring_gate_fails_closed()
+    {
+        var history = new CommandHistory(
+            authoringGate: () => throw new InvalidOperationException("gate down"));
+
+        Assert.IsFalse(history.CanUndo);
+        Assert.IsFalse(history.CanRedo);
+        Assert.ThrowsException<InvalidOperationException>(
+            () => history.Execute(new CounterCommand(new[] { 0 }, 1)));
+        Assert.ThrowsException<InvalidOperationException>(() => history.Undo());
+        Assert.ThrowsException<InvalidOperationException>(() => history.Redo());
+    }
+
     private sealed class ContextCommand : IUndoableCommand
     {
         private readonly int[] _value;
@@ -159,8 +210,14 @@ public sealed class CommandHistoryTests
         public string Label => "Context";
         public Guid ContextId { get; }
         public bool AllowUndo { get; set; } = true;
-        public bool CanExecute() => true;
-        public bool CanUndo() => AllowUndo;
+        public bool ThrowOnCanExecute { get; set; }
+        public bool ThrowOnCanUndo { get; set; }
+        public bool CanExecute() => ThrowOnCanExecute
+            ? throw new InvalidOperationException("predicate failed")
+            : true;
+        public bool CanUndo() => ThrowOnCanUndo
+            ? throw new InvalidOperationException("predicate failed")
+            : AllowUndo;
         public void Execute() => _value[0] += _delta;
         public void Undo() => _value[0] -= _delta;
     }

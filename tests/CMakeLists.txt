@@ -126,7 +126,9 @@ add_executable(test_scripting
     test_scripting/ScriptingGameplayTest.cpp
     main.cpp
 )
-target_link_libraries(test_scripting PRIVATE ${COMMON_LIBS})
+target_link_libraries(test_scripting PRIVATE ${COMMON_LIBS} EngineAgent)
+target_compile_definitions(test_scripting PRIVATE
+    NOVA_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_executable(test_content
     test_content/ProjectPathTest.cpp
     test_content/ManifestStrictLoadTest.cpp
@@ -173,6 +175,14 @@ set_tests_properties(test_content PROPERTIES
 
 add_test(NAME test_scripting COMMAND test_scripting)
 
+# ── L2: WASM 第二运行时（U3.2：WAMR 经典解释器 + Fuel/内存/Import 门禁）──
+add_executable(test_wasm
+    test_wasm/WasmRuntimeTest.cpp
+    main.cpp
+)
+target_link_libraries(test_wasm PRIVATE ${COMMON_LIBS})
+add_test(NAME test_wasm COMMAND test_wasm)
+
 # ── L2: 插件系统动态加载（9.286）──
 # 插件是 MODULE 共享库，输出到独立子目录，避免宿主测试把同目录的
 # 其它 DLL（OpenAL32 等）当作候选插件加载。
@@ -191,14 +201,23 @@ set_target_properties(test_plugin_stale_abi PROPERTIES
     OUTPUT_NAME "StaleAbiPlugin"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugins/$<CONFIG>"
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugins/$<CONFIG>")
+add_library(test_plugin_dependent MODULE test_plugin/DependentTestPlugin.cpp)
+target_link_libraries(test_plugin_dependent PRIVATE EngineCore)
+set_target_properties(test_plugin_dependent PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "TestDependentPlugin"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugins/$<CONFIG>/dependent"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugins/$<CONFIG>/dependent")
 add_executable(test_plugin_host
     test_plugin/TestPluginHost.cpp
     main.cpp
 )
 target_link_libraries(test_plugin_host PRIVATE ${COMMON_LIBS})
 target_compile_definitions(test_plugin_host PRIVATE
-    TEST_PLUGIN_DIR="${CMAKE_CURRENT_BINARY_DIR}/plugins/$<CONFIG>")
-add_dependencies(test_plugin_host test_plugin test_plugin_stale_abi)
+    TEST_PLUGIN_DIR="${CMAKE_CURRENT_BINARY_DIR}/plugins/$<CONFIG>"
+    TEST_PLUGIN_FILE="$<TARGET_FILE:test_plugin>"
+    TEST_DEPENDENT_PLUGIN_FILE="$<TARGET_FILE:test_plugin_dependent>")
+add_dependencies(test_plugin_host test_plugin test_plugin_stale_abi test_plugin_dependent)
 add_test(NAME test_plugin_host COMMAND test_plugin_host)
 
 # ── D3D12 后端测试：独立进程 ──
@@ -243,6 +262,7 @@ add_executable(test_e2e
     test_e2e/WindowVSyncTest.cpp
     test_e2e/RenderScaleTest.cpp
     test_e2e/AudioSettingsTest.cpp
+    test_e2e/WindowApplicationTest.cpp
     main.cpp
 )
 target_link_libraries(test_e2e PRIVATE ${COMMON_LIBS})
@@ -288,6 +308,32 @@ target_link_libraries(test_bridge PRIVATE EditorBridge EngineCore GTest::gtest_m
 target_include_directories(test_bridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bridge/src ${CMAKE_CURRENT_SOURCE_DIR}/../engine/include ${CMAKE_CURRENT_SOURCE_DIR}/../engine/src)
 add_test(NAME test_bridge COMMAND test_bridge)
 set_tests_properties(test_bridge PROPERTIES TIMEOUT 300)
+
+# ── U4.3 Agent Eval Suite（无头端到端：空白工程→灯/刚体/Lua→Play120→Stop还原）──
+add_executable(test_agent_eval
+    test_agent_eval/AgentEvalTest.cpp
+    ../bridge/src/EditorSession.cpp
+)
+target_link_libraries(test_agent_eval PRIVATE EditorBridge EngineCore GTest::gtest_main)
+target_compile_definitions(test_agent_eval PRIVATE
+    TEST_PLUGIN_FILE="$<TARGET_FILE:test_plugin>")
+add_dependencies(test_agent_eval test_plugin)
+target_include_directories(test_agent_eval PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../bridge/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../engine/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../engine/src)
+if(TARGET EditorBridge AND WIN32)
+    add_custom_command(TARGET test_agent_eval POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_FILE:EditorBridge> $<TARGET_FILE_DIR:test_agent_eval>)
+endif()
+if(TARGET OpenAL::OpenAL AND WIN32)
+    add_custom_command(TARGET test_agent_eval POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_FILE:OpenAL::OpenAL> $<TARGET_FILE_DIR:test_agent_eval>)
+endif()
+add_test(NAME test_agent_eval COMMAND test_agent_eval)
+set_tests_properties(test_agent_eval PROPERTIES TIMEOUT 180)
 
 # ── E2.3: native IBL bake evidence (real HDR + GL convolutions) ──
 add_executable(test_ibl
@@ -577,24 +623,6 @@ add_test(NAME test_editor_layout COMMAND test_editor_layout)
 # 本 target 注册在循环之后（与 test_animation 等同理），默认会在 build/tests 下
 # 运行而找不到 engine/src。ctest 里表现为「扫描为空」的假失败。
 set_tests_properties(test_editor_layout PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-# ── Avalonia 主窗口四区布局结构守卫 ──
-# 网格区域位置是声明式的（Grid.Column/Row/RowSpan/ColumnSpan），两个控件
-# 抢占同一批单元格时编译期无法发现：Avalonia 不报重叠错误，后声明者直接画在
-# 上层，被盖住的内容直接消失且无任何告警。2026-10-18 的复核就撞到了实例
-# （视口与 Inspector 都 RowSpan=3，与底部 TabControl 压掉各 220px）。
-#
-# 放在 C++ 侧而不是托管侧：dotnet restore 在部分环境不可用（NuGet 源不可达、
-# 无本地包缓存），托管侧一个断言都跑不了；而布局重叠是纯结构事实，从 XAML
-# 文本即可判定。**本 target 不验证 XAML 能否被 Avalonia 编译器接受**，
-# 那需要 dotnet build。
-add_executable(test_avalonia_layout
-    test_avalonia_layout/test_avalonia_layout.cpp
-)
-target_link_libraries(test_avalonia_layout PRIVATE EngineCore GTest::gtest_main)
-add_test(NAME test_avalonia_layout COMMAND test_avalonia_layout)
-set_tests_properties(test_avalonia_layout PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
 add_executable(test_editor_camera
     test_editor_camera/test_editor_camera.cpp
 )

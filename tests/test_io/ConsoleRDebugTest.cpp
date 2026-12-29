@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <memory>
 #include <string>
 
@@ -13,6 +14,8 @@
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/RHI/IPrimitiveBatch.h"
 #include "Engine/Core/ViewMode.h"
+#include "Engine/Editor/ViewModePanel.h"
+#include "Engine/PerformanceWindow.h"
 #include "Engine/Core/PostProcessingDebug.h"
 #include "Engine/Rendering/GPUParticleSystem.h"
 
@@ -76,6 +79,69 @@ bool Execute(const char* input, std::string& out) {
 }
 
 } // namespace
+
+TEST(ConsoleRDebug, ApplicationRejectsInvalidProductionExposure) {
+    StubFactory factory;
+    {
+        Application app(factory, /*headless=*/true);
+        ASSERT_TRUE(app.InitializeHeadless());
+        EXPECT_TRUE(app.SetProductionExposure(2.5f));
+        EXPECT_FLOAT_EQ(app.ProductionExposure(), 2.5f);
+        EXPECT_FALSE(app.SetProductionExposure(0.0f));
+        EXPECT_FLOAT_EQ(app.ProductionExposure(), 2.5f);
+        EXPECT_FALSE(app.SetProductionExposure(100.0f));
+        EXPECT_FLOAT_EQ(app.ProductionExposure(), 2.5f);
+        EXPECT_FALSE(app.SetProductionExposure(
+            std::numeric_limits<float>::quiet_NaN()));
+        EXPECT_FLOAT_EQ(app.ProductionExposure(), 2.5f);
+        EXPECT_TRUE(app.SetProductionExposure(1.0f));
+        EXPECT_FLOAT_EQ(app.ProductionExposure(), 1.0f);
+    }
+}
+
+TEST(ConsoleRDebug, ApplicationRejectsUnsupportedProductionViewMode) {
+    StubFactory factory;
+    {
+        Application app(factory, /*headless=*/true);
+        ASSERT_TRUE(app.InitializeHeadless());
+        EXPECT_TRUE(app.SetProductionViewMode(ViewMode::Rendered));
+        EXPECT_EQ(app.ProductionViewMode(), ViewMode::Rendered);
+        EXPECT_FALSE(app.SetProductionViewMode(ViewMode::ShadedWireframe));
+        EXPECT_EQ(app.ProductionViewMode(), ViewMode::Rendered);
+        EXPECT_FALSE(app.SetProductionViewMode(ViewMode::GBuffer_Velocity));
+        EXPECT_EQ(app.ProductionViewMode(), ViewMode::Rendered);
+        EXPECT_FALSE(app.SetProductionViewMode(ViewMode::Overdraw));
+        EXPECT_EQ(app.ProductionViewMode(), ViewMode::Rendered);
+        EXPECT_TRUE(app.SetProductionViewMode(ViewMode::Normal));
+        EXPECT_EQ(app.ProductionViewMode(), ViewMode::Normal);
+    }
+}
+
+TEST(ConsoleRDebug, ViewModePanelOnlyOffersProductionSupportedModes) {
+    EXPECT_TRUE(ViewModePanel::IsModeSupported(ViewMode::Normal));
+    EXPECT_TRUE(ViewModePanel::IsModeSupported(ViewMode::Unlit));
+    EXPECT_TRUE(ViewModePanel::IsModeSupported(ViewMode::Wireframe));
+    EXPECT_TRUE(ViewModePanel::IsModeSupported(ViewMode::XRay));
+    EXPECT_TRUE(ViewModePanel::IsModeSupported(ViewMode::Cavity));
+    EXPECT_TRUE(ViewModePanel::IsModeSupported(ViewMode::GBuffer_Normal));
+    EXPECT_TRUE(ViewModePanel::IsModeSupported(ViewMode::GBuffer_AO));
+    EXPECT_TRUE(ViewModePanel::IsModeSupported(ViewMode::LightingOnly));
+    EXPECT_TRUE(ViewModePanel::IsModeSupported(ViewMode::Rendered));
+    EXPECT_FALSE(ViewModePanel::IsModeSupported(ViewMode::ShadedWireframe));
+    EXPECT_FALSE(ViewModePanel::IsModeSupported(ViewMode::GBuffer_Velocity));
+    EXPECT_FALSE(ViewModePanel::IsModeSupported(ViewMode::LightmapDensity));
+    EXPECT_FALSE(ViewModePanel::IsModeSupported(ViewMode::Overdraw));
+    EXPECT_FALSE(ViewModePanel::IsModeSupported(ViewMode::ShaderComplexity));
+    EXPECT_FALSE(ViewModePanel::IsModeSupported(ViewMode::LODColoration));
+    EXPECT_FALSE(ViewModePanel::IsModeSupported(ViewMode::CollisionDebug));
+    EXPECT_FALSE(ViewModePanel::IsModeSupported(ViewMode::UVOverlap));
+    EXPECT_FALSE(ViewModePanel::IsModeSupported(ViewMode::VertexOverdraw));
+    EXPECT_TRUE(PerformanceWindow::IsViewModeExposed(ViewMode::XRay));
+    EXPECT_TRUE(PerformanceWindow::IsViewModeExposed(ViewMode::Cavity));
+    EXPECT_TRUE(PerformanceWindow::IsViewModeExposed(ViewMode::Rendered));
+    EXPECT_FALSE(PerformanceWindow::IsViewModeExposed(ViewMode::ShaderComplexity));
+    EXPECT_FALSE(PerformanceWindow::IsViewModeExposed(ViewMode::GBuffer_Velocity));
+}
 
 TEST(ConsoleRDebug, WithoutApplicationReportsUnavailable) {
     ASSERT_EQ(Application::GetInstance(), nullptr);

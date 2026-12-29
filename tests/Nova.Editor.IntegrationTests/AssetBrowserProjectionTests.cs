@@ -1,3 +1,4 @@
+using Nova.Editor.Services.Assets;
 using Nova.Editor.Views.ViewModels;
 using Nova.UI.Avalonia.Icons;
 
@@ -34,6 +35,7 @@ public sealed class AssetBrowserProjectionTests
     public void Run_editor_script_command_gates_on_script_kind_and_handler()
     {
         File.WriteAllText(Path.Combine(_directory, "tool.lua"), "-- lua\n");
+        File.WriteAllText(Path.Combine(_directory, "tool.cs"), "class C {}\n");
         var vm = new AssetBrowserViewModel(_directory);
         var text = vm.Cards.Single(card => card.Name == "a.txt");
         vm.SelectCard(text);
@@ -48,11 +50,26 @@ public sealed class AssetBrowserProjectionTests
         Assert.IsFalse(vm.RunEditorScriptCommand.CanExecute(null),
             "a non-script selection stays disabled even with a handler");
 
+        var code = vm.Cards.Single(card => card.Name == "tool.cs");
+        vm.SelectCard(code);
+        Assert.IsFalse(vm.RunEditorScriptCommand.CanExecute(null),
+            "non-Lua source files are catalogued as Code and never sent to the Lua VM");
+
         var script = vm.Cards.Single(card => card.Name == "tool.lua");
         vm.SelectCard(script);
         Assert.IsTrue(vm.RunEditorScriptCommand.CanExecute(null));
         vm.RunEditorScriptCommand.Execute(null);
         Assert.AreEqual("tool.lua", seen);
+
+        File.WriteAllBytes(Path.Combine(_directory, "module.wasm"),
+            [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+        var wasmVm = new AssetBrowserViewModel(_directory);
+        wasmVm.RunScriptHandler = _ => true;
+        var wasm = wasmVm.Cards.Single(card => card.Name == "module.wasm");
+        Assert.AreEqual(AssetKind.Wasm, wasm.Record!.Kind);
+        wasmVm.SelectCard(wasm);
+        Assert.IsFalse(wasmVm.RunEditorScriptCommand.CanExecute(null),
+            "WASM scene scripts are never sent to the Lua editor-script runner");
     }
 
     [TestMethod]

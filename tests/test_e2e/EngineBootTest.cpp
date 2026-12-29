@@ -108,6 +108,28 @@ TEST_F(GLFWHeadlessTest, GetGLVersion) {
     s_Log.Info("GL Version: {}", version);
 }
 
+TEST_F(GLFWHeadlessTest, ClearAndReadBackRendersOnGpu) {
+    GladGLContext gl;
+    std::memset(&gl, 0, sizeof(gl));
+    ASSERT_NE(gladLoadGLContext(&gl, glfwGetProcAddress), 0)
+        << "gladLoadGLContext failed on the current context";
+    ASSERT_NE(gl.Viewport, nullptr);
+    ASSERT_NE(gl.ClearColor, nullptr);
+    ASSERT_NE(gl.Clear, nullptr);
+    ASSERT_NE(gl.ReadPixels, nullptr);
+    gl.Viewport(0, 0, 1, 1);
+    gl.ClearColor(0.25f, 0.5f, 0.75f, 1.0f);
+    gl.Clear(GL_COLOR_BUFFER_BIT);
+    unsigned char pixel[4] = {};
+    gl.ReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+    EXPECT_NEAR(pixel[0], 64, 3);
+    EXPECT_NEAR(pixel[1], 128, 3);
+    EXPECT_NEAR(pixel[2], 191, 3);
+    EXPECT_EQ(pixel[3], 255);
+    if (gl.GetError) EXPECT_EQ(gl.GetError(), GL_NO_ERROR);
+    glfwSwapBuffers(s_Window);
+}
+
 // ── 多子系统并行 ──
 TEST(EngineE2ETest, LoggerAndJobSystemCoexist) {
     // 验证日志和 JobSystem 能同时工作

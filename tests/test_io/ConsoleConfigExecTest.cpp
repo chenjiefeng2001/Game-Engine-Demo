@@ -17,6 +17,7 @@
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/RHI/IPrimitiveBatch.h"
 #include "Engine/Debug/ScreenshotCapture.h"
+#include <stb_image.h>
 
 using namespace Engine;
 
@@ -216,7 +217,134 @@ TEST(ConsoleScreenshot, SavesCapturedFrameAsTga) {
     EXPECT_EQ(static_cast<uint8_t>(bytes[12]) +
                   (static_cast<uint8_t>(bytes[13]) << 8),
               2); // width
+
+    // Explicit .png writes a real PNG (top-down orientation) instead of TGA
+    // bytes under a mislabeled extension.
+    const std::string namedPng = guard.File("shot_named.png");
+    ASSERT_TRUE(Execute(("screenshot " + namedPng).c_str(), out));
+    EXPECT_NE(out.find("saved to"), std::string::npos) << out;
+    EXPECT_NE(out.find("shot_named.png"), std::string::npos) << out;
+    EXPECT_TRUE(std::filesystem::exists(namedPng));
+    EXPECT_FALSE(std::filesystem::exists(guard.File("shot_named.tga")));
+    {
+        std::ifstream pngIn(namedPng, std::ios::binary);
+        std::vector<char> pngBytes((std::istreambuf_iterator<char>(pngIn)),
+                                   std::istreambuf_iterator<char>());
+        ASSERT_GE(pngBytes.size(), 8u);
+        EXPECT_EQ(static_cast<uint8_t>(pngBytes[0]), 0x89);
+        EXPECT_EQ(static_cast<uint8_t>(pngBytes[1]), 0x50);
+        EXPECT_EQ(static_cast<uint8_t>(pngBytes[2]), 0x4E);
+        EXPECT_EQ(static_cast<uint8_t>(pngBytes[3]), 0x47);
+    }
+    int pw = 0, ph = 0, pch = 0;
+    unsigned char* decoded = stbi_load(namedPng.c_str(), &pw, &ph, &pch, 3);
+    ASSERT_NE(decoded, nullptr);
+    EXPECT_EQ(pw, 2);
+    EXPECT_EQ(ph, 2);
+    // Captured rows are bottom-up; PNG must be top-down:
+    // top row = blue, yellow; bottom row = red, green.
+    EXPECT_EQ(decoded[0], 0);
+    EXPECT_EQ(decoded[1], 0);
+    EXPECT_EQ(decoded[2], 255);
+    EXPECT_EQ(decoded[3], 255);
+    EXPECT_EQ(decoded[4], 255);
+    EXPECT_EQ(decoded[5], 0);
+    EXPECT_EQ(decoded[6], 255);
+    EXPECT_EQ(decoded[7], 0);
+    EXPECT_EQ(decoded[8], 0);
+    EXPECT_EQ(decoded[9], 0);
+    EXPECT_EQ(decoded[10], 255);
+    EXPECT_EQ(decoded[11], 0);
+    stbi_image_free(decoded);
     ScreenshotCapture::Clear();
+}
+
+TEST(ConsoleScreenshot, PngEncoderSplitsWideScanlinesAcrossStoredBlocks) {
+    TempDirGuard guard;
+    constexpr int kWidth = 22000;  // row bytes 66001 > 65535
+    std::vector<uint8_t> pixels(static_cast<size_t>(kWidth) * 3u, 0);
+    const auto setPixel = [&](int x, uint8_t r, uint8_t g, uint8_t b) {
+        const size_t off = static_cast<size_t>(x) * 3u;
+        pixels[off + 0] = r;
+        pixels[off + 1] = g;
+        pixels[off + 2] = b;
+    };
+    setPixel(0, 1, 2, 3);
+    setPixel(21844, 100, 110, 120);  // near the stored-block boundary
+    setPixel(kWidth - 1, 250, 251, 252);
+    ScreenshotCapture::CaptureFrame(kWidth, 1, pixels.data(), 3);
+    const std::string path = guard.File("wide_shot.png");
+    std::string out;
+    ASSERT_TRUE(Execute(("screenshot " + path).c_str(), out));
+    EXPECT_NE(out.find("saved to"), std::string::npos) << out;
+    int w = 0, h = 0, ch = 0;
+    unsigned char* decoded = stbi_load(path.c_str(), &w, &h, &ch, 3);
+    ASSERT_NE(decoded, nullptr);
+    EXPECT_EQ(w, kWidth);
+    EXPECT_EQ(h, 1);
+    EXPECT_EQ(decoded[0], 1);
+    EXPECT_EQ(decoded[1], 2);
+    EXPECT_EQ(decoded[2], 3);
+    const size_t mid = 21844u * 3u;
+    EXPECT_EQ(decoded[mid + 0], 100);
+    EXPECT_EQ(decoded[mid + 1], 110);
+    EXPECT_EQ(decoded[mid + 2], 120);
+    const size_t last = static_cast<size_t>(kWidth - 1) * 3u;
+    EXPECT_EQ(decoded[last + 0], 250);
+    EXPECT_EQ(decoded[last + 1], 251);
+    EXPECT_EQ(decoded[last + 2], 252);
+    stbi_image_free(decoded);
+    ScreenshotCapture::Clear();
+}
+
+TEST(ConsoleScreenshot, NormalizesExtensionToTga) {
+    EXPECT_EQ(ScreenshotCapture::EnsureTgaExtension("shots/shot"),
+              "shots/shot.tga");
+    EXPECT_EQ(ScreenshotCapture::EnsureTgaExtension("shots/shot.png"),
+              "shots/shot.tga");
+    EXPECT_EQ(ScreenshotCapture::EnsureTgaExtension("shots/shot.TGA"),
+              "shots/shot.TGA");
+    EXPECT_EQ(ScreenshotCapture::EnsureTgaExtension("shots.v1/shot"),
+              "shots.v1/shot.tga");
+    EXPECT_EQ(ScreenshotCapture::EnsureTgaExtension(""), "");
+    EXPECT_EQ(ScreenshotCapture::ResolveScreenshotPath("shots/shot.png"),
+              "shots/shot.png");
+    EXPECT_EQ(ScreenshotCapture::ResolveScreenshotPath("shots/shot.PNG"),
+              "shots/shot.PNG");
+    EXPECT_EQ(ScreenshotCapture::ResolveScreenshotPath("shots/shot.tga"),
+              "shots/shot.tga");
+    EXPECT_EQ(ScreenshotCapture::ResolveScreenshotPath("shots/shot.bmp"),
+              "shots/shot.tga");
+    EXPECT_EQ(ScreenshotCapture::ResolveScreenshotPath("shots/shot"),
+              "shots/shot.tga");
+}
+
+TEST(ConsoleMemoryPanel, TogglesApplicationMemoryPanel) {
+    ASSERT_EQ(Application::GetInstance(), nullptr);
+    std::string out;
+    ASSERT_TRUE(Execute("memory_panel", out));
+    EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
+
+    StubFactory factory;
+    {
+        Application app(factory, /*headless=*/true);
+        ASSERT_TRUE(app.InitializeHeadless());
+        MemoryPanel& panel = app.GetMemoryPanel();
+        EXPECT_FALSE(panel.IsVisible());
+        ASSERT_TRUE(Execute("memory_panel", out));
+        EXPECT_NE(out.find("ON"), std::string::npos) << out;
+        EXPECT_TRUE(panel.IsVisible());
+        ASSERT_TRUE(Execute("memory_panel off", out));
+        EXPECT_NE(out.find("OFF"), std::string::npos) << out;
+        EXPECT_FALSE(panel.IsVisible());
+        ASSERT_TRUE(Execute("memory_panel on", out));
+        EXPECT_TRUE(panel.IsVisible());
+        ASSERT_TRUE(Execute("memory_panel bogus", out));
+        EXPECT_NE(out.find("Invalid memory_panel argument"), std::string::npos)
+            << out;
+        EXPECT_TRUE(panel.IsVisible());
+    }
+    EXPECT_EQ(Application::GetInstance(), nullptr);
 }
 
 TEST(ConsoleHeight, NoPanelReportsUnavailable) {

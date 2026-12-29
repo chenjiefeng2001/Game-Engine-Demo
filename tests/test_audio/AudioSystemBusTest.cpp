@@ -261,6 +261,50 @@ TEST(AudioSystemBus, PlayOneShotLandsVolumeAndBusGainOnSource) {
     realEngine.Shutdown();
 }
 
+TEST(AudioSystemBus, OneShotChannelLimitCapsConcurrentVoices) {
+    OpenALAudioEngine realEngine;
+    if (!realEngine.Init()) {
+        GTEST_SKIP() << "OpenAL device unavailable; clip load skipped";
+    }
+    AudioClip clip;
+    const std::vector<uint8_t> wav = MakeWav16(1, 44100, 2205);
+    ASSERT_TRUE(clip.LoadFromMemory(wav.data(), wav.size(), "wav"));
+    ASSERT_TRUE(clip.IsValid());
+
+    FakeEngine fake;
+    const int32 baseline = GetActiveOneShotCount();
+    SetMaxActiveOneShots(1);
+    EXPECT_EQ(GetMaxActiveOneShots(), 1);
+    EXPECT_TRUE(TryPlayOneShot(fake, clip, Vec3(), 0.5f));
+    EXPECT_EQ(GetActiveOneShotCount(), baseline + 1);
+    const int createdAfterFirst = fake.createSourceCalls;
+    EXPECT_FALSE(TryPlayOneShot(fake, clip, Vec3(), 0.5f));
+    EXPECT_EQ(fake.createSourceCalls, createdAfterFirst);
+    EXPECT_EQ(GetActiveOneShotCount(), baseline + 1);
+    AudioClip emptyClip;
+    SetMaxActiveOneShots(0);
+    EXPECT_FALSE(TryPlayOneShot(fake, emptyClip, Vec3(), 0.5f));
+
+    // Finished one-shot reclaim frees a slot for the next voice.
+    SetMaxActiveOneShots(1);
+    ASSERT_NE(fake.lastSource, nullptr);
+    fake.lastSource->playState = PlayState::Stopped;
+    UpdateOneShots(fake);
+    EXPECT_EQ(GetActiveOneShotCount(), baseline);
+    EXPECT_TRUE(TryPlayOneShot(fake, clip, Vec3(), 0.5f));
+    EXPECT_EQ(GetActiveOneShotCount(), baseline + 1);
+
+    SetMaxActiveOneShots(0);
+    EXPECT_EQ(GetMaxActiveOneShots(), 0);
+    EXPECT_TRUE(TryPlayOneShot(fake, clip, Vec3(), 0.5f));
+    EXPECT_EQ(GetActiveOneShotCount(), baseline + 2);
+    StopAllOneShots(fake);
+    EXPECT_EQ(GetActiveOneShotCount(), baseline);
+
+    clip.Release();
+    realEngine.Shutdown();
+}
+
 TEST(AudioSystemBus, CanonicalPlayOneShotUsesEngineBufferAndReclaims) {
     OpenALAudioEngine realEngine;
     if (!realEngine.Init()) {

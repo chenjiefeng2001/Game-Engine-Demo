@@ -1,6 +1,7 @@
 using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using Nova.Editor.Services;
 using Nova.Editor.Services.Diagnostics;
@@ -33,7 +34,7 @@ public sealed class ShellLocalizationAndA11yTests
         // Automation strips the underscore accelerators, so the assertions use
         // the same normalization the real-process gates see.
         CollectionAssert.AreEqual(
-            new[] { "File", "Edit", "Scene", "View", "Help" },
+            new[] { "File", "Edit", "Scene", "View", "Window", "Help" },
             top.Select(item => StripAccessKey((string)item.Header!)).ToArray());
 
         var file = top[0];
@@ -56,6 +57,32 @@ public sealed class ShellLocalizationAndA11yTests
         Assert.AreEqual(
             NovaStrings.Get("shell.file"),
             (string)top[0].Header!);
+    }
+
+    [TestMethod]
+    public async Task Window_menu_opens_plugins_and_agent_trace_requests()
+    {
+        using var fixture = new ShellFixture();
+        await fixture.Shell.InitializeAsync();
+
+        var menu = Require<Menu>(fixture.Shell.FindControl<Menu>("ShellMenu"));
+        var window = menu.Items.OfType<MenuItem>().ElementAt(4);
+        Assert.AreEqual("Window", StripAccessKey((string)window.Header!));
+        var items = window.Items.OfType<MenuItem>().ToArray();
+        Assert.AreEqual(2, items.Length);
+        Assert.AreEqual("Plugins",
+            StripAccessKey((string)items[0].Header!));
+        Assert.AreEqual("Agent Trace",
+            StripAccessKey((string)items[1].Header!));
+
+        var plugins = 0;
+        var agentTrace = 0;
+        fixture.Shell.PluginsRequested += () => plugins++;
+        fixture.Shell.AgentTraceRequested += () => agentTrace++;
+        items[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        items[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.AreEqual(1, plugins);
+        Assert.AreEqual(1, agentTrace);
     }
 
     [TestMethod]

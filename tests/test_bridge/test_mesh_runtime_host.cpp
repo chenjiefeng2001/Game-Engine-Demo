@@ -145,6 +145,10 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
         std::ofstream s(root / "assets" / "Main.scene",
                         std::ios::binary | std::ios::trunc);
         s.write(sceneJson.data(), static_cast<std::streamsize>(sceneJson.size()));
+        fs::create_directories(root / "assets" / "config");
+        std::ofstream cfg(root / "assets" / "config" / "engine_settings.json",
+                          std::ios::binary | std::ios::trunc);
+        cfg << R"({"Graphics":{"targetFPS":77}})";
     }
     RevisionStore revisions;
     (void)revisions.Open(project);
@@ -161,7 +165,45 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
               0);
 
     auto* engineHost = static_cast<editor_bridge::EngineHost*>(host);
+    // Exposure set before the first production frame must survive lazy
+    // renderer initialization (op 116 / Rendered view mode).
+    const float earlyExposure[1] = {2.0f};
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_RENDER_EXPOSURE, 0,
+                                  0, nullptr, nullptr, nullptr, earlyExposure,
+                                  &result),
+              0);
+    // Project-scoped assets/config/engine_settings.json is applied to the
+    // embedded Application (targetFPS=77 in this fixture).
+    EXPECT_EQ(engineHost->ProductionTargetFpsCapForTesting(), 77);
     ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    EXPECT_FLOAT_EQ(engineHost->ProductionExposureForTesting(), 2.0f);
+    // External edits to the project settings file are picked up by the same
+    // hot-reload probe the standalone Application uses. A snapshot reload
+    // resets fields absent from the file to their defaults, so the runtime
+    // op-116 exposure returns to the default 1.0 here.
+    {
+        const fs::path settingsPath =
+            root / "assets" / "config" / "engine_settings.json";
+        {
+            std::ofstream cfg(settingsPath, std::ios::binary | std::ios::trunc);
+            cfg << R"({"Graphics":{"targetFPS":99}})";
+        }
+        std::error_code mtimeEc;
+        const auto current = fs::last_write_time(settingsPath, mtimeEc);
+        if (!mtimeEc) {
+            fs::last_write_time(settingsPath,
+                                current + std::chrono::seconds(2), mtimeEc);
+        }
+        engineHost->PollProjectEngineSettingsForTesting();
+        EXPECT_EQ(engineHost->ProductionTargetFpsCapForTesting(), 99);
+    }
+    EXPECT_FLOAT_EQ(engineHost->ProductionExposureForTesting(), 1.0f);
+    const float neutralExposure[1] = {1.0f};
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_RENDER_EXPOSURE, 0,
+                                  0, nullptr, nullptr, nullptr, neutralExposure,
+                                  &result),
+              0);
+    EXPECT_FLOAT_EQ(engineHost->ProductionExposureForTesting(), 1.0f);
     int32_t status = -1;
     uint64_t identity = 0;
     uint64_t payloadDigest = 0;
@@ -496,6 +538,52 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
         // Unwired sampling renders the identical frame twice (diff exactly
         // 0); the baked probe blends the ambient term toward its capture.
         EXPECT_GT(meanAbsDiff, 0.25);
+        // The probe atlas must capture the baked environment too. A
+        // black-only capture replaces the ambient term with black on faces
+        // turned away from the direct light, so the mesh renders (0,0,0);
+        // the background clear (13,13,18) is nowhere near black, so a
+        // near-black pixel count catches that regression.
+        int nearBlack = 0;
+        for (size_t i = 0; i + 2 < afterBakePixels.size(); i += 4) {
+            const int avg = (static_cast<int>(afterBakePixels[i]) +
+                             static_cast<int>(afterBakePixels[i + 1]) +
+                             static_cast<int>(afterBakePixels[i + 2])) /
+                            3;
+            if (avg < 3) ++nearBlack;
+        }
+        EXPECT_LT(nearBlack, 64);
+
+        // Honest fallback: with IBL disabled the probe capture fills the
+        // scene's real ambient color instead of black, so the mesh stays lit.
+        engineHost->SetProductionIBLEnabledForTesting(false);
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_BAKE_LIGHT_PROBE,
+                                      0, 0, probeIdText.c_str(), nullptr,
+                                      nullptr, nullptr, &result),
+                  0);
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        std::vector<uint8_t> ambientProbePixels;
+        ASSERT_GT(engineHost->ReadPresentationPixels(ambientProbePixels), 0);
+        int ambientNearBlack = 0;
+        for (size_t i = 0; i + 2 < ambientProbePixels.size(); i += 4) {
+            const int avg = (static_cast<int>(ambientProbePixels[i]) +
+                             static_cast<int>(ambientProbePixels[i + 1]) +
+                             static_cast<int>(ambientProbePixels[i + 2])) /
+                            3;
+            if (avg < 3) ++ambientNearBlack;
+        }
+        EXPECT_LT(ambientNearBlack, 64);
+        engineHost->SetProductionIBLEnabledForTesting(true);
+        // Re-bake both probes with IBL restored for the rest of the test.
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_BAKE_LIGHT_PROBE,
+                                      0, 0, probeIdText.c_str(), nullptr,
+                                      nullptr, nullptr, &result),
+                  0);
+        ASSERT_EQ(EngineHost_Dispatch(
+                      host, ENGINE_HOST_OP_BAKE_LIGHT_PROBE, 0, 0,
+                      std::to_string(probe2SceneId).c_str(), nullptr, nullptr,
+                      nullptr, &result),
+                  0);
+
         // Restore the AO debug channel the following sections expect.
         ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 16,
                                       0, nullptr, nullptr, nullptr, nullptr,
@@ -1020,6 +1108,77 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
                                       nullptr, nullptr, nullptr, nullptr,
                                       &result),
                   -1);
+        // Real GPU pixel proof: exposure persisted in project settings and
+        // hot-reloaded through EngineHost changes Rendered-mode brightness.
+        const fs::path settingsPath =
+            root / "assets" / "config" / "engine_settings.json";
+        auto writeExposureSettings = [&](float exposure) {
+            std::ofstream cfg(settingsPath,
+                              std::ios::binary | std::ios::trunc);
+            cfg << "{\"Graphics\":{\"targetFPS\":99,\"exposure\":"
+                << exposure << "}}";
+            std::error_code mtimeEc;
+            const auto current = fs::last_write_time(settingsPath, mtimeEc);
+            if (!mtimeEc) {
+                fs::last_write_time(settingsPath,
+                                    current + std::chrono::seconds(2),
+                                    mtimeEc);
+            }
+        };
+        auto litMean = [](const std::vector<uint8_t>& px) {
+            double sum = 0.0;
+            int count = 0;
+            for (size_t i = 0; i + 2 < px.size(); i += 4) {
+                const double avg =
+                    (px[i] + px[i + 1] + px[i + 2]) / 3.0;
+                if (avg > 25.0) {
+                    sum += avg;
+                    ++count;
+                }
+            }
+            return count > 0 ? sum / count : 0.0;
+        };
+        writeExposureSettings(0.25f);
+        engineHost->PollProjectEngineSettingsForTesting();
+        EXPECT_FLOAT_EQ(engineHost->ProductionExposureForTesting(), 0.25f);
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        std::vector<uint8_t> lowPixels;
+        ASSERT_GT(engineHost->ReadPresentationPixels(lowPixels), 0);
+        writeExposureSettings(2.0f);
+        engineHost->PollProjectEngineSettingsForTesting();
+        EXPECT_FLOAT_EQ(engineHost->ProductionExposureForTesting(), 2.0f);
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        std::vector<uint8_t> highPixels;
+        ASSERT_GT(engineHost->ReadPresentationPixels(highPixels), 0);
+        EXPECT_GT(litMean(highPixels), litMean(lowPixels) + 5.0);
+        writeExposureSettings(1.0f);
+        engineHost->PollProjectEngineSettingsForTesting();
+
+        // Exposure is Rendered-mode filmic tonemapping only: the Shaded
+        // (Normal) channel must render identically at both exposures.
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 0, 0,
+                                      nullptr, nullptr, nullptr, nullptr,
+                                      &result),
+                  0);
+        writeExposureSettings(0.25f);
+        engineHost->PollProjectEngineSettingsForTesting();
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        std::vector<uint8_t> normalLow;
+        ASSERT_GT(engineHost->ReadPresentationPixels(normalLow), 0);
+        writeExposureSettings(2.0f);
+        engineHost->PollProjectEngineSettingsForTesting();
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        std::vector<uint8_t> normalHigh;
+        ASSERT_GT(engineHost->ReadPresentationPixels(normalHigh), 0);
+        ASSERT_EQ(normalLow.size(), normalHigh.size());
+        int normalDiffering = 0;
+        for (size_t i = 0; i < normalLow.size(); ++i) {
+            if (normalLow[i] != normalHigh[i]) ++normalDiffering;
+        }
+        EXPECT_EQ(normalDiffering, 0);
+        writeExposureSettings(1.0f);
+        engineHost->PollProjectEngineSettingsForTesting();
+
         // Restore the AO debug channel (16) the trailing sections expect,
         // plus neutral exposure.
         ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 16,
@@ -1103,6 +1262,104 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
         EXPECT_NE(text2.find("snap:"), std::string::npos);
         EXPECT_NE(text2.find("createEntity"), std::string::npos);
         EXPECT_NE(text2.find("deleteEntity"), std::string::npos);
+
+        auto fetchChunkedResult = [&](std::string* out) -> int32_t {
+            out->clear();
+            std::vector<uint8_t> chunk(4096);
+            int32_t total = -1;
+            int32_t offset = 0;
+            for (;;) {
+                const int32_t reported = EngineHost_Fetch(
+                    host, ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT, offset,
+                    "chunk", nullptr, nullptr, chunk.data(),
+                    static_cast<int32_t>(chunk.size()), &result);
+                if (reported < 0) return -1;
+                if (total < 0) total = reported;
+                if (reported != total) return -1;
+                if (offset >= total) break;
+                const int32_t take = std::min<int32_t>(
+                    static_cast<int32_t>(chunk.size()), total - offset);
+                if (take <= 0) return -1;
+                out->append(reinterpret_cast<const char*>(chunk.data()),
+                            static_cast<size_t>(take));
+                offset += take;
+                if (offset >= total) break;
+            }
+            return total;
+        };
+
+        // Results larger than the legacy 64 KiB buffer stream through chunks.
+        const fs::path largePath = scriptDir / "editor_large.lua";
+        {
+            std::ofstream f(largePath, std::ios::binary | std::ios::trunc);
+            const std::string script =
+                "local pad = string.rep('L', 240)\n"
+                "for i = 1, 400 do editor_log(pad .. tostring(i)) end\n";
+            f.write(script.data(), static_cast<std::streamsize>(script.size()));
+        }
+        ASSERT_EQ(EngineHost_Dispatch(host,
+                                      ENGINE_HOST_OP_EXECUTE_EDITOR_SCRIPT,
+                                      0, 0, largePath.string().c_str(),
+                                      nullptr, nullptr, nullptr, &result),
+                  0);
+        std::vector<uint8_t> legacyBuffer(65536);
+        EXPECT_LT(EngineHost_Fetch(
+                      host, ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT, 0,
+                      nullptr, nullptr, nullptr, legacyBuffer.data(),
+                      static_cast<int32_t>(legacyBuffer.size()), &result),
+                  0);
+        std::string largeJson;
+        const int32_t largeTotal = fetchChunkedResult(&largeJson);
+        ASSERT_GT(largeTotal, 65536);
+        EXPECT_EQ(static_cast<int32_t>(largeJson.size()), largeTotal);
+        EXPECT_NE(largeJson.find("\"ok\":true"), std::string::npos);
+        EXPECT_NE(largeJson.find("LLLL"), std::string::npos);
+        const auto parsedLarge = nlohmann::json::parse(largeJson, nullptr, false);
+        ASSERT_FALSE(parsedLarge.is_discarded());
+        ASSERT_EQ(parsedLarge["ops"].size(), 400u);
+        EXPECT_EQ(parsedLarge["ops"][0]["op"], "log");
+        ASSERT_TRUE(parsedLarge.contains("profile"));
+        EXPECT_GE(parsedLarge["profile"].value("instructions", uint64_t{0}),
+                  uint64_t{1});
+        EXPECT_GT(parsedLarge["profile"].value("memoryPeakBytes", uint64_t{0}),
+                  uint64_t{0});
+        EXPECT_GT(parsedLarge["profile"].value("allocatedBytes", uint64_t{0}),
+                  uint64_t{0});
+
+        // Editor script host uses a 16 MiB memory quota and bounded errors.
+        const fs::path memoryPath = scriptDir / "editor_memory.lua";
+        {
+            std::ofstream f(memoryPath, std::ios::binary | std::ios::trunc);
+            const std::string script =
+                "local huge = string.rep('M', 20 * 1024 * 1024)\n"
+                "editor_log(tostring(#huge))\n";
+            f.write(script.data(), static_cast<std::streamsize>(script.size()));
+        }
+        EXPECT_EQ(EngineHost_Dispatch(host,
+                                      ENGINE_HOST_OP_EXECUTE_EDITOR_SCRIPT,
+                                      0, 0, memoryPath.string().c_str(),
+                                      nullptr, nullptr, nullptr, &result),
+                  -1);
+        std::string memoryJson;
+        ASSERT_GT(fetchChunkedResult(&memoryJson), 0);
+        EXPECT_NE(memoryJson.find("memory budget"), std::string::npos);
+
+        const fs::path hugeErrorPath = scriptDir / "editor_huge_error.lua";
+        {
+            std::ofstream f(hugeErrorPath, std::ios::binary | std::ios::trunc);
+            const std::string script =
+                "error(string.rep('E', 20000))\n";
+            f.write(script.data(), static_cast<std::streamsize>(script.size()));
+        }
+        EXPECT_EQ(EngineHost_Dispatch(host,
+                                      ENGINE_HOST_OP_EXECUTE_EDITOR_SCRIPT,
+                                      0, 0, hugeErrorPath.string().c_str(),
+                                      nullptr, nullptr, nullptr, &result),
+                  -1);
+        std::string hugeErrorJson;
+        ASSERT_GT(fetchChunkedResult(&hugeErrorJson), 0);
+        EXPECT_LT(hugeErrorJson.size(), 12000u);
+        EXPECT_NE(hugeErrorJson.find("[truncated]"), std::string::npos);
     }
 
     // The AO debug channel replaces the frame with the raw AO term. Cleared
@@ -1390,6 +1647,23 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
                   0);
         EXPECT_EQ(again, drawCalls);
     }
+
+    // The embedded headless Application must resolve the host-owned render
+    // context so the draw-call budget and stats sinks apply in EngineHost.
+    EXPECT_TRUE(engineHost->ProductionRenderContextBoundForTesting());
+    engineHost->SetDrawCallLimitForTesting(1);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    {
+        uint32_t limitedDrawCalls = 0;
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_DRAW_CALLS, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&limitedDrawCalls),
+                                   static_cast<int32_t>(sizeof(limitedDrawCalls)),
+                                   &result),
+                  0);
+        EXPECT_LE(limitedDrawCalls, 1u);
+    }
+    engineHost->SetDrawCallLimitForTesting(0);
 
     // -- E2.3 IBL actually changes the shaded result ----------------------
     // Compare the same frame with baked IBL and with the honest single-ambient
@@ -3048,6 +3322,47 @@ TEST(EngineHostMeshRuntimeTest, SharedTextureReportsRealProducerOrHonestFallback
     ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
     state = fetchSharedTexture();
     ASSERT_GT(state.frame_id, 0u);
+
+    // Device-lost: op 92 must report status 2 with no handle, the PBO readback
+    // path must keep producing pixels, and a resize must recreate a new
+    // producer generation instead of reusing the lost handle.
+    const uint32_t lostGeneration = state.generation;
+    impl->SimulateSharedTextureDeviceLostForTest();
+    ASSERT_FALSE(impl->SharedTextureAvailableForTest());
+    state = fetchSharedTexture();
+    EXPECT_EQ(state.available, 0u);
+    EXPECT_EQ(state.backend, 0u);
+    EXPECT_EQ(state.handle, 0u);
+    EXPECT_EQ(state.status, 2u);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    state = fetchSharedTexture();
+    EXPECT_EQ(state.status, 2u);
+    EXPECT_EQ(state.available, 0u);
+    {
+        std::vector<uint8_t> pixels;
+        EXPECT_GT(impl->ReadPresentationPixels(pixels), 0);
+    }
+    float recovered[2] = {800.0f, 600.0f};
+    RuntimeResult recoverResult{};
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_SIZE, 0, 0,
+                                  nullptr, nullptr, nullptr, recovered,
+                                  &recoverResult),
+              0);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    state = fetchSharedTexture();
+    if (state.available == 1u) {
+        EXPECT_EQ(state.status, 0u);
+        EXPECT_EQ(state.backend, 3u);
+        EXPECT_GT(state.generation, lostGeneration);
+        EXPECT_NE(state.handle, 0u);
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        state = fetchSharedTexture();
+        EXPECT_GT(state.frame_id, 0u);
+    } else {
+        // A host without interop stays honestly on the PBO path.
+        EXPECT_EQ(state.backend, 0u);
+        EXPECT_EQ(state.handle, 0u);
+    }
 
     EngineHost_Destroy(host);
     if (!std::getenv("VP3_KEEP_FIXTURE")) {

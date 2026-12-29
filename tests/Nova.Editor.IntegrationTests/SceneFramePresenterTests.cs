@@ -98,6 +98,28 @@ public sealed class SceneFramePresenterTests
     }
 
     [TestMethod]
+    public async Task Shared_texture_presenter_disposes_through_explicit_state_machine()
+    {
+        var presenter = new SharedTexturePresenter();
+        Assert.AreEqual(SharedTexturePresenterState.Created, presenter.State);
+        Assert.IsFalse(presenter.IsReady);
+
+        var snapshot = new PresentationSharedTextureSnapshot(
+            Backend: 3, Available: true, Handle: 0x1234,
+            Width: 640, Height: 480, Format: 0, Generation: 1,
+            FrameId: 7, Status: 0);
+        Assert.IsFalse(presenter.TryPresent(snapshot, 1.0d));
+        Assert.AreEqual(SharedTexturePresenterState.Created, presenter.State);
+
+        await presenter.DisposeAsync();
+        Assert.AreEqual(SharedTexturePresenterState.Disposed, presenter.State);
+        Assert.IsFalse(presenter.IsReady);
+        Assert.IsFalse(presenter.IsFailed);
+        await presenter.DisposeAsync();
+        Assert.AreEqual(SharedTexturePresenterState.Disposed, presenter.State);
+    }
+
+    [TestMethod]
     public void Shared_texture_import_requires_handle_type_and_keyed_mutex()
     {
         var keyedMutex = CompositionGpuImportedImageSynchronizationCapabilities.KeyedMutex;

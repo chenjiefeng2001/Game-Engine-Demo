@@ -16,6 +16,37 @@ public sealed class NativeComponentRoundtripTests
     private const string MissingMeshGuid = "33333333333333333333333333333333";
 
     [TestMethod]
+    public void Native_import_resolves_wasm_script_guid_and_round_trips_projection()
+    {
+        const string wasmGuid = "55555555555555555555555555555555";
+        using var fixture = new NativeSceneFixture(
+            "[{\"id\":3,\"name\":\"WasmAgent\",\"script\":\"" + wasmGuid + "\"}]",
+            "{\"version\":1,\"assets\":[{\"guid\":\"" + wasmGuid +
+            "\",\"path\":\"scripts/agent.wasm\",\"type\":1}]}");
+
+        var document = fixture.Load();
+        var node = document.Find(new UiId("native.0000000000000003"))!;
+        Assert.IsTrue(node.HasComponent(SceneComponentTypes.Script));
+        Assert.AreEqual("scripts/agent.wasm", node.GetProperty("script.asset"));
+
+        var workspace = EditorWorkspace.CreateFromDocument(
+            document,
+            layoutPath: Path.Combine(Path.GetTempPath(),
+                $"nova-wasm-script-{Guid.NewGuid():N}.json"));
+        var projected = Project(workspace.Document, node.Id);
+        Assert.IsFalse(projected.TryGetProperty("script", out _));
+        Assert.AreEqual("assets/scripts/agent.wasm",
+            projected.GetProperty("scriptPath").GetString());
+
+        var persisted = EditorSceneSerializer.Deserialize(
+            EditorSceneSerializer.Serialize(workspace.Document));
+        projected = Project(persisted, node.Id);
+        Assert.IsFalse(projected.TryGetProperty("script", out _));
+        Assert.AreEqual("assets/scripts/agent.wasm",
+            projected.GetProperty("scriptPath").GetString());
+    }
+
+    [TestMethod]
     public void Native_material_guid_resolves_to_the_managed_material_row()
     {
         const string materialGuid = "44444444444444444444444444444444";

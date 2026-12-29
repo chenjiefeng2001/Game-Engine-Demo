@@ -1,93 +1,144 @@
 /**
  * @file CABIBindingTest.cpp
- * @brief C-ABI 布局与绑定测试
+ * @brief Real C ABI contract checks for the scripting runtime (U2.10).
  *
- * 注意：脚本引擎 C-ABI (engine_api.h) 当前仍在开发中（~20%）。
- * 本测试专注于验证 C++ 结构体布局与 ABI 兼容性，
- * 这些是脚本系统的基础前提。
+ * Replaces the former placeholder struct mocks: this suite links the real
+ * EngineAgent static library, asserts the frozen C ABI version/layout, drives
+ * session/entity creation through the exported C entry points, and verifies
+ * that Lua's gameplay transform surface matches the EngineAgentTransform view.
  */
 #include <gtest/gtest.h>
-#include "Engine/Core/ECS/ECS.fwd.h"
-#include <cstdint>
+
+#include "Engine/Scripting/GameplayAPI.h"
+#include "Engine/Scripting/LuaEngine.h"
+#include "Engine/Scripting/ScriptAPI.h"
+#include "Engine/Core/GameObject/GameObject.h"
+#include "Engine/Core/Scene/Scene.h"
+#include "engine_agent/capi.h"
+
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <type_traits>
 
-using namespace Engine;
+namespace {
 
-// ── 模拟未来 C-ABI 的结构体布局 ──
-// 这些布局必须与 C++ ECS 组件完全一致
-struct CTransform {
-    float position[3];
-    float padding;
-    float rotation[4]; // quaternion
-    float scale[3];
-    float padding2;
-};
+static_assert(std::is_standard_layout_v<EngineAgentCreateDesc>);
+static_assert(std::is_trivially_copyable_v<EngineAgentCreateDesc>);
+static_assert(std::is_standard_layout_v<EngineAgentErrorInfo>);
+static_assert(std::is_trivially_copyable_v<EngineAgentErrorInfo>);
+static_assert(std::is_standard_layout_v<EngineAgentTransform>);
+static_assert(std::is_trivially_copyable_v<EngineAgentTransform>);
+static_assert(sizeof(EngineAgentCreateDesc) == 80, "frozen C ABI layout");
+static_assert(sizeof(EngineAgentErrorInfo) == 336, "frozen C ABI layout");
+static_assert(sizeof(EngineAgentEntityHandle) == 8);
+static_assert(sizeof(EngineAgentTransform) == 36);
+static_assert(offsetof(EngineAgentTransform, position) == 0);
+static_assert(offsetof(EngineAgentTransform, rotation) == 12);
+static_assert(offsetof(EngineAgentTransform, scale) == 24);
 
-struct CRigidBody {
-    float velocity[3];
-    float mass;
-    float force[3];
-    float padding;
-};
+} // namespace
 
-// ── 验证 C-ABI 结构体大小与预期一致 ──
-TEST(CABITest, StructSizes) {
-    // Transform 通常 = 4 + 16 + 12 + 4 = 36 bytes → 对齐到 48
-    // RigidBody 通常 = 12 + 4 + 12 + 4 = 32 bytes
-    // 实际大小取决于引擎的具体定义，这里只验证非零
-    EXPECT_GT(sizeof(CTransform), 0);
-    EXPECT_GT(sizeof(CRigidBody), 0);
+TEST(CABITest, EngineAgentAbiVersionAndFrozenLayoutMatch) {
+    EXPECT_EQ(EngineAgent_GetAbiVersion(), ENGINE_AGENT_ABI_VERSION);
+    EXPECT_EQ(EngineAgent_GetAbiVersion(), (1 << 16) | 11);
+    EXPECT_EQ(sizeof(EngineAgentCreateDesc), 80u);
+    EXPECT_EQ(offsetof(EngineAgentCreateDesc, actor_tag), 16u);
+    EXPECT_EQ(sizeof(EngineAgentErrorInfo), 336u);
+    EXPECT_EQ(offsetof(EngineAgentErrorInfo, message), 80u);
+    EXPECT_EQ(sizeof(EngineAgentTransform), 36u);
+    EXPECT_EQ(ENGINE_AGENT_HANDLE_KIND_ENTITY, 1);
+    EXPECT_EQ(ENGINE_AGENT_PERMISSION_ALL, 0x3Fu);
+
+    EXPECT_EQ(EngineAgent_InitCreateDesc(nullptr),
+              ENGINE_AGENT_ERR_INVALID_ARGUMENT);
+    EngineAgentCreateDesc desc{};
+    ASSERT_EQ(EngineAgent_InitCreateDesc(&desc), ENGINE_AGENT_OK);
+    EXPECT_EQ(desc.struct_size, sizeof(EngineAgentCreateDesc));
+    EXPECT_EQ(desc.max_entities_per_transaction, 1024u);
+    EXPECT_STREQ(desc.actor_tag, "agent:default");
+
+    EngineAgentCreateDesc bad = desc;
+    bad.struct_size = sizeof(EngineAgentCreateDesc) - 1;
+    EXPECT_EQ(EngineAgent_Create(&bad), nullptr);
+    EXPECT_EQ(EngineAgent_Create(nullptr), nullptr);
 }
 
-TEST(CABITest, StandardLayout) {
-    // C-ABI 结构体必须是标准布局（POD），才能被 WASM/C# 安全读取
-    EXPECT_TRUE(std::is_standard_layout<CTransform>::value);
-    EXPECT_TRUE(std::is_trivial<CTransform>::value);
-    EXPECT_TRUE(std::is_standard_layout<CRigidBody>::value);
-    EXPECT_TRUE(std::is_trivial<CRigidBody>::value);
+TEST(CABITest, EngineAgentSessionEntitiesAndFailClosedCleanup) {
+    EngineAgentCreateDesc desc{};
+    ASSERT_EQ(EngineAgent_InitCreateDesc(&desc), ENGINE_AGENT_OK);
+    std::memset(desc.actor_tag, 0, sizeof(desc.actor_tag));
+    std::strcpy(desc.actor_tag, "agent:script-test");
+    desc.permission_mask = ENGINE_AGENT_PERMISSION_READ_ONLY |
+                           ENGINE_AGENT_PERMISSION_SCENE_AUTHORING;
+    EngineAgentSessionHandle session = EngineAgent_Create(&desc);
+    ASSERT_NE(session, nullptr);
+
+    char tag[ENGINE_AGENT_ACTOR_TAG_CAP]{};
+    ASSERT_EQ(EngineAgent_GetActorTag(session, tag, sizeof(tag)),
+              ENGINE_AGENT_OK);
+    EXPECT_STREQ(tag, "agent:script-test");
+    EXPECT_EQ(EngineAgent_GetEntityCount(session), 0);
+
+    const EngineAgentEntityHandle entity =
+        EngineAgent_CreateEntity(session, "ScriptProbe");
+    ASSERT_NE(entity.value, 0u);
+    EXPECT_EQ(EngineAgent_GetEntityCount(session), 1);
+    EXPECT_EQ(EngineAgent_DestroyEntity(session, entity), ENGINE_AGENT_OK);
+    EXPECT_EQ(EngineAgent_GetEntityCount(session), 0);
+    EXPECT_EQ(EngineAgent_DestroyEntity(session, entity),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
+
+    EngineAgent_Destroy(session);
+    // Post-destroy handle access fails closed instead of dereferencing.
+    EXPECT_EQ(EngineAgent_GetEntityCount(session),
+              ENGINE_AGENT_ERR_INVALID_HANDLE);
 }
 
-TEST(CABITest, FieldOffsets) {
-    // 验证 CTransform 字段偏移量
-    EXPECT_EQ(offsetof(CTransform, position), 0);
-    EXPECT_EQ(offsetof(CTransform, rotation), 16);
-    EXPECT_EQ(offsetof(CTransform, scale), 32);
+TEST(CABITest, LuaGameplayTransformMatchesRuntimeAndAgentTransformLayout) {
+    Engine::Scene scene;
+    Engine::Scripting::GameplayAPI::SetScene(&scene);
+    Engine::Scripting::LuaEngine engine;
+    ASSERT_TRUE(engine.Init());
+    Engine::Scripting::ScriptAPI::RegisterAll(engine);
+    Engine::Scripting::GameplayAPI::RegisterDomains(engine);
 
-    // 验证 CRigidBody 字段偏移量
-    EXPECT_EQ(offsetof(CRigidBody, velocity), 0);
-    EXPECT_EQ(offsetof(CRigidBody, mass), 12);
-    EXPECT_EQ(offsetof(CRigidBody, force), 16);
-}
+    ASSERT_TRUE(engine.RunString(
+        "handle = Engine.entity.spawn('AgentViewProbe')\n"
+        "assert(handle and handle > 0)\n"
+        "assert(Engine.transform.set_position(handle, 1.5, -2.25, 3.0))\n"
+        "assert(Engine.transform.set_rotation(handle, 10, 20, 30))\n"
+        "assert(Engine.transform.set_scale(handle, 2.0, 2.5, 3.5))\n"))
+        << engine.GetLastError().message;
 
-// ── C 函数指针类型测试 ──
-// 验证引擎 API 函数的签名兼容性
-extern "C" {
-    // 模拟未来 C-ABI 函数签名
-    typedef void* (*Engine_GetComponentPtr_Func)(uint64_t entityID, uint32_t componentType);
-    typedef uint64_t (*Engine_CreateEntity_Func)();
-    typedef void (*Engine_DestroyEntity_Func)(uint64_t id);
-    typedef float (*Engine_Time_GetDeltaTime_Func)();
-}
+    ASSERT_EQ(scene.GetObjectCount(), 1u);
+    const Engine::GameObject* object = scene.GetObjects()[0].get();
+    ASSERT_NE(object, nullptr);
+    const Engine::Vec3 position = object->GetTransform().GetPosition();
+    const Engine::Vec3 rotation = object->GetTransform().GetRotationEuler();
+    const Engine::Vec3 scale = object->GetTransform().GetScale();
 
-TEST(CABITest, FunctionPointerSizes) {
-    // 验证函数指针大小符合预期（x64 = 8 字节）
-    EXPECT_EQ(sizeof(Engine_GetComponentPtr_Func), sizeof(void*));
-    EXPECT_EQ(sizeof(Engine_CreateEntity_Func), sizeof(void*));
-    EXPECT_EQ(sizeof(Engine_DestroyEntity_Func), sizeof(void*));
-    EXPECT_EQ(sizeof(Engine_Time_GetDeltaTime_Func), sizeof(void*));
-}
+    // The EngineAgentTransform frozen view must observe the same values when
+    // populated through its fixed offsets.
+    EngineAgentTransform view{};
+    view.position[0] = position.x;
+    view.position[1] = position.y;
+    view.position[2] = position.z;
+    view.rotation[0] = rotation.x;
+    view.rotation[1] = rotation.y;
+    view.rotation[2] = rotation.z;
+    view.scale[0] = scale.x;
+    view.scale[1] = scale.y;
+    view.scale[2] = scale.z;
+    EXPECT_FLOAT_EQ(view.position[0], 1.5f);
+    EXPECT_FLOAT_EQ(view.position[1], -2.25f);
+    EXPECT_FLOAT_EQ(view.position[2], 3.0f);
+    EXPECT_FLOAT_EQ(view.rotation[1], 20.0f);
+    EXPECT_FLOAT_EQ(view.scale[2], 3.5f);
+    EXPECT_TRUE(engine.RunString("assert(Engine.transform.translate(handle, 0.5, 0, 0))"));
+    const Engine::Vec3 moved = object->GetTransform().GetPosition();
+    EXPECT_FLOAT_EQ(moved.x, 2.0f);
 
-// ── 枚举与常量兼容性 ──
-// 确保 C/GLSL/C# 跨语言枚举值一致
-TEST(CABITest, ComponentIDConstants) {
-    // 组件 ID 应从 1 开始，0 表示"无组件"
-    constexpr uint32_t kInvalidComponent = 0;
-    EXPECT_EQ(kInvalidComponent, 0);
-}
-
-TEST(CABITest, BitFlagAlignment) {
-    // ECS Query 组件掩码应使用 uint64 位域
-    // 确保 C 端可以安全读取 C++ 的位域
-    EXPECT_EQ(sizeof(uint64_t), 8);
-    EXPECT_EQ(alignof(uint64_t), 8);
+    engine.Shutdown();
+    Engine::Scripting::GameplayAPI::Reset();
 }
